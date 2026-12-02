@@ -1,0 +1,60 @@
+services:
+  gateway:
+    image: ghcr.io/berriai/litellm:main-stable
+    command: ["--config", "/app/config.yaml", "--port", "4000"]
+    env_file: .env
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["./config/litellm.yaml:/app/config.yaml:ro"]
+    ports: ["${BIND_IP:-127.0.0.1}:4000:4000"]
+    restart: unless-stopped
+  qdrant:
+    image: qdrant/qdrant:v1.14.1
+    volumes: ["qdrant:/qdrant/storage"]
+    restart: unless-stopped
+  knowledge:
+    build: .
+    env_file: .env
+    environment:
+      QDRANT_URL: http://qdrant:6333
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["knowledge:/data"]
+    ports: ["${BIND_IP:-127.0.0.1}:8001:8001"]
+    depends_on: [qdrant]
+    restart: unless-stopped
+  prometheus:
+    image: prom/prometheus:v3.4.0
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["./config/prometheus.yaml:/etc/prometheus/prometheus.yml:ro","prometheus:/prometheus"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.retention.time=15d"]
+    ports: ["${BIND_IP:-127.0.0.1}:9090:9090"]
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana:12.0.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set password}
+    volumes: ["grafana:/var/lib/grafana","./config/grafana:/etc/grafana/provisioning:ro","./dashboards:/dashboards:ro"]
+    ports: ["${BIND_IP:-127.0.0.1}:3000:3000"]
+    restart: unless-stopped
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    profiles: [tracing]
+    environment:
+      PHOENIX_WORKING_DIR: /data
+    volumes: ["phoenix:/data"]
+    ports: ["127.0.0.1:6006:6006","127.0.0.1:4317:4317"]
+  webui:
+    image: ghcr.io/open-webui/open-webui:main
+    profiles: [ui]
+    environment:
+      OPENAI_API_BASE_URL: http://gateway:4000/v1
+      OPENAI_API_KEY: ${HARNESS_API_KEY:?set key}
+      ENABLE_OLLAMA_API: "false"
+    volumes: ["webui:/app/backend/data"]
+    ports: ["127.0.0.1:3001:8080"]
+volumes:
+  qdrant:
+  knowledge:
+  prometheus:
+  grafana:
+  phoenix:
+  webui:

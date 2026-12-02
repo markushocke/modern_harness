@@ -1,0 +1,33 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "harness/coding",
+  "provider": {
+    "harness": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Modern Harness",
+      "options": {
+        "baseURL": "http://127.0.0.1:4000/v1",
+        "apiKey": "{env:HARNESS_API_KEY}"
+      },
+      "models": {
+        "coding": {
+          "name": "Coding",
+          "limit": {
+            "context": 32768,
+            "output": 8192
+          }
+        }
+      }
+    }
+  },
+  "mcp": {
+    "harness": {
+      "type": "remote",
+      "url": "http://127.0.0.1:8001/mcp",
+      "headers": {
+        "Authorization": "Bearer {env:HARNESS_API_KEY}"
+      },
+      "enabled": true
+    }
+  }
+}

@@ -1,0 +1,1 @@
+Keep interfaces narrow. Prefer existing middleware to bespoke frameworks. Preserve local-only operation. No hidden network calls except explicit dependency/model installation. Never claim integration tests passed unless executed. Keep README status aligned with implementation.
