@@ -15,7 +15,17 @@ def main():
     search=sub.add_parser("search"); search.add_argument("query"); search.add_argument("--source")
     symbol=sub.add_parser("symbol"); symbol.add_argument("symbol"); symbol.add_argument("--source")
     remember=sub.add_parser("remember"); remember.add_argument("scope"); remember.add_argument("note")
+    models=sub.add_parser("models")
+    bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
     args=parser.parse_args()
+    if args.cmd in {"models","benchmark"}:
+        from .inference import list_models, benchmark, PROMPT
+        if args.cmd=="benchmark" and (args.repetitions<1 or args.max_tokens<1): parser.error("positive repetitions and max-tokens required")
+        gateway=os.getenv("HARNESS_GATEWAY_URL","http://127.0.0.1:4000/v1").rstrip("/")
+        with httpx.Client(base_url=gateway+"/",headers={"Authorization":"Bearer "+os.environ["HARNESS_API_KEY"]},timeout=650) as client:
+            result=list_models(client) if args.cmd=="models" else benchmark(client,args.models,args.repetitions,args.prompt or PROMPT,args.max_tokens,args.tools)
+            print(json.dumps(result,indent=2))
+        return
     compose={"up":["up","-d"],"down":["down"],"status":["ps"],"logs":["logs","--tail","100"],"doctor":["config","--quiet"]}
     if args.cmd in compose:
         raise SystemExit(subprocess.call(["docker","compose",*compose[args.cmd]]))

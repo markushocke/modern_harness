@@ -14,6 +14,8 @@ See [server setup](../server/README.md) and [architecture](../../ARCHITECTURE.md
 
 ## 1. Inference
 
+Recommended: [llama-swap setup](llama-swap/README.md) for automatic exclusive switching between llama.cpp and Strata. The example below is the alternative direct single-backend mode; do not start it alongside llama-swap.
+
 Install a compatible inference backend for your operating system and compute hardware. For llama.cpp, an example native invocation is:
 
 ```bash
@@ -23,7 +25,7 @@ llama-server --model /path/to/model.gguf \
 
 Replace the bind address with an interface reachable by the server (including containers in standalone mode). Configure context, acceleration and quantization for the selected model and available resources. For Strata or another compatible backend, configure its OpenAI-compatible endpoint instead. Avoid simultaneous model processes that exceed available accelerator memory.
 
-Set the server's `INFERENCE_MODEL` to the alias or model ID exposed by that backend and `INFERENCE_URL` to its actual API base URL.
+For direct mode set `GATEWAY_CONFIG=./config/litellm.single.yaml` on the server. Set the server's `INFERENCE_MODEL` to the alias or model ID exposed by that backend and `INFERENCE_URL` to its actual API base URL.
 
 ## 2. Embeddings
 
@@ -57,4 +59,4 @@ curl -fsS http://worker.example.internal:8081/v1/embeddings \
 
 Check the returned model ID and embedding dimension, then validate generation and retrieval through the server. Restrict backend and metrics ports to the server and other explicitly trusted clients; do not publish them to the internet.
 
-[← Server setup](../server/README.md)
+[Full step-by-step setup](../../docs/setup.md) · [← Server setup](../server/README.md)

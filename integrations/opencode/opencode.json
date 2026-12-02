@@ -16,6 +16,20 @@
             "context": 32768,
             "output": 8192
           }
+        },
+        "coding-dense": {
+          "name": "Coding / llama.cpp",
+          "limit": {
+            "context": 32768,
+            "output": 8192
+          }
+        },
+        "coding-fast": {
+          "name": "Coding / Strata",
+          "limit": {
+            "context": 32768,
+            "output": 8192
+          }
         }
       }
     }

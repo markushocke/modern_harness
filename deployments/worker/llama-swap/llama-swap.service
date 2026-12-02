@@ -1,0 +1,16 @@
+[Unit]
+Description=Modern Harness inference worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/modern-harness/worker.env
+ExecStart=%h/.local/bin/llama-swap --config %h/.config/modern-harness/llama-swap.yaml --listen ${WORKER_BIND}:8080
+Restart=on-failure
+RestartSec=5
+KillMode=control-group
+TimeoutStopSec=90
+
+[Install]
+WantedBy=default.target

@@ -6,7 +6,7 @@ The server hosts stable APIs, persistent knowledge and operational monitoring. I
 
 | Server | Worker |
 | --- | --- |
-| LiteLLM, FastAPI / MCP | Inference backend, embedding worker |
+| LiteLLM, FastAPI / MCP | llama-swap, inference backends, embedding worker |
 | Qdrant, SQLite | Model weights and compute resources |
 | Prometheus, Grafana | Metrics exporters |
 | Optional Open WebUI, Phoenix | Optional indexing CLI |
@@ -32,7 +32,9 @@ BIND_IP=127.0.0.1
 HARNESS_API_KEY=<generated-secret>
 GRAFANA_PASSWORD=<another-generated-secret>
 INFERENCE_URL=http://worker.example.internal:8080/v1
-INFERENCE_MODEL=<backend-model-id>
+INFERENCE_MODEL=coding-dense
+INFERENCE_FAST_MODEL=coding-fast
+INFERENCE_API_KEY=<same-key-as-worker>
 EMBED_URL=http://worker.example.internal:8081/v1
 EMBED_MODEL=intfloat/multilingual-e5-large
 EMBED_DIM=1024
@@ -40,7 +42,9 @@ EMBED_DIM=1024
 
 For a distributed deployment replace the example hostname with the reachable worker address. Set `BIND_IP` to a trusted server interface if remote clients need access, or keep loopback binding and use a TLS reverse proxy or VPN. For standalone mode retain the default host-gateway URLs and ensure worker listeners are reachable from containers.
 
-Edit `config/prometheus.yaml`: replace the three worker scrape targets with the worker address, retaining ports 8080, 9100 and 9835 as applicable. Disable jobs for exporters not installed. Backend-specific metrics may require a different dashboard.
+For direct single-backend mode, set `GATEWAY_CONFIG=./config/litellm.single.yaml` and the real backend model ID. Otherwise the worker must provide both llama-swap aliases.
+
+Edit `config/prometheus.yaml`: replace the three worker scrape targets with the worker address, retaining ports 8080, 9100 and 9835 as applicable. Disable jobs for exporters not installed. Scrape the proxy's own metrics; never use a model-waking upstream route. Add scrape authorization if required. Backend-specific metrics may require a different dashboard.
 
 ## 2. Start
 
@@ -67,4 +71,4 @@ Export the configured API key in the shell before the second command; use the co
 
 Keep Qdrant on the private Compose network. Use local persistent volumes; do not put live database files on network shares. Back up the stopped knowledge and Qdrant volumes together, plus configuration and other state as required. Restrict client and worker access with network controls. Do not expose this single-tenant stack directly to the public internet.
 
-[Worker setup →](../worker/README.md)
+[Full step-by-step setup](../../docs/setup.md) · [Worker setup →](../worker/README.md)

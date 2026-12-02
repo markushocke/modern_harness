@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/mostlygeek/llama-swap/main/config-schema.json
+# No concurrent-model matrix: default exclusive switching.
+healthCheckTimeout: 300
+unloadTimeout: 60
+globalTTL: 900
+captureBuffer: 0
+apiKeys:
+  - "${env.INFERENCE_API_KEY}"
+models:
+  coding-dense:
+    proxy: http://127.0.0.1:8082
+    checkEndpoint: /health
+    cmd: >
+      "${env.LLAMA_SERVER}" --model "${env.LLAMA_MODEL}"
+      --alias coding-dense --host 127.0.0.1 --port 8082
+      --ctx-size ${env.LLAMA_CONTEXT} --n-gpu-layers auto --jinja --metrics
+  coding-fast:
+    proxy: http://127.0.0.1:8083
+    checkEndpoint: /health
+    useModelName: "${env.STRATA_MODEL_ID}"
+    cmd: >
+      "${env.STRATA_BIN}" serve --profile "${env.STRATA_PROFILE}"

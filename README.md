@@ -4,7 +4,7 @@
 
 **One local AI platform. Any agent. Your models and your knowledge.**
 
-[Quick start](#quick-start) · [Architecture](ARCHITECTURE.md) · [Server](deployments/server/README.md) · [Worker](deployments/worker/README.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
+[Step-by-step setup](docs/setup.md) · [Quick start](#quick-start) · [Architecture](ARCHITECTURE.md) · [Server](deployments/server/README.md) · [Worker](deployments/worker/README.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
 
 </div>
 
@@ -14,7 +14,7 @@ Modern Harness connects coding agents and applications to local inference, persi
 
 | Server | Worker |
 | --- | --- |
-| LiteLLM · FastAPI · MCP | llama.cpp or Strata |
+| LiteLLM · FastAPI · MCP | llama-swap · llama.cpp / Strata |
 | Qdrant · SQLite | FastEmbed |
 | Prometheus · Grafana | System / accelerator exporters |
 | Optional Phoenix · Open WebUI | Model files and runtime configuration |
@@ -25,7 +25,7 @@ Run both roles on one host, or split persistent services and compute across mach
 
 ## Quick start
 
-Requires Docker Compose, Python 3.11+, an OpenAI-compatible inference backend and an embedding worker.
+Start the [worker](deployments/worker/README.md) first, then configure the [server](deployments/server/README.md). The [complete setup guide](docs/setup.md) covers prerequisites and acceptance checks.
 
 ```bash
 git clone https://github.com/markushocke/modern_harness.git
@@ -45,7 +45,7 @@ Follow [worker setup](deployments/worker/README.md) for inference, embeddings an
 
 ## Connect your agent
 
-Use the gateway at `http://localhost:4000/v1`, model alias `coding`, and MCP at `http://localhost:8001/mcp` with the configured bearer key. For distributed operation replace localhost with the server address. The [OpenCode example](integrations/opencode/opencode.json) uses the classic provider schema; adapt to your installed version.
+Use the gateway at `http://localhost:4000/v1`, model aliases `coding-dense` (llama.cpp), `coding-fast` (Strata), or `coding` (default), and MCP at `http://localhost:8001/mcp` with the configured bearer key. For distributed operation replace localhost with the server address. The [OpenCode example](integrations/opencode/opencode.json) uses the classic provider schema; adapt to your installed version.
 
 | Server endpoint | Port |
 | --- | ---: |
@@ -60,8 +60,18 @@ docker compose --profile ui --profile tracing up -d
 
 [Knowledge and retrieval guide](docs/knowledge.md)
 
+## Switch inference engines
+
+```bash
+opencode --model harness/coding-dense
+opencode --model harness/coding-fast
+harness benchmark coding-dense coding-fast coding-dense --tools
+```
+
+llama-swap starts and stops the selected engine on demand; use one model per session. See [worker lifecycle setup](deployments/worker/llama-swap/README.md).
+
 ## Status
 
-Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, CLI and infrastructure configuration are included; retrieval quality validation, complete AI tracing, worker lifecycle and deployment validation remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
+Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, CLI and infrastructure configuration are included; retrieval quality validation, complete AI tracing, real engine-switch validation and deployment acceptance remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
 
 #LocalAI #MCP #RAG #SelfHosted #Observability

@@ -4,10 +4,11 @@ services:
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       LITELLM_INFERENCE_MODEL: openai/${INFERENCE_MODEL:?set model}
+      LITELLM_FAST_MODEL: openai/${INFERENCE_FAST_MODEL:-coding-fast}
       LITELLM_EMBED_MODEL: openai/${EMBED_MODEL:?set model}
     env_file: .env
     extra_hosts: ["host.docker.internal:host-gateway"]
-    volumes: ["./config/litellm.yaml:/app/config.yaml:ro"]
+    volumes: ["${GATEWAY_CONFIG:-./config/litellm.yaml}:/app/config.yaml:ro"]
     ports: ["${BIND_IP:-127.0.0.1}:4000:4000"]
     restart: unless-stopped
   qdrant:

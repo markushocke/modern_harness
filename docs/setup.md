@@ -1,0 +1,70 @@
+# Step-by-step setup
+
+## 0. Choose topology
+
+Use a standalone host or a server plus worker. Clients need the server URL; the server needs the worker URL. Worker ports 8080 (inference) and 8081 (embeddings) must be reachable by the server containers. Never expose the stack publicly.
+
+## 1. Prerequisites
+
+- Server: Git, Docker Engine and Compose, persistent local storage.
+- Worker: compatible runtime/drivers, llama.cpp and/or Strata, model weights, Python 3.11+, llama-swap for multi-engine operation.
+- Client: Git, Python 3.11+ for the CLI, an agent such as OpenCode.
+- Generate separate random secrets for gateway, inference proxy and Grafana. Use a private network or TLS/VPN.
+
+Clone this repository on each relevant host.
+
+## 2. Worker
+
+Follow [worker setup](../deployments/worker/README.md) and [llama-swap setup](../deployments/worker/llama-swap/README.md). Install and independently validate each inference engine, then stop it and start llama-swap. For a single backend, skip llama-swap and use the single gateway configuration. Start the embedding service and verify its vector dimension and hybrid endpoint. Install optional metrics exporters.
+
+## 3. Server
+
+Follow [server setup](../deployments/server/README.md). Copy .env.example to .env, set the worker addresses, model IDs and secrets. For direct single-engine operation set GATEWAY_CONFIG=./config/litellm.single.yaml and INFERENCE_MODEL to the actual model ID. Configure Prometheus targets. Run docker compose up -d --build.
+
+## 4. Client
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -e .
+export HARNESS_API_KEY='your-server-key'
+export HARNESS_GATEWAY_URL=http://127.0.0.1:4000/v1
+export HARNESS_URL=http://127.0.0.1:8001
+harness models
+```
+
+Replace loopback with the server address for distributed operation. Adapt the [OpenCode config](../integrations/opencode/opencode.json) to your installed CLI version and backend context/output limits; preserve existing user configuration. Start the desired model:
+
+```bash
+opencode --model harness/coding-dense
+opencode --model harness/coding-fast
+```
+
+Use one session at a time for exclusive compute. The coding alias selects the dense engine by default.
+
+## 5. Acceptance checks
+
+```bash
+harness benchmark coding-dense coding-fast coding-dense --repetitions 2 --tools
+harness index /path/to/approved/repository
+harness search "RPC architecture"
+harness symbol "RuntimeDatabase::prepare_publication"
+```
+
+The benchmark uses streamed requests and reports time to first generated text, elapsed time, token usage when returned, and end-to-end throughput including model load/prefill. First samples may be cold; second samples may benefit from cache. It does not measure pure decode speed or code quality. Tool-call checks intentionally fail if structured required tool calls are unsupported. For a single engine benchmark coding instead.
+
+Check the llama-swap running-model status and actual device/process memory after each engine switch, both directions, and after TTL. Check that no orphan engine remains. Verify the client can list and call MCP tools with the configured bearer key. Confirm Grafana receives worker and knowledge metrics; missing optional exporters are expected. Verify data survives a server restart. Do not call upstream paths that trigger loads from monitoring.
+
+## 6. Troubleshooting and open prerequisites
+
+| Symptom | Check |
+| --- | --- |
+| Model not found | Gateway alias, swap model ID, Strata actual ID |
+| Startup timeout | Model downloaded, profile configured, foreground process, health check, 600s gateway timeout |
+| Out of memory | Other engine stopped, context/quantization, no unmanaged accelerator processes |
+| Worker unreachable | Bind interface, firewall, Docker host-gateway address |
+| MCP 401/421 | Bearer key, trusted host/origin policy and reverse proxy |
+| Embedding mismatch | Same model and dimension on both hosts, rebuild index |
+| Metrics missing | Exporter installed, scrape target and authentication, backend-specific metric names |
+
+Real backend versions, model files, accelerator configuration, firewall/TLS, and Strata profile must be supplied by the operator. End-to-end acceptance remains a deployment task. See the [roadmap](../IMPLEMENTATION_PLAN.md) for missing features and validation.

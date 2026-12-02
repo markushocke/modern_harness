@@ -11,3 +11,5 @@ jobs:
       - run: pip install '.[test]'
       - run: pytest -q
       - run: cp .env.example .env && docker compose config --quiet
+      - run: GATEWAY_CONFIG=./config/litellm.single.yaml docker compose config --quiet
+      - run: python -m compileall -q src tests

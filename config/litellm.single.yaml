@@ -1,0 +1,17 @@
+# Optional direct backend mode; set GATEWAY_CONFIG=./config/litellm.single.yaml.
+model_list:
+  - model_name: coding
+    litellm_params:
+      model: os.environ/LITELLM_INFERENCE_MODEL
+      api_base: os.environ/INFERENCE_URL
+      api_key: os.environ/INFERENCE_API_KEY
+  - model_name: embedding
+    litellm_params:
+      model: os.environ/LITELLM_EMBED_MODEL
+      api_base: os.environ/EMBED_URL
+      api_key: local
+general_settings:
+  master_key: os.environ/HARNESS_API_KEY
+router_settings:
+  timeout: 600
+  num_retries: 0

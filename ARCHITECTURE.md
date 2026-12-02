@@ -8,7 +8,7 @@ Modern Harness separates persistent AI infrastructure from compute-intensive exe
 
 | Server — persistent services | Worker — compute services |
 | --- | --- |
-| LiteLLM: stable model aliases and API gateway | llama.cpp or Strata: model inference and lifecycle |
+| LiteLLM: stable model aliases and API gateway | llama-swap: exclusive engine lifecycle; llama.cpp / Strata: inference |
 | FastAPI / MCP: knowledge access and memory tools | FastEmbed: embedding generation |
 | Qdrant: hybrid vector index and source metadata | System and accelerator exporters |
 | SQLite: explicitly curated notes | Backend-specific model files and runtime settings |
@@ -23,10 +23,24 @@ The indexing CLI may run on any machine with access to the source files. It trac
 | --- | --- | ---: |
 | OpenAI-compatible API | Client → gateway | 4000 |
 | REST / streamable HTTP MCP | Client → knowledge service | 8001 |
-| OpenAI-compatible inference | Gateway → worker | 8080 |
+| OpenAI-compatible inference | Gateway → llama-swap | 8080 |
 | OpenAI-compatible embeddings | Knowledge service / gateway → worker | 8081 |
 | Prometheus metrics | Server → worker exporters | 9100 / 9835 |
 | Dashboards | Browser → server | 3000 |
+
+## Engine switching
+
+```mermaid
+flowchart LR
+  C[Client] --> G[LiteLLM gateway]
+  G --> S[llama-swap :8080]
+  S -->|coding-dense| D[llama.cpp :8082]
+  S -->|coding-fast| F[Strata :8083]
+  D --> R[Shared compute resources]
+  F --> R
+```
+
+Only one engine runs at a time under the default exclusive policy. Model-specific child ports remain loopback-only. The gateway exposes stable aliases, while llama-swap owns process startup, readiness, shutdown and idle unloading. The embedding service is independent. A direct single-engine configuration remains available.
 
 ## Deployment
 
@@ -40,6 +54,6 @@ The indexing CLI may run on any machine with access to the source files. It trac
 - No agent runtime, framework dependency or remote shell execution service.
 - Single-tenant trust model: authenticated knowledge clients share one index. Isolate deployments for separate trust domains.
 - Keep internal services private; use a trusted network, TLS or VPN and explicit access controls.
-- Phoenix is optional; end-to-end tracing and automated worker lifecycle are not yet implemented.
+- Phoenix is optional; end-to-end tracing and optional host wake-up are not yet implemented; actual engine-switch behavior needs deployment validation.
 
 See [implementation status](IMPLEMENTATION_PLAN.md).
