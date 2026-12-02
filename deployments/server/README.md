@@ -34,7 +34,7 @@ GRAFANA_PASSWORD=<another-generated-secret>
 INFERENCE_URL=http://worker.example.internal:8080/v1
 INFERENCE_MODEL=<backend-model-id>
 EMBED_URL=http://worker.example.internal:8081/v1
-EMBED_MODEL=BAAI/bge-m3
+EMBED_MODEL=intfloat/multilingual-e5-large
 EMBED_DIM=1024
 ```
 

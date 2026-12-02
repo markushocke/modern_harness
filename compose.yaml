@@ -2,6 +2,9 @@ services:
   gateway:
     image: ghcr.io/berriai/litellm:main-stable
     command: ["--config", "/app/config.yaml", "--port", "4000"]
+    environment:
+      LITELLM_INFERENCE_MODEL: openai/${INFERENCE_MODEL:?set model}
+      LITELLM_EMBED_MODEL: openai/${EMBED_MODEL:?set model}
     env_file: .env
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: ["./config/litellm.yaml:/app/config.yaml:ro"]

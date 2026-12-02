@@ -1,0 +1,21 @@
+# Knowledge and retrieval
+
+The v2 index combines dense embeddings and BM25 sparse vectors in Qdrant, with reciprocal rank fusion. The server calls the worker's private hybrid embedding API. The default multilingual E5 model is listed by Python FastEmbed; other supported models may be configured with matching dimensions.
+
+```bash
+harness index /path/to/repository --force
+harness search "RPC transport architecture"
+harness symbol "RuntimeDatabase::prepare_publication"
+```
+
+Search supports an exact source-path filter via `--source`. MCP exposes `knowledge_search` and `repository_search_symbol`. Symbol lookup is case-sensitive and lexical, including qualified names literally present in the text; it does not resolve namespaces, types, declarations or references like a compiler. Tree-sitter locates C++ and Python syntax boundaries, with line-based fallback for parse errors. Very long fragments are bounded by characters; model tokenization may truncate them.
+
+## Migration
+
+Upgrade server and worker together. Configure both with the same model and dimension. Existing v1 collections are not automatically deleted. The v2 collection name depends on model and dimension; re-run indexing after upgrades or model changes. Keep backups before removing old collections. Use `--force` when restoring or rebuilding an index.
+
+## Limits
+
+Single server process, single trust domain. Source replacement prepares vectors before writes and serializes local readers and writers, but Qdrant upsert and cleanup are separate operations, not crash-atomic. Source paths are currently absolute; avoid collisions between clients with identical paths. Index only approved directories and never include secrets. No automatic agent-output ingestion.
+
+Tests use synthetic embeddings to exercise retrieval mechanics without downloading models. Real-model retrieval quality and distributed deployment still require validation.

@@ -11,8 +11,9 @@ def main():
     sub=parser.add_subparsers(dest="cmd",required=True)
     for name in ("up","down","status","logs","doctor"):
         sub.add_parser(name)
-    idx=sub.add_parser("index"); idx.add_argument("path")
-    search=sub.add_parser("search"); search.add_argument("query")
+    idx=sub.add_parser("index"); idx.add_argument("path"); idx.add_argument("--force",action="store_true")
+    search=sub.add_parser("search"); search.add_argument("query"); search.add_argument("--source")
+    symbol=sub.add_parser("symbol"); symbol.add_argument("symbol"); symbol.add_argument("--source")
     remember=sub.add_parser("remember"); remember.add_argument("scope"); remember.add_argument("note")
     args=parser.parse_args()
     compose={"up":["up","-d"],"down":["down"],"status":["ps"],"logs":["logs","--tail","100"],"doctor":["config","--quiet"]}
@@ -27,12 +28,13 @@ def main():
             state=Path.home()/".cache/modern-harness/index.json"
             state.parent.mkdir(parents=True,exist_ok=True)
             data=json.loads(state.read_text()) if state.exists() else {}
-            namespace=url+"|"+str(root)
+            info=client.get("/knowledge/info"); info.raise_for_status()
+            namespace=url+"|"+info.json()["collection"]+"|"+str(root)
             previous=data.get(namespace,{})
             current={}
             for source,digest,fragments in documents(root):
                 current[source]=digest
-                if previous.get(source)!=digest:
+                if args.force or previous.get(source)!=digest:
                     client.put("/knowledge/source",json={"source":source,"fragments":[f.model_dump() for f in fragments]}).raise_for_status()
                     print(source)
             for source in previous.keys()-current.keys():
@@ -40,6 +42,11 @@ def main():
             data[namespace]=current
             tmp=state.with_suffix(".tmp"); tmp.write_text(json.dumps(data)); tmp.replace(state)
         else:
-            response=client.post("/knowledge/search",json={"query":args.query}) if args.cmd=="search" else client.post("/memory",json={"scope":args.scope,"note":args.note})
+            if args.cmd=="search":
+                response=client.post("/knowledge/search",json={"query":args.query,"source":args.source})
+            elif args.cmd=="symbol":
+                response=client.post("/knowledge/symbol",json={"symbol":args.symbol,"source":args.source})
+            else:
+                response=client.post("/memory",json={"scope":args.scope,"note":args.note})
             response.raise_for_status()
             print(json.dumps(response.json(),indent=2,ensure_ascii=False))

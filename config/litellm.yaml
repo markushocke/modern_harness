@@ -1,12 +1,12 @@
 model_list:
   - model_name: coding
     litellm_params:
-      model: openai/os.environ/INFERENCE_MODEL
+      model: os.environ/LITELLM_INFERENCE_MODEL
       api_base: os.environ/INFERENCE_URL
-      api_key: local
+      api_key: os.environ/INFERENCE_API_KEY
   - model_name: embedding
     litellm_params:
-      model: openai/os.environ/EMBED_MODEL
+      model: os.environ/LITELLM_EMBED_MODEL
       api_base: os.environ/EMBED_URL
       api_key: local
 general_settings:

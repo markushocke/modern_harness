@@ -38,6 +38,7 @@ export HARNESS_API_KEY='your-configured-key'
 harness status
 harness index /path/to/your/repository
 harness search "RPC architecture"
+harness symbol "RuntimeDatabase::prepare_publication"
 ```
 
 Follow [worker setup](deployments/worker/README.md) for inference, embeddings and exporters, and [server setup](deployments/server/README.md) for networking and persistence. Default server ports bind to loopback. Use a trusted network or TLS/VPN for distributed operation.
@@ -57,8 +58,10 @@ Use the gateway at `http://localhost:4000/v1`, model alias `coding`, and MCP at 
 docker compose --profile ui --profile tracing up -d
 ```
 
+[Knowledge and retrieval guide](docs/knowledge.md)
+
 ## Status
 
-Initial implementation, not a production release. Dense retrieval, explicit memory, CLI and infrastructure configuration are included; hybrid search, complete AI tracing, worker lifecycle and deployment validation remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
+Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, CLI and infrastructure configuration are included; retrieval quality validation, complete AI tracing, worker lifecycle and deployment validation remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
 
 #LocalAI #MCP #RAG #SelfHosted #Observability

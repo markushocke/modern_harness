@@ -33,11 +33,11 @@ From the repository root, using a Python 3.11+ environment:
 python -m venv .venv
 source .venv/bin/activate
 pip install '.[worker]'
-EMBED_MODEL=BAAI/bge-m3 uvicorn modern_harness.embedding:app \
+EMBED_MODEL=intfloat/multilingual-e5-large uvicorn modern_harness.embedding:app \
   --host <worker-bind-address> --port 8081
 ```
 
-The example embedding model and vector dimension must match the server configuration. Check support in your installed FastEmbed version; first use may download model weights. Changing embedding models requires rebuilding the index even when dimensions match.
+The example embedding model and vector dimension must match the server configuration. Check support in your installed FastEmbed version; first use may download model weights. Changing embedding models creates a separate collection; re-index the sources. The knowledge service also uses the private /v1/hybrid-embeddings endpoint. Upgrade server and worker together.
 
 ## 3. Monitoring
 
@@ -52,7 +52,7 @@ curl -fsS http://worker.example.internal:8080/v1/models
 curl -fsS http://worker.example.internal:8081/health
 curl -fsS http://worker.example.internal:8081/v1/embeddings \
   -H 'Content-Type: application/json' \
-  -d '{"model":"BAAI/bge-m3","input":"health check"}'
+  -d '{"model":"intfloat/multilingual-e5-large","input":"health check"}'
 ```
 
 Check the returned model ID and embedding dimension, then validate generation and retrieval through the server. Restrict backend and metrics ports to the server and other explicitly trusted clients; do not publish them to the internet.

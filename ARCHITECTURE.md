@@ -10,7 +10,7 @@ Modern Harness separates persistent AI infrastructure from compute-intensive exe
 | --- | --- |
 | LiteLLM: stable model aliases and API gateway | llama.cpp or Strata: model inference and lifecycle |
 | FastAPI / MCP: knowledge access and memory tools | FastEmbed: embedding generation |
-| Qdrant: vector index and source metadata | System and accelerator exporters |
+| Qdrant: hybrid vector index and source metadata | System and accelerator exporters |
 | SQLite: explicitly curated notes | Backend-specific model files and runtime settings |
 | Prometheus / Grafana: metrics and dashboards | Optional local indexing CLI |
 | Optional Open WebUI and Phoenix | No required persistent application database |
@@ -40,6 +40,6 @@ The indexing CLI may run on any machine with access to the source files. It trac
 - No agent runtime, framework dependency or remote shell execution service.
 - Single-tenant trust model: authenticated knowledge clients share one index. Isolate deployments for separate trust domains.
 - Keep internal services private; use a trusted network, TLS or VPN and explicit access controls.
-- Phoenix is optional; end-to-end tracing, hybrid retrieval and automated worker lifecycle are not yet implemented.
+- Phoenix is optional; end-to-end tracing and automated worker lifecycle are not yet implemented.
 
 See [implementation status](IMPLEMENTATION_PLAN.md).
