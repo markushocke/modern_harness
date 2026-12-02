@@ -5,3 +5,6 @@ __pycache__/
 data/
 *.db
 models/
+
+worker.env
+llama-swap.local.yaml

@@ -26,6 +26,7 @@ services:
     depends_on: [qdrant]
     restart: unless-stopped
   prometheus:
+    secrets: [inference_metrics_key]
     image: prom/prometheus:v3.4.0
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: ["./config/prometheus.yaml:/etc/prometheus/prometheus.yml:ro","prometheus:/prometheus"]
@@ -62,3 +63,7 @@ volumes:
   grafana:
   phoenix:
   webui:
+
+secrets:
+  inference_metrics_key:
+    environment: INFERENCE_API_KEY

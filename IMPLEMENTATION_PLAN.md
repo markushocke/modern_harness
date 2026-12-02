@@ -16,7 +16,8 @@
 ## L3 — Observability
 - [x] Prometheus/Grafana baseline and knowledge counters.
 - [x] Route inference scrape to the stable proxy, not a model-waking upstream URL.
-- [ ] Validate proxy metrics and update backend-independent dashboards; optionally collect direct backend metrics without triggering loads.
+- [x] Backend-independent operations dashboard, authenticated proxy scrape and optional direct-backend panels.
+- [ ] Validate metric names against the installed versions; optionally collect direct backend metrics without triggering loads.
 - [ ] OpenTelemetry/Phoenix instrumentation with explicit content-capture opt-in.
 
 ## L4 — Knowledge

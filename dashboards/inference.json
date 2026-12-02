@@ -1,12 +1,17 @@
 {
-  "title": "Modern Harness | Inference",
+  "title": "Modern Harness | Operations",
   "uid": "harness-inference",
   "schemaVersion": 39,
   "refresh": "10s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "description": "Backend-independent operational metrics. Optional exporter and direct llama.cpp panels are empty unless the corresponding metrics are scraped. Use llama-swap Activity for per-model token rates.",
   "panels": [
     {
       "id": 1,
-      "title": "llamacpp:predicted_tokens_seconds",
+      "title": "Service availability",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -18,16 +23,23 @@
         "w": 12,
         "h": 8
       },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
       "targets": [
         {
-          "expr": "llamacpp:predicted_tokens_seconds",
+          "expr": "up",
+          "legendFormat": "{{job}}",
           "refId": "A"
         }
       ]
     },
     {
       "id": 2,
-      "title": "llamacpp:prompt_tokens_seconds",
+      "title": "Available worker memory",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -39,16 +51,23 @@
         "w": 12,
         "h": 8
       },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
       "targets": [
         {
-          "expr": "llamacpp:prompt_tokens_seconds",
+          "expr": "node_memory_MemAvailable_bytes{job=\"node\"}",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ]
     },
     {
       "id": 3,
-      "title": "llamacpp:requests_processing",
+      "title": "Worker CPU busy",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -60,16 +79,23 @@
         "w": 12,
         "h": 8
       },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
       "targets": [
         {
-          "expr": "llamacpp:requests_processing",
+          "expr": "100 * (1 - avg by(instance)(rate(node_cpu_seconds_total{job=\"node\",mode=\"idle\"}[5m])))",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ]
     },
     {
       "id": 4,
-      "title": "llamacpp:requests_deferred",
+      "title": "Optional NVIDIA device memory",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -81,16 +107,23 @@
         "w": 12,
         "h": 8
       },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes"
+        },
+        "overrides": []
+      },
       "targets": [
         {
-          "expr": "llamacpp:requests_deferred",
+          "expr": "nvidia_smi_memory_used_bytes{job=\"gpu\"}",
+          "legendFormat": "{{uuid}}",
           "refId": "A"
         }
       ]
     },
     {
       "id": 5,
-      "title": "node_memory_MemAvailable_bytes",
+      "title": "Knowledge operations / second",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -102,16 +135,23 @@
         "w": 12,
         "h": 8
       },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
       "targets": [
         {
-          "expr": "node_memory_MemAvailable_bytes",
+          "expr": "sum by(operation,outcome)(rate(harness_knowledge_operations_total[5m]))",
+          "legendFormat": "{{operation}} / {{outcome}}",
           "refId": "A"
         }
       ]
     },
     {
       "id": 6,
-      "title": "nvidia_smi_memory_used_bytes",
+      "title": "Knowledge p95 latency",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -123,16 +163,23 @@
         "w": 12,
         "h": 8
       },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
       "targets": [
         {
-          "expr": "nvidia_smi_memory_used_bytes",
+          "expr": "histogram_quantile(0.95,sum by(le,operation)(rate(harness_knowledge_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{operation}}",
           "refId": "A"
         }
       ]
     },
     {
       "id": 7,
-      "title": "up",
+      "title": "Optional direct llama.cpp generation rate",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -144,9 +191,44 @@
         "w": 12,
         "h": 8
       },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
       "targets": [
         {
-          "expr": "up",
+          "expr": "llamacpp:predicted_tokens_seconds",
+          "legendFormat": "{{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Optional direct llama.cpp prompt rate",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 24,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "llamacpp:prompt_tokens_seconds",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ]
