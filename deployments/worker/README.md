@@ -1,7 +1,60 @@
-# Ubuntu worker
-Run llama-server natively with --metrics and --host set to the worker LAN address (or Docker bridge-accessible address). Restrict port 8080 to trusted clients using the host firewall. Start Strata instead if desired; expose its OpenAI-compatible endpoint and change INFERENCE_URL and INFERENCE_MODEL on the server. Never run both on one GPU simultaneously.
-Install CPU embeddings with pip install '.[worker]' and start:
-```sh
-EMBED_MODEL=BAAI/bge-m3 uvicorn modern_harness.embedding:app --host 0.0.0.0 --port 8081
+# Worker setup
+
+The worker executes inference and embedding workloads. It can share the server host or run independently. The server owns persistent knowledge, memory and dashboards.
+
+![Server and worker architecture](../../docs/architecture.svg)
+
+| Server | Worker |
+| --- | --- |
+| Gateway, knowledge, memory, observability | Inference, embeddings, metrics |
+| Stable public-facing API within the trusted network | Replaceable private backend endpoints |
+| Durable application data | Model files and runtime configuration |
+
+See [server setup](../server/README.md) and [architecture](../../ARCHITECTURE.md).
+
+## 1. Inference
+
+Install a compatible inference backend for your operating system and compute hardware. For llama.cpp, an example native invocation is:
+
+```bash
+llama-server --model /path/to/model.gguf \
+  --alias local-model --host <worker-bind-address> --port 8080 --metrics
 ```
-Restrict 8081 to the server. Install node_exporter (9100) and nvidia_gpu_exporter (9835) using their upstream releases; restrict both ports. Verify model availability and vector dimension before indexing. First embedding use may download model weights.
+
+Replace the bind address with an interface reachable by the server (including containers in standalone mode). Configure context, acceleration and quantization for the selected model and available resources. For Strata or another compatible backend, configure its OpenAI-compatible endpoint instead. Avoid simultaneous model processes that exceed available accelerator memory.
+
+Set the server's `INFERENCE_MODEL` to the alias or model ID exposed by that backend and `INFERENCE_URL` to its actual API base URL.
+
+## 2. Embeddings
+
+From the repository root, using a Python 3.11+ environment:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install '.[worker]'
+EMBED_MODEL=BAAI/bge-m3 uvicorn modern_harness.embedding:app \
+  --host <worker-bind-address> --port 8081
+```
+
+The example embedding model and vector dimension must match the server configuration. Check support in your installed FastEmbed version; first use may download model weights. Changing embedding models requires rebuilding the index even when dimensions match.
+
+## 3. Monitoring
+
+Install node_exporter (default port 9100) if supported by the host. For NVIDIA hardware, optionally install nvidia_gpu_exporter (9835); other accelerators may use a different exporter. Configure Prometheus targets on the server to match. These exporters are not installed automatically by the server stack.
+
+## 4. Verify
+
+From a trusted client, replacing the example hostname:
+
+```bash
+curl -fsS http://worker.example.internal:8080/v1/models
+curl -fsS http://worker.example.internal:8081/health
+curl -fsS http://worker.example.internal:8081/v1/embeddings \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"BAAI/bge-m3","input":"health check"}'
+```
+
+Check the returned model ID and embedding dimension, then validate generation and retrieval through the server. Restrict backend and metrics ports to the server and other explicitly trusted clients; do not publish them to the internet.
+
+[← Server setup](../server/README.md)

@@ -4,7 +4,7 @@
 
 **One local AI platform. Any agent. Your models and your knowledge.**
 
-[Quick start](#quick-start) · [Architecture](ARCHITECTURE.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
+[Quick start](#quick-start) · [Architecture](ARCHITECTURE.md) · [Server](deployments/server/README.md) · [Worker](deployments/worker/README.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
 
 </div>
 
@@ -12,24 +12,27 @@
 
 Modern Harness connects coding agents and applications to local inference, persistent knowledge and operational monitoring. No agent framework or cloud account required.
 
-| Layer | Components |
-|---|---|
-| Inference | llama.cpp or Strata, LiteLLM |
-| Knowledge | Qdrant, CPU FastEmbed, REST and MCP |
-| Memory | SQLite, explicitly curated notes |
-| Monitoring | Prometheus, Grafana, optional Phoenix |
-| Clients | OpenCode, Cline, Open WebUI, custom applications |
+| Server | Worker |
+| --- | --- |
+| LiteLLM · FastAPI · MCP | llama.cpp or Strata |
+| Qdrant · SQLite | FastEmbed |
+| Prometheus · Grafana | System / accelerator exporters |
+| Optional Phoenix · Open WebUI | Model files and runtime configuration |
+
+Run both roles on one host, or split persistent services and compute across machines. Clients use the same APIs in either topology.
+
+[Explore the architecture →](ARCHITECTURE.md)
 
 ## Quick start
 
-Requires Docker Compose, Python 3.11+, an OpenAI-compatible inference server and a CPU embedding worker.
+Requires Docker Compose, Python 3.11+, an OpenAI-compatible inference backend and an embedding worker.
 
 ```bash
 git clone https://github.com/markushocke/modern_harness.git
 cd modern_harness
 cp .env.example .env
-# Edit .env: strong random secrets, inference and embedding endpoints
-docker compose up -d
+# Configure strong secrets, backend model ID and worker endpoints.
+docker compose up -d --build
 pip install -e .
 export HARNESS_API_KEY='your-configured-key'
 harness status
@@ -37,20 +40,18 @@ harness index /path/to/your/repository
 harness search "RPC architecture"
 ```
 
-See [worker setup](deployments/worker/README.md) for llama.cpp, embeddings and exporters. For a NAS deployment see [server setup](deployments/server/README.md). Use a private LAN or TLS/VPN; default published ports bind to loopback.
+Follow [worker setup](deployments/worker/README.md) for inference, embeddings and exporters, and [server setup](deployments/server/README.md) for networking and persistence. Default server ports bind to loopback. Use a trusted network or TLS/VPN for distributed operation.
 
 ## Connect your agent
 
-Configure your client for the gateway at `http://localhost:4000/v1`, model alias `coding`, and MCP at `http://localhost:8001/mcp` with the same bearer key. An [OpenCode example](integrations/opencode/opencode.json) uses the classic provider schema; adapt to your installed version.
+Use the gateway at `http://localhost:4000/v1`, model alias `coding`, and MCP at `http://localhost:8001/mcp` with the configured bearer key. For distributed operation replace localhost with the server address. The [OpenCode example](integrations/opencode/opencode.json) uses the classic provider schema; adapt to your installed version.
 
-| Endpoint | Port |
-|---|---:|
+| Server endpoint | Port |
+| --- | ---: |
 | OpenAI gateway | 4000 |
 | Knowledge REST / MCP | 8001 |
-| Grafana | 3000 |
-| Prometheus | 9090 |
-| Phoenix (optional) | 6006 |
-| Open WebUI (optional) | 3001 |
+| Grafana / Prometheus | 3000 / 9090 |
+| Phoenix / Open WebUI (optional) | 6006 / 3001 |
 
 ```bash
 docker compose --profile ui --profile tracing up -d
@@ -58,6 +59,6 @@ docker compose --profile ui --profile tracing up -d
 
 ## Status
 
-Initial implementation, not a production release. Dense retrieval, explicit memory, CLI and infrastructure configuration are included; hybrid search, complete AI tracing, worker lifecycle and hardware validation remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
+Initial implementation, not a production release. Dense retrieval, explicit memory, CLI and infrastructure configuration are included; hybrid search, complete AI tracing, worker lifecycle and deployment validation remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
 
 #LocalAI #MCP #RAG #SelfHosted #Observability

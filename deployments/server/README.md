@@ -1,2 +1,70 @@
-# Synology server
-Use Container Manager or Docker Compose over SSH. Copy the repository and .env.example to .env; use random secrets and set BIND_IP to the NAS LAN address. Set INFERENCE_URL and EMBED_URL to the Ubuntu worker endpoints. Edit config/prometheus.yaml to target the worker LAN address. Run docker compose up -d. Keep Qdrant private on the Compose network; store volumes on local NAS disks. Use a trusted LAN or VPN/TLS reverse proxy, never public plaintext HTTP. This single-tenant stack gives authenticated clients access to the entire knowledge index. Test Qdrant and gateway image compatibility on J4125 before enabling all services; no AVX-dependent embedding workloads belong on the NAS. Back up stopped knowledge and Qdrant volumes together. Optional UI and tracing remain loopback-only by default.
+# Server setup
+
+The server hosts stable APIs, persistent knowledge and operational monitoring. It does not need to execute language models.
+
+![Server and worker architecture](../../docs/architecture.svg)
+
+| Server | Worker |
+| --- | --- |
+| LiteLLM, FastAPI / MCP | Inference backend, embedding worker |
+| Qdrant, SQLite | Model weights and compute resources |
+| Prometheus, Grafana | Metrics exporters |
+| Optional Open WebUI, Phoenix | Optional indexing CLI |
+
+The server can run on any compatible Docker host. See [worker setup](../worker/README.md) and [architecture](../../ARCHITECTURE.md).
+
+## 1. Configure
+
+Requirements: Docker Engine with Compose, network access to the worker, persistent local storage, and sufficient resources for the chosen services.
+
+From the repository root:
+
+```bash
+cp .env.example .env
+chmod 600 .env
+openssl rand -hex 32
+```
+
+Generate distinct secrets for the gateway and Grafana. Edit `.env`:
+
+```dotenv
+BIND_IP=127.0.0.1
+HARNESS_API_KEY=<generated-secret>
+GRAFANA_PASSWORD=<another-generated-secret>
+INFERENCE_URL=http://worker.example.internal:8080/v1
+INFERENCE_MODEL=<backend-model-id>
+EMBED_URL=http://worker.example.internal:8081/v1
+EMBED_MODEL=BAAI/bge-m3
+EMBED_DIM=1024
+```
+
+For a distributed deployment replace the example hostname with the reachable worker address. Set `BIND_IP` to a trusted server interface if remote clients need access, or keep loopback binding and use a TLS reverse proxy or VPN. For standalone mode retain the default host-gateway URLs and ensure worker listeners are reachable from containers.
+
+Edit `config/prometheus.yaml`: replace the three worker scrape targets with the worker address, retaining ports 8080, 9100 and 9835 as applicable. Disable jobs for exporters not installed. Backend-specific metrics may require a different dashboard.
+
+## 2. Start
+
+```bash
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+docker compose logs --tail 50
+```
+
+Optional: `docker compose --profile ui --profile tracing up -d`. These interfaces bind to loopback by default; Phoenix does not yet receive end-to-end traces automatically.
+
+## 3. Verify
+
+```bash
+curl -fsS http://127.0.0.1:8001/health
+curl -fsS http://127.0.0.1:4000/v1/models \
+  -H "Authorization: Bearer $HARNESS_API_KEY"
+```
+
+Export the configured API key in the shell before the second command; use the configured server address if not bound to loopback. A health response does not prove that inference or embeddings are reachable. Verify a generation request and a knowledge query after indexing.
+
+## 4. Operations
+
+Keep Qdrant on the private Compose network. Use local persistent volumes; do not put live database files on network shares. Back up the stopped knowledge and Qdrant volumes together, plus configuration and other state as required. Restrict client and worker access with network controls. Do not expose this single-tenant stack directly to the public internet.
+
+[Worker setup →](../worker/README.md)

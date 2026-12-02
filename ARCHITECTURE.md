@@ -1,3 +1,45 @@
 # Architecture
-Clients use OpenAI HTTP for generation and MCP for retrieval. LiteLLM routes stable aliases to external inference workers; llama.cpp or Strata owns model lifecycle. The knowledge service owns Qdrant and SQLite. An explicit CLI indexes local files, tracks hashes and removes deleted sources; no automatic ingestion of agent output. Embeddings use a separate CPU HTTP worker. Prometheus scrapes workers and Grafana visualizes history. Phoenix is an optional trace collector UI; end-to-end instrumentation is not yet wired.
-Contracts: OpenAI API, MCP streamable HTTP, authenticated REST, Prometheus. No LangChain, no agent runtime, no shell execution service. Trust boundary: single user, private network, shared bearer key. Separate deployments/tenants for private and work data. Never index credentials or proprietary material without permission.
+
+Modern Harness separates persistent AI infrastructure from compute-intensive execution. Clients use stable APIs regardless of the deployment topology.
+
+![Modern Harness — clients, server and worker, with API, storage and monitoring flows](docs/architecture.svg)
+
+## Responsibilities
+
+| Server — persistent services | Worker — compute services |
+| --- | --- |
+| LiteLLM: stable model aliases and API gateway | llama.cpp or Strata: model inference and lifecycle |
+| FastAPI / MCP: knowledge access and memory tools | FastEmbed: embedding generation |
+| Qdrant: vector index and source metadata | System and accelerator exporters |
+| SQLite: explicitly curated notes | Backend-specific model files and runtime settings |
+| Prometheus / Grafana: metrics and dashboards | Optional local indexing CLI |
+| Optional Open WebUI and Phoenix | No required persistent application database |
+
+The indexing CLI may run on any machine with access to the source files. It tracks file hashes and submits changed fragments to the server. The knowledge service requests embeddings from the worker and owns the index. Agents retrieve relevant fragments through MCP or REST; source files remain authoritative.
+
+## Interfaces
+
+| Interface | Direction | Default port |
+| --- | --- | ---: |
+| OpenAI-compatible API | Client → gateway | 4000 |
+| REST / streamable HTTP MCP | Client → knowledge service | 8001 |
+| OpenAI-compatible inference | Gateway → worker | 8080 |
+| OpenAI-compatible embeddings | Knowledge service / gateway → worker | 8081 |
+| Prometheus metrics | Server → worker exporters | 9100 / 9835 |
+| Dashboards | Browser → server | 3000 |
+
+## Deployment
+
+- **Standalone:** server containers and worker processes on one host.
+- **Distributed:** a persistent server and a separate compute host connected over a private network.
+
+[Server setup](deployments/server/README.md) · [Worker setup](deployments/worker/README.md)
+
+## Design boundaries
+
+- No agent runtime, framework dependency or remote shell execution service.
+- Single-tenant trust model: authenticated knowledge clients share one index. Isolate deployments for separate trust domains.
+- Keep internal services private; use a trusted network, TLS or VPN and explicit access controls.
+- Phoenix is optional; end-to-end tracing, hybrid retrieval and automated worker lifecycle are not yet implemented.
+
+See [implementation status](IMPLEMENTATION_PLAN.md).
