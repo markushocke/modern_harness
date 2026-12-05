@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, Depends
 from pydantic import BaseModel, Field
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from prometheus_client import make_asgi_app
 from .contracts import Fragment, Search, SymbolSearch
 from .knowledge import Knowledge
@@ -12,7 +13,27 @@ from .knowledge import Knowledge
 key = os.environ["HARNESS_API_KEY"]
 if key == "replace-with-random-secret" or len(key) < 16:
     raise RuntimeError("Set a strong HARNESS_API_KEY")
-mcp = FastMCP("modern-harness", stateless_http=True, json_response=True)
+def configured_list(name: str) -> list[str]:
+    return [value.strip() for value in os.getenv(name, "").split(",") if value.strip()]
+
+mcp = FastMCP(
+    "modern-harness",
+    stateless_http=True,
+    json_response=True,
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=[
+            "localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*",
+            "[::1]", "[::1]:*", *configured_list("MCP_ALLOWED_HOSTS"),
+        ],
+        allowed_origins=[
+            "http://localhost", "http://localhost:*",
+            "http://127.0.0.1", "http://127.0.0.1:*",
+            "http://[::1]", "http://[::1]:*", *configured_list("MCP_ALLOWED_ORIGINS"),
+        ],
+    ),
+)
+
 def authorize(authorization: str = Header(default="")):
     if not hmac.compare_digest(authorization, "Bearer " + key):
         raise HTTPException(401, "Unauthorized")
