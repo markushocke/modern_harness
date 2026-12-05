@@ -11,8 +11,8 @@
   "panels": [
     {
       "id": 13,
-      "title": "Generation speed",
-      "description": "Output tokens per second reported by Strata at the latest scrape.",
+      "title": "Generation speed (last active, 60s)",
+      "description": "Most recent nonzero throughput sample within the last 60 seconds. Falls back to the current reading (normally zero) when idle for longer; no data when the scrape target is down. This is not a continuous instantaneous rate.",
       "type": "gauge",
       "datasource": {
         "type": "prometheus",
@@ -56,7 +56,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "llamacpp:predicted_tokens_seconds{job=\"strata\"}",
+          "expr": "(last_over_time((llamacpp:predicted_tokens_seconds{job=\"strata\"} > 0)[1m:5s]) or llamacpp:predicted_tokens_seconds{job=\"strata\"}) and on(job, instance) (up{job=\"strata\"} == 1)",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "instant": true,
@@ -66,8 +66,8 @@
     },
     {
       "id": 14,
-      "title": "Prompt processing speed",
-      "description": "Input tokens per second reported by Strata at the latest scrape.",
+      "title": "Prompt processing speed (last active, 60s)",
+      "description": "Most recent nonzero throughput sample within the last 60 seconds. Falls back to the current reading (normally zero) when idle for longer; no data when the scrape target is down. This is not a continuous instantaneous rate.",
       "type": "gauge",
       "datasource": {
         "type": "prometheus",
@@ -111,7 +111,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "llamacpp:prompt_tokens_seconds{job=\"strata\"}",
+          "expr": "(last_over_time((llamacpp:prompt_tokens_seconds{job=\"strata\"} > 0)[1m:5s]) or llamacpp:prompt_tokens_seconds{job=\"strata\"}) and on(job, instance) (up{job=\"strata\"} == 1)",
           "legendFormat": "{{instance}}",
           "refId": "A",
           "instant": true,
