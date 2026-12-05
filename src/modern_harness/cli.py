@@ -4,7 +4,7 @@ import json
 import subprocess
 from pathlib import Path
 import httpx
-from .indexer import documents
+from .sync import sync_repository
 
 def main():
     parser=argparse.ArgumentParser(prog="harness")
@@ -16,8 +16,13 @@ def main():
     symbol=sub.add_parser("symbol"); symbol.add_argument("symbol"); symbol.add_argument("--source")
     remember=sub.add_parser("remember"); remember.add_argument("scope"); remember.add_argument("note")
     models=sub.add_parser("models")
+    sub.add_parser("mcp", help="Run the local repository MCP write tools over stdio")
     bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
     args=parser.parse_args()
+    if args.cmd == "mcp":
+        from .worker_mcp import run
+        run()
+        return
     if args.cmd in {"models","benchmark"}:
         from .inference import list_models, benchmark, PROMPT
         if args.cmd=="benchmark" and (args.repetitions<1 or args.max_tokens<1): parser.error("positive repetitions and max-tokens required")
@@ -35,22 +40,7 @@ def main():
         if args.cmd=="index":
             root=Path(args.path).resolve()
             if not root.is_dir(): parser.error("index requires a directory")
-            state=Path.home()/".cache/modern-harness/index.json"
-            state.parent.mkdir(parents=True,exist_ok=True)
-            data=json.loads(state.read_text()) if state.exists() else {}
-            info=client.get("/knowledge/info"); info.raise_for_status()
-            namespace=url+"|"+info.json()["collection"]+"|"+str(root)
-            previous=data.get(namespace,{})
-            current={}
-            for source,digest,fragments in documents(root):
-                current[source]=digest
-                if args.force or previous.get(source)!=digest:
-                    client.put("/knowledge/source",json={"source":source,"fragments":[f.model_dump() for f in fragments]}).raise_for_status()
-                    print(source)
-            for source in previous.keys()-current.keys():
-                client.put("/knowledge/source",json={"source":source,"fragments":[]}).raise_for_status()
-            data[namespace]=current
-            tmp=state.with_suffix(".tmp"); tmp.write_text(json.dumps(data)); tmp.replace(state)
+            sync_repository(client, root, force=args.force, on_change=print)
         else:
             if args.cmd=="search":
                 response=client.post("/knowledge/search",json={"query":args.query,"source":args.source})

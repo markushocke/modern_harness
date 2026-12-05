@@ -12,10 +12,10 @@ Modern Harness separates persistent AI infrastructure from compute-intensive exe
 | FastAPI / MCP: knowledge access and memory tools | FastEmbed: embedding generation |
 | Qdrant: hybrid vector index and source metadata | System and accelerator exporters |
 | SQLite: explicitly curated notes | Backend-specific model files and runtime settings |
-| Prometheus / Grafana: metrics and dashboards | Optional local indexing CLI |
+| Prometheus / Grafana: metrics and dashboards | Local indexing CLI / stdio MCP write tools |
 | Optional Open WebUI and Phoenix | No required persistent application database |
 
-The indexing CLI may run on any machine with access to the source files. It tracks file hashes and submits changed fragments to the server. The knowledge service requests embeddings from the worker and owns the index. Agents retrieve relevant fragments through MCP or REST; source files remain authoritative.
+The indexing CLI may run on any machine with access to the source files. It tracks file hashes and submits changed fragments to the server. The knowledge service requests embeddings from the worker and owns the index. Agents retrieve relevant fragments through MCP or REST; source files remain authoritative. A local stdio MCP process on the agent's machine exposes repository indexing and approved note writes using the same authenticated server REST API. It derives the Git root from its workspace; no remote filesystem access is needed.
 
 ## Interfaces
 

@@ -54,7 +54,10 @@ def documents(root):
     for path in paths:
         if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
             continue
-        if any(p.startswith(".") or p in {"build", "node_modules", "data"} for p in path.relative_to(root).parts):
+        if any(p.startswith(".") or p.lower() in {"build", "node_modules", "data", "secrets", "credentials"} for p in path.relative_to(root).parts):
+            continue
+        # Local agent configuration may contain inline API credentials.
+        if path.name.lower() in {"opencode.json", "opencode.jsonc"}:
             continue
         if path.suffix.lower() not in SUFFIXES or path.stat().st_size > 5_000_000:
             continue

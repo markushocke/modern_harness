@@ -45,7 +45,7 @@ Follow [worker setup](deployments/worker/README.md) for inference, embeddings an
 
 ## Connect your agent
 
-Use the gateway at `http://localhost:4000/v1`, model aliases `coding-dense` (llama.cpp), `coding-fast` (Strata), or `coding` (default), and MCP at `http://localhost:8001/mcp` with the configured bearer key. For distributed operation replace localhost with the server address. The [OpenCode example](integrations/opencode/opencode.json) uses the classic provider schema; adapt to your installed version.
+Use the gateway at `http://localhost:4000/v1`, model aliases `coding-dense` (llama.cpp), `coding-fast` (Strata), or `coding` (default), and MCP at `http://localhost:8001/mcp` with the configured bearer key. For distributed operation replace localhost with the server address. The [classic OpenCode example](integrations/opencode/opencode.json) uses the V1 provider schema. For V2, merge the [MCP configuration](integrations/opencode/opencode-v2-mcp.json) with your existing inference provider. The local worker MCP provides explicit incremental indexing and approved note writes from the current Git workspace; see [Knowledge](docs/knowledge.md).
 
 | Server endpoint | Port |
 | --- | ---: |
@@ -72,6 +72,6 @@ llama-swap starts and stops the selected engine on demand; use one model per ses
 
 ## Status
 
-Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, CLI and infrastructure configuration are included; retrieval quality validation, complete AI tracing, real engine-switch validation and deployment acceptance remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
+Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, local MCP write tools, CLI and infrastructure configuration are included; retrieval quality validation, complete AI tracing, real engine-switch validation and deployment acceptance remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
 
 #LocalAI #MCP #RAG #SelfHosted #Observability

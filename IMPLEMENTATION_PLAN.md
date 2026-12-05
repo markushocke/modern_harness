@@ -23,11 +23,15 @@
 ## L4 — Knowledge
 - [x] Hybrid dense/BM25 retrieval, lexical symbols, syntax-aware chunks, incremental indexing and model-versioned collections.
 - [x] Prior retrieval, syntax and REST tests passed in CI at a3581e7.
+- [x] Local worker MCP incremental repository indexing using the shared CLI manifest and serialized local sync.
+- [ ] Repository identities, scoped retrieval and automatic change tracking.
 - [ ] Crash-safe source replacement, writer coordination and index recovery.
 - [ ] Real embedding and repository retrieval evaluation, token-aware chunking, optional semantic symbol resolution.
 
 ## L5 — Tools and memory
 - [x] Authenticated REST and MCP tools; explicit SQLite memory.
+- [x] Local worker MCP write tool for explicitly approved project notes.
+- [ ] Live OpenCode V2 acceptance for local write tools.
 - [ ] MCP network/auth acceptance and optional scoped authorization; document single-tenant boundary.
 - [ ] Backup/restore and memory lifecycle checks.
 

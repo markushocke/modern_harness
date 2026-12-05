@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 name = "modern-harness"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["fastapi>=0.115,<1","uvicorn>=0.34,<1","mcp>=1.12,<2","qdrant-client>=1.14,<2","httpx>=0.28,<1","prometheus-client>=0.21,<1","pymupdf>=1.25,<2","tree-sitter>=0.25,<0.26","tree-sitter-cpp>=0.23,<0.24","tree-sitter-python>=0.23,<0.26"]
+dependencies = ["fastapi>=0.115,<1","uvicorn>=0.34,<1","mcp>=1.12,<2","qdrant-client>=1.14,<2","httpx>=0.28,<1","filelock>=3.16,<4","prometheus-client>=0.21,<1","pymupdf>=1.25,<2","tree-sitter>=0.25,<0.26","tree-sitter-cpp>=0.23,<0.24","tree-sitter-python>=0.23,<0.26"]
 [project.optional-dependencies]
 worker = ["fastembed>=0.7,<1"]
 test = ["pytest>=8,<9"]
