@@ -10,15 +10,24 @@ harness symbol "RuntimeDatabase::prepare_publication"
 
 Search supports an exact source-path filter via `--source`. MCP exposes `knowledge_search` and `repository_search_symbol`. Symbol lookup is case-sensitive and lexical, including qualified names literally present in the text; it does not resolve namespaces, types, declarations or references like a compiler. Tree-sitter locates C++ and Python syntax boundaries, with line-based fallback for parse errors. Very long fragments are bounded by characters; model tokenization may truncate them.
 
-## OpenCode V2: local write tools
+## OpenCode V2: unified local knowledge MCP
 
-Install the CLI on the machine running OpenCode (for example with `pipx install -e .` in the Modern Harness checkout; re-install after dependency changes). Merge [the V2 MCP configuration](../integrations/opencode/opencode-v2-mcp.json) into the project or global OpenCode configuration, keeping the existing provider and agent settings. Use the actual knowledge server address in both URLs and supply the existing `HARNESS_API_KEY` environment variable. The remote MCP server remains responsible for reads. The local stdio server runs in the current workspace and submits authenticated REST writes to the same server.
+Use the [managed worker setup](worker-managed.md) or merge
+[the V2 MCP configuration](../integrations/opencode/opencode-v2-mcp.json)
+with your existing provider. The `harness_knowledge` local stdio server runs
+with the agent's permissions and uses authenticated REST via the same server.
+It exposes `index_repository`, `search`, `find_symbol`, `list_sources`,
+`inspect_source`, `search_notes`, `save_note` and `statistics`.
+The remote HTTP MCP remains compatible for other clients; the managed worker
+does not need it. Replace previous `harness` / `harness_worker` entries.
+An MCP initialization instruction describes explicit index and note policy;
+it is not a technical permission check.
 
-- `harness_worker_repository_index`: detects the Git root, synchronizes tracked supported files, and returns counts and scope. Uses the same manifest as the CLI, including deleted sources and unchanged-file skipping. Call at the start of authorized work and after relevant changes, not on every prompt.
-- `harness_worker_memory_remember`: persists an explicitly approved note under the absolute Git root. Retrieve it with `harness_memory_search` using that scope.
-- OpenCode starts the local process; no additional listening port, server rebuild, background daemon, or manual indexing command is necessary when the agent calls the tool.
-
-Only enable indexing in approved repositories. Git-tracked content can contain secrets even when common credential paths and OpenCode config files are excluded. New untracked files are not indexed until tracked. Notes and source files remain distinct; checkpoints in the working tree are authoritative. Multiple repositories use separate local manifest entries, but the server still uses its shared index and exact source filters. No automatic filesystem watcher or repository-prefix retrieval filter is implemented yet.
+The working directory selects the current approved Git checkout. MCP retrieval is
+checkout-scoped by default; local CLI and Explorer offer all-checkout inspection.
+The persisted installation ID and checkout path identify new sources and notes.
+See [Knowledge Explorer](knowledge-explorer.md) for status, migration and limits.
+No automatic watcher or research ingestion is implemented.
 
 ## Migration
 
@@ -26,6 +35,6 @@ Upgrade server and worker together. Configure both with the same model and dimen
 
 ## Limits
 
-Single server process, single trust domain. Source replacement prepares vectors before writes and serializes local readers and writers, but Qdrant upsert and cleanup are separate operations, not crash-atomic. Source paths are currently absolute; avoid collisions between clients with identical paths. Index only approved directories and never include secrets. No automatic agent-output ingestion.
+Single server process, single trust domain. Source replacement prepares vectors before writes and serializes local readers and writers, but Qdrant upsert and cleanup are separate operations, not crash-atomic. New source replacements are scoped by checkout ID and absolute path; legacy unscoped writes remain separate. Index only approved directories and never include secrets. No automatic agent-output ingestion.
 
 Tests use synthetic embeddings to exercise retrieval mechanics without downloading models. Real-model retrieval quality and distributed deployment still require validation.

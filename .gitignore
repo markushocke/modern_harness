@@ -8,3 +8,6 @@ models/
 
 worker.env
 llama-swap.local.yaml
+
+worker.toml
+opencode.jsonc

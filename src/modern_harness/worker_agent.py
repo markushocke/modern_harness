@@ -1,0 +1,226 @@
+"""Generate ephemeral configuration and launch the agent only inside nono."""
+import asyncio
+import errno
+import json
+import os
+from pathlib import Path
+import subprocess
+import socket
+import sys
+import tempfile
+from urllib.parse import urlsplit
+import httpx
+import json5
+from .knowledge_client import client, request
+from .worker_mcp import repository_root, TOOLS
+from .worker_services import executable, state_dir
+
+
+def local_mcp(server_url):
+    return {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
+            "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
+            "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}"}}
+
+
+def merged_config(base, cfg):
+    if not isinstance(base, dict):
+        raise ValueError("OpenCode configuration must be an object")
+    # OpenCode V2 provider is generated from the same gateway contract as doctor.
+    config = json.loads(json.dumps(base))
+    if "provider" in config:
+        raise ValueError("OpenCode V1 provider schema; use an optional V2 base configuration")
+    providers = config.setdefault("providers", {})
+    if not isinstance(providers, dict):
+        raise ValueError("Expected OpenCode V2 providers object")
+    providers["harness"] = {
+        "name": "Modern Harness", "package": "@opencode/ai/providers/openai-compatible",
+        "env": ["HARNESS_API_KEY"],
+        "settings": {"baseURL": cfg.server.gateway, "apiKey": "{env:HARNESS_API_KEY}"},
+        "models": {cfg.server.model: {"name": "Harness / Strata",
+                   "capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
+                   "limit": {"context": cfg.agent.context, "output": cfg.agent.output}}},
+    }
+    config["model"] = "harness/" + cfg.server.model
+    mcp = config.setdefault("mcp", {})
+    if not isinstance(mcp, dict):
+        raise ValueError("Expected OpenCode V2 mcp object")
+    servers = mcp.setdefault("servers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("Expected OpenCode V2 mcp.servers object")
+    if any(k in mcp for k in ("harness", "harness_worker")):
+        raise ValueError("Legacy OpenCode V1 MCP config; use V2 mcp.servers")
+    for old in ("harness", "harness_worker"):
+        servers.pop(old, None)
+    servers["harness_knowledge"] = local_mcp(cfg.server.knowledge)
+    return config
+
+
+def _outside_workspace(path, root, label):
+    path = Path(path).expanduser().resolve()
+    if path == root or path.is_relative_to(root):
+        raise ValueError(f"{label} is inside the agent-writable project; install/copy it outside: {path}")
+    return path
+
+
+def managed_cache():
+    return (Path.home() / ".cache/modern-harness").resolve()
+
+def sandbox_command(cfg, project, config_file, *, check=False):
+    # All arguments are argv elements, no shell interpolation and no fallback without nono.
+    agent = cfg.agent
+    domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
+    cache = managed_cache()
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # The only extra writable host path is the local indexing manifest/cache.
+    command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
+               "--allow", str(project), "--allow", str(cache),
+               "--isolate", "net,loopback", "--read", str(config_file)]
+    for p in (Path(sys.prefix), Path(__file__).parent, *map(Path, agent.read)):
+        command.extend(["--read", str(p.expanduser().resolve())])
+    for host in domains:
+        command.extend(["--allow-domain", host])
+    command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
+    command.extend([sys.executable, "-I", "-m", "modern_harness.cli", "_agent_check"] if check else
+                   [sys.executable, "-I", "-m", "modern_harness.cli", "_agent_start", executable(agent.executable)])
+    return command
+
+
+def validate_launch(cfg, config_path, project):
+    root = repository_root(Path(project).resolve())
+    # IPC mediation is not implied by --isolate net,loopback. Require the exact hardened
+    # profile rather than silently accepting a less restrictive arbitrary profile.
+    if cfg.agent.profile != "harness-opencode":
+        raise ValueError("Managed agent must use the hardened harness-opencode nono profile")
+    profile = Path(os.getenv("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "nono/profiles/harness-opencode.json"
+    try:
+        data = json.loads(profile.read_text())
+    except FileNotFoundError as exc:
+        raise ValueError("Install deployments/worker/nono-harness-opencode.json in ~/.config/nono/profiles/harness-opencode.json") from exc
+    if (data.get("extends") != "nolabs-ai/opencode" or
+        data.get("linux") != {"af_unix_mediation": "pathname"} or
+        data.get("security") != {"capability_elevation": False} or
+        set(data) != {"extends", "meta", "linux", "security"}):
+        raise ValueError("Unexpected hardened nono profile; use the supplied profile without extra socket grants")
+    trusted = [(config_path, "Worker config"), (profile, "nono profile"),
+               (Path(__file__), "Harness Python installation"),
+               (sys.prefix, "Harness Python environment"),
+               (executable(cfg.agent.nono), "nono executable"),
+               (executable(cfg.agent.executable), "OpenCode executable"),
+               (state_dir(), "Worker service state")]
+    trusted.append((executable(cfg.inference.executable), "Strata executable"))
+    for exporter in (cfg.monitoring.node, cfg.monitoring.gpu):
+        if exporter.enabled:
+            trusted.append((executable(exporter.executable), "Exporter executable"))
+    if cfg.agent.config:
+        trusted.append((cfg.agent.config, "Base OpenCode config"))
+    # Use the dedicated host cache, not an arbitrary environment-controlled writable grant.
+    cache = managed_cache()
+    for path, label in trusted:
+        resolved = _outside_workspace(path, root, label)
+        _outside_workspace(resolved, cache, label)
+    if state_dir().resolve() == cache or cache.is_relative_to(state_dir().resolve()):
+        raise ValueError("Index cache must not overlap worker service state")
+    if not os.environ.get("HARNESS_API_KEY"):
+        raise ValueError("Export HARNESS_API_KEY before starting the agent")
+    return root
+
+
+def launch(cfg, config_path, project, *, check=False):
+    root = validate_launch(cfg, config_path, project)
+    key = os.environ.get("HARNESS_API_KEY")
+    if not key:
+        raise ValueError("Export HARNESS_API_KEY before starting the agent")
+    # Trusted base is only read. No secret is written to generated JSON or passed in argv.
+    base = {}
+    if cfg.agent.config:
+        with Path(cfg.agent.config).expanduser().open() as source:
+            base = json5.load(source, allow_duplicate_keys=False)
+    generated = merged_config(base, cfg)
+    folder = state_dir()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp:
+        file = Path(temp) / "opencode.json"
+        file.write_text(json.dumps(generated, indent=2))
+        file.chmod(0o600)
+        # Only forward runtime/session variables and the harness key. Do not copy arbitrary
+        # cloud/SSH credentials into the agent process environment.
+        names = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "LANG",
+                 "LC_ALL", "LC_CTYPE", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
+                 "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+                 "HARNESS_API_KEY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
+        inherited = {name: value for name, value in os.environ.items() if name in names}
+        env = dict(inherited, OPENCODE_CONFIG=str(file), HARNESS_URL=cfg.server.knowledge,
+                   HARNESS_GATEWAY_URL=cfg.server.gateway,
+                   HARNESS_CACHE_DIR=str(managed_cache()))
+        # A live host socket canary proves Unix IPC denial even on machines without
+        # Docker or a session bus. No data are exchanged with the canary.
+        with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary:
+            path = str(Path(canary_dir) / "host.sock")
+            canary.bind(path)
+            canary.listen(1)
+            env["HARNESS_IPC_CANARY"] = path
+            return subprocess.call(sandbox_command(cfg, root, file, check=check), cwd=root, env=env)
+
+
+async def _mcp_check():
+    """Real stdio handshake and scoped inventory through the very same sandbox."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    params = StdioServerParameters(command=sys.executable,
+                                   args=["-I", "-m", "modern_harness.cli", "mcp"],
+                                   env=dict(os.environ))
+    async with stdio_client(params) as (read, write):
+        async with ClientSession(read, write) as session:
+            await session.initialize()
+            tools = {t.name for t in (await session.list_tools()).tools}
+            if tools != TOOLS:
+                raise RuntimeError(f"Unexpected MCP tool catalogue: {sorted(tools)}")
+            result = await session.call_tool("statistics", {})
+            if result.isError:
+                raise RuntimeError("MCP statistics failed: " + str(result.content))
+            return sorted(tools)
+
+
+def check_ipc():
+    """Never send data to privileged daemons. A successful connect itself is a failure."""
+    canary = os.environ.get("HARNESS_IPC_CANARY")
+    if not canary:
+        raise RuntimeError("Host IPC canary missing; start via harness agent/work")
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+        conn.settimeout(1)
+        try:
+            conn.connect(canary)
+        except OSError as exc:
+            if exc.errno not in (errno.EACCES, errno.EPERM):
+                raise RuntimeError("Cannot establish that nono denied host Unix IPC") from exc
+        else:
+            raise RuntimeError("Sandbox connected to host IPC canary; refusing to run OpenCode")
+    runtime = Path(os.getenv("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    paths = [runtime / "bus", runtime / "systemd/private", Path("/var/run/docker.sock"),
+             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket")]
+    for path in paths:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(1)
+            try:
+                conn.connect(str(path))
+            except OSError:
+                continue
+            raise RuntimeError(f"Sandbox unexpectedly permits a privileged UNIX socket: {path}")
+
+
+def check_inside():
+    check_ipc()
+    with client() as http:
+        knowledge = request(http, "GET", "/knowledge/info")
+    with client(os.environ["HARNESS_GATEWAY_URL"]) as http:
+        # Use full URL to retain the /v1 base path with all httpx versions.
+        models = request(http, "GET", os.environ["HARNESS_GATEWAY_URL"].rstrip("/") + "/models")
+    tools = asyncio.run(asyncio.wait_for(_mcp_check(), timeout=120))
+    print(json.dumps({"knowledge": knowledge, "gateway_models": [m["id"] for m in models["data"]],
+                      "mcp_tools": tools, "sandbox_check": "passed"}, indent=2))
+
+
+def start_inside(agent):
+    check_ipc()
+    # Do not involve a shell and do not leave the sandbox; exec inherits restrictions.
+    os.execv(agent, [agent, "--standalone"])

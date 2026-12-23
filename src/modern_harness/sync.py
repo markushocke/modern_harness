@@ -7,6 +7,7 @@ import httpx
 from filelock import FileLock
 
 from .indexer import documents
+from .repository import cache_dir, identity
 
 
 def sync_repository(
@@ -20,7 +21,8 @@ def sync_repository(
     root = root.resolve()
     if not root.is_dir():
         raise ValueError("Index requires a directory")
-    state = state or Path.home() / ".cache/modern-harness/index.json"
+    state = state or cache_dir() / "index.json"
+    repo = identity(root, state)
     state.parent.mkdir(parents=True, exist_ok=True)
     # Share the existing CLI manifest. Serialize readers/writers across local
     # OpenCode sessions and CLI processes, including different repositories.
@@ -29,7 +31,7 @@ def sync_repository(
         info = client.get("/knowledge/info")
         info.raise_for_status()
         collection = info.json()["collection"]
-        namespace = str(client.base_url).rstrip("/") + "|" + collection + "|" + str(root)
+        namespace = str(client.base_url).rstrip("/") + "|" + collection + "|" + repo["repository_id"]
         previous = data.get(namespace, {})
         current = {}
         changed = 0
@@ -38,6 +40,7 @@ def sync_repository(
             if force or previous.get(source) != digest:
                 client.put("/knowledge/source", json={
                     "source": source,
+                    "metadata": {**repo, "relative_path": str(Path(source).relative_to(root)), "digest": digest},
                     "fragments": [fragment.model_dump() for fragment in fragments],
                 }).raise_for_status()
                 changed += 1
@@ -47,6 +50,7 @@ def sync_repository(
         for source in sorted(removed):
             client.put("/knowledge/source", json={
                 "source": source, "fragments": [],
+                "metadata": {**repo, "relative_path": str(Path(source).relative_to(root)), "digest": previous[source]},
             }).raise_for_status()
         # Do not advance the manifest after a partially failed sync.
         data[namespace] = current
@@ -55,6 +59,7 @@ def sync_repository(
         tmp.replace(state)
         return {
             "repository": str(root),
+            **repo,
             "collection": collection,
             "changed": changed,
             "removed": len(removed),

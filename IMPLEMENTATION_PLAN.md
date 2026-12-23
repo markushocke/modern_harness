@@ -24,14 +24,15 @@
 - [x] Hybrid dense/BM25 retrieval, lexical symbols, syntax-aware chunks, incremental indexing and model-versioned collections.
 - [x] Prior retrieval, syntax and REST tests passed in CI at a3581e7.
 - [x] Local worker MCP incremental repository indexing using the shared CLI manifest and serialized local sync.
-- [ ] Repository identities, scoped retrieval and automatic change tracking.
+- [x] Per-installation checkout identities and scoped retrieval (legacy preserved).
+- [ ] Automatic change tracking.
 - [ ] Crash-safe source replacement, writer coordination and index recovery.
 - [ ] Real embedding and repository retrieval evaluation, token-aware chunking, optional semantic symbol resolution.
 
 ## L5 — Tools and memory
 - [x] Authenticated REST and MCP tools; explicit SQLite memory.
 - [x] Local worker MCP write tool for explicitly approved project notes.
-- [ ] Live OpenCode V2 acceptance for local write tools.
+- [ ] Live OpenCode V2 acceptance for the unified local Knowledge MCP.
 - [ ] MCP network/auth acceptance and optional scoped authorization; document single-tenant boundary.
 - [ ] Backup/restore and memory lifecycle checks.
 
@@ -41,3 +42,16 @@
 - [ ] Record compatible version matrix, security review and release checklist.
 
 Checked items denote implemented repository work unless an explicit validation result is stated. Real engine and hardware tests are not implied.
+
+
+## W — All-in-one worker and Knowledge Explorer
+
+- [x] W1: validated worker TOML, direct Strata profile, optional trusted V2 agent configuration.
+- [x] W2: systemd user service plan, readiness checks, rollback, managed stop/status/logs.
+- [x] W3: unified local `harness_knowledge` MCP with eight named tools; scope IDs, authenticated REST inventory and notes, legacy preservation.
+- [x] W4: hardened nono launcher, generated provider configuration, standalone agent and Unix IPC canary; no unsandboxed fallback.
+- [x] W5: diagnostic commands for real models, embeddings and sandboxed stdio MCP; local synthetic regression coverage.
+- [ ] W6: real worker/NAS hardware, systemd, Strata, exporter and nono/OpenCode acceptance, including actual tool calling and effective sandbox grants.
+- [x] Knowledge Explorer: stored-source inventory, scoped search/inspection, provenance, notes and explicit removals, CLI parity.
+- [ ] Scale inventory with a durable source catalogue; backup/restore and operator deployment acceptance.
+- [ ] Autonomous external research/ingestion and source evaluation (separate milestone).

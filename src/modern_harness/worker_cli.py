@@ -1,0 +1,78 @@
+"""Worker and agent entry points, shared host configuration."""
+import json
+import os
+from pathlib import Path
+import httpx
+from .worker_config import load_config
+from .worker_services import Services, plan
+from .worker_agent import launch, validate_launch
+
+
+def configure(sub):
+    worker = sub.add_parser("worker", help="Manage worker host services via systemd")
+    worker.add_argument("--config")
+    commands = worker.add_subparsers(dest="worker_cmd", required=True)
+    for name in ("up", "down", "status", "logs", "doctor"):
+        commands.add_parser(name)
+    for name in ("agent", "work"):
+        agent = sub.add_parser(name, help="Start OpenCode inside nono" if name == "agent" else "Prepare worker and start sandboxed OpenCode")
+        agent.add_argument("project", nargs="?", default=".")
+        agent.add_argument("--config")
+        agent.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
+    sub.add_parser("_agent_check", help="Internal: inspect gateway and stdio MCP from inside the sandbox")
+    sub.add_parser("_agent_start", help="Internal: verify IPC denial, then exec OpenCode").add_argument("executable")
+
+
+def doctor(cfg):
+    key = os.environ.get("HARNESS_API_KEY")
+    if not key:
+        raise ValueError("Export HARNESS_API_KEY for the server checks")
+    with httpx.Client(timeout=180, trust_env=False) as http:
+        def get(url, headers=None):
+            r = http.get(url, headers=headers)
+            r.raise_for_status()
+            return r.json()
+        auth = {"Authorization": "Bearer " + key}
+        info = get(cfg.server.knowledge + "/knowledge/info", auth)
+        gateway = get(cfg.server.gateway + "/models", auth)
+        if cfg.server.model not in {m["id"] for m in gateway["data"]}:
+            raise RuntimeError(f"Gateway model not available: {cfg.server.model}")
+        worker_headers = {"Authorization": "Bearer " + os.environ["INFERENCE_API_KEY"]} if os.getenv("INFERENCE_API_KEY") else None
+        backend = get(cfg.inference.url + "/v1/models", worker_headers)
+        if cfg.inference.model_id not in {m["id"] for m in backend["data"]}:
+            raise RuntimeError(f"Strata model not available: {cfg.inference.model_id}")
+        if cfg.embedding.enabled:
+            if info["dimension"] != cfg.embedding.dimension or info["model"] != cfg.embedding.model:
+                raise RuntimeError("Embedding model/dimension differs from server configuration")
+            response = http.post(cfg.embedding.url + "/v1/hybrid-embeddings",
+                                 json={"model": cfg.embedding.model, "input": "health check", "query": True})
+            response.raise_for_status()
+            vector = response.json()["data"][0]
+            if len(vector["embedding"]) != cfg.embedding.dimension or "sparse" not in vector:
+                raise RuntimeError("Unexpected hybrid embedding response")
+        print(json.dumps({"knowledge": info, "gateway_model": cfg.server.model,
+                          "strata_model": cfg.inference.model_id, "checks": "passed"}, indent=2))
+
+
+def run(args):
+    if args.cmd == "worker":
+        services = Services()
+        if args.worker_cmd == "down":
+            services.down()
+        elif args.worker_cmd == "status":
+            print(json.dumps(services.status(), indent=2))
+        elif args.worker_cmd == "logs":
+            return services.logs()
+        else:
+            cfg, _ = load_config(args.config)
+            if args.worker_cmd == "up":
+                print(json.dumps(services.up(plan(cfg)), indent=2))
+            else:
+                doctor(cfg)
+        return 0
+    cfg, path = load_config(args.config)
+    if args.cmd == "work":
+        validate_launch(cfg, path, Path(args.project))
+        print(json.dumps(Services().up(plan(cfg)), indent=2))
+        doctor(cfg)
+    return launch(cfg, path, Path(args.project), check=args.check)

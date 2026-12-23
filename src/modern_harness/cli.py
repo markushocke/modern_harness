@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 import httpx
 from .sync import sync_repository
+from . import knowledge_cli
+from . import worker_cli
 
 def main():
     parser=argparse.ArgumentParser(prog="harness")
@@ -16,9 +18,24 @@ def main():
     symbol=sub.add_parser("symbol"); symbol.add_argument("symbol"); symbol.add_argument("--source")
     remember=sub.add_parser("remember"); remember.add_argument("scope"); remember.add_argument("note")
     models=sub.add_parser("models")
-    sub.add_parser("mcp", help="Run the local repository MCP write tools over stdio")
+    sub.add_parser("mcp", help="Run the local knowledge MCP over stdio")
+    knowledge_cli.configure(sub.add_parser("knowledge", help="Inspect persistent knowledge"))
     bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
+    worker_cli.configure(sub)
     args=parser.parse_args()
+    if args.cmd in ("worker", "agent", "work"):
+        try:
+            raise SystemExit(worker_cli.run(args) or 0)
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
+    if args.cmd == "_agent_start":
+        from .worker_agent import start_inside
+        return start_inside(args.executable)
+    if args.cmd == "_agent_check":
+        from .worker_agent import check_inside
+        return check_inside()
+    if args.cmd == "knowledge":
+        return knowledge_cli.run(args)
     if args.cmd == "mcp":
         from .worker_mcp import run
         run()
@@ -50,3 +67,6 @@ def main():
                 response=client.post("/memory",json={"scope":args.scope,"note":args.note})
             response.raise_for_status()
             print(json.dumps(response.json(),indent=2,ensure_ascii=False))
+
+if __name__ == "__main__":
+    main()

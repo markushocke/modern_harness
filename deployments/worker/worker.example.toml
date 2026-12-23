@@ -1,0 +1,44 @@
+# Copy to ~/.config/modern-harness/worker.toml (outside writable projects).
+# Keep private credentials in environment; never put the API key here.
+[server]
+gateway = "http://nas.example.internal:4000/v1"
+knowledge = "http://nas.example.internal:8001"
+model = "coding"
+
+[inference]
+backend = "strata"
+executable = "strata"
+profile = "coding-fast" # existing downloaded model; profile must serve on port 8080
+model_id = "strata" # replace with real /v1/models ID
+url = "http://127.0.0.1:8080" # adjust if profile binds only to a LAN IP
+startup_timeout = 300
+
+[embedding]
+enabled = true
+# Restrict with host firewall to server; ideally bind specifically to worker LAN IP.
+bind = "0.0.0.0"
+port = 8081
+model = "intfloat/multilingual-e5-large"
+dimension = 1024
+threads = 2
+
+[monitoring.node]
+enabled = false # enable after installing native exporter
+executable = "node_exporter"
+args = ["--web.listen-address=:9100"]
+url = "http://127.0.0.1:9100"
+
+[monitoring.gpu]
+enabled = false
+executable = "nvidia_gpu_exporter"
+args = []
+url = "http://127.0.0.1:9835"
+
+[agent]
+executable = "opencode"
+# config = "~/.config/modern-harness/opencode.jsonc" # optional trusted OpenCode V2 base
+context = 65536 # match your actual Strata profile
+output = 8192
+nono = "nono"
+profile = "harness-opencode"
+read = [] # add only required read-only runtime paths

@@ -69,6 +69,8 @@ curl -fsS http://127.0.0.1:4000/v1/models \
 
 Export the configured API key in the shell before the second command; use the configured server address if not bound to loopback. A health response does not prove that inference or embeddings are reachable. Verify a generation request and a knowledge query after indexing.
 
+Open the [Knowledge Explorer](../../docs/knowledge-explorer.md) at `http://<server>:8001/explorer`. Use the same server bearer key for actual data retrieval.
+
 ## 4. Operations
 
 Keep Qdrant on the private Compose network. Use local persistent volumes; do not put live database files on network shares. Back up the stopped knowledge and Qdrant volumes together, plus configuration and other state as required. Restrict client and worker access with network controls. Do not expose this single-tenant stack directly to the public internet.

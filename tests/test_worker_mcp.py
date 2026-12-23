@@ -5,7 +5,7 @@ import subprocess
 import httpx
 import pytest
 
-from modern_harness.worker_mcp import WorkerKnowledge, build_mcp, repository_root
+from modern_harness.worker_mcp import WorkerKnowledge, build_mcp, repository_root, TOOLS
 
 
 def git_repo(path):
@@ -50,11 +50,11 @@ def test_worker_incremental_and_separate_repositories(tmp_path):
     assert worker.index()["removed"] == 1
     assert requests[-1][1]["fragments"] == []
     assert other.index()["unchanged"] == 1
-    assert worker.remember("approved checkpoint") == {"scope": str(a), "id": 7}
-    assert requests[-1] == ("/memory", {"scope": str(a), "note": "approved checkpoint"})
-    assert {tool.name for tool in asyncio.run(build_mcp(worker).list_tools())} == {
-        "repository_index", "memory_remember",
-    }
+    scope = worker.repository()["repository_id"]
+    assert scope != other.repository()["repository_id"]
+    assert worker.remember("approved checkpoint") == {"scope": scope, "id": 7}
+    assert requests[-1] == ("/memory", {"scope": scope, "note": "approved checkpoint"})
+    assert {tool.name for tool in asyncio.run(build_mcp(worker).list_tools())} == TOOLS
 
 
 def test_worker_failed_sync_does_not_advance_manifest(tmp_path):

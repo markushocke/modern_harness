@@ -1,5 +1,7 @@
 # Worker setup
 
+For the one-command direct Strata + OpenCode V2 setup, see [Managed worker](../../docs/worker-managed.md). The manual/swap alternatives below remain available.
+
 The worker executes inference and embedding workloads. It can share the server host or run independently. The server owns persistent knowledge, memory and dashboards.
 
 ![Server and worker architecture](../../docs/architecture.svg)

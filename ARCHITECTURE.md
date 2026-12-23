@@ -12,10 +12,10 @@ Modern Harness separates persistent AI infrastructure from compute-intensive exe
 | FastAPI / MCP: knowledge access and memory tools | FastEmbed: embedding generation |
 | Qdrant: hybrid vector index and source metadata | System and accelerator exporters |
 | SQLite: explicitly curated notes | Backend-specific model files and runtime settings |
-| Prometheus / Grafana: metrics and dashboards | Local indexing CLI / stdio MCP write tools |
+| Prometheus / Grafana: metrics and dashboards | Local indexing CLI / unified stdio Knowledge MCP |
 | Optional Open WebUI and Phoenix | No required persistent application database |
 
-The indexing CLI may run on any machine with access to the source files. It tracks file hashes and submits changed fragments to the server. The knowledge service requests embeddings from the worker and owns the index. Agents retrieve relevant fragments through MCP or REST; source files remain authoritative. A local stdio MCP process on the agent's machine exposes repository indexing and approved note writes using the same authenticated server REST API. It derives the Git root from its workspace; no remote filesystem access is needed.
+The indexing CLI may run on any machine with access to the source files. It tracks file hashes and submits changed fragments to the server. The knowledge service requests embeddings from the worker and owns the index. Agents retrieve relevant fragments through MCP or REST; source files remain authoritative. A local stdio MCP process on the agent's machine exposes scoped repository indexing, retrieval, inventory and explicit notes using the same authenticated server REST API. It derives the Git root from its workspace; no remote filesystem access is needed.
 
 ## Interfaces
 
@@ -57,3 +57,16 @@ Only one engine runs at a time under the default exclusive policy. Model-specifi
 - Phoenix is optional; end-to-end tracing and optional host wake-up are not yet implemented; actual engine-switch behavior needs deployment validation.
 
 See [implementation status](IMPLEMENTATION_PLAN.md).
+
+
+## Managed Linux worker
+
+The [managed worker](docs/worker-managed.md) uses systemd user services for direct
+Strata, embeddings and optional exporters. One TOML generates the V2 OpenCode
+provider and local `harness_knowledge` MCP configuration. nono confines OpenCode
+and child tools, including local MCP, with a host IPC denial canary. The optional
+legacy llama-swap deployment is independent; do not co-run engines.
+
+The [Knowledge Explorer](docs/knowledge-explorer.md) is served by Knowledge at
+`/explorer` and uses the same authenticated inventory/search/notes APIs. Legacy
+unscoped data is retained. Checkout IDs are retrieval scopes, not authorization.

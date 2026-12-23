@@ -1,0 +1,246 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const pageSize = 25;
+const state = { key: "", scope: "", view: "sources", sourceOffset: 0, fragmentOffset: 0, noteOffset: 0,
+  selected: null, request: null, generation: 0 };
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+function notice(text = "", error = false) {
+  $("notice").textContent = text;
+  $("notice").classList.toggle("error", error);
+}
+function format(value) { return Number(value).toLocaleString(); }
+function date(value) { return value ? new Date(value).toLocaleString() : "Not recorded (legacy)"; }
+function empty(container, message) { container.replaceChildren(el("p", message)); }
+function pagination(prefix, total, offset) {
+  $(prefix + "-page").textContent = total ? `${format(offset + 1)}–${format(Math.min(offset + pageSize, total))} of ${format(total)}` : "0 results";
+  $(prefix + "-prev").disabled = offset === 0;
+  $(prefix + "-next").disabled = offset + pageSize >= total;
+}
+function reset() {
+  state.generation++;
+  state.request?.abort();
+  state.request = null;
+  state.key = "";
+  state.scope = "";
+  state.selected = null;
+  state.sourceOffset = state.fragmentOffset = state.noteOffset = 0;
+  state.view = "sources";
+  $("key").value = "";
+  $("workspace").hidden = true;
+  $("logout").hidden = true;
+  $("login").hidden = false;
+  $("connection").textContent = "Not connected";
+  $("scope").replaceChildren(new Option("All checkouts", ""));
+  $("scope").value = "";
+  for (const id of ["sources", "fragments", "notes", "search-results", "provenance"]) $(id).replaceChildren();
+  $("query").value = "";
+  $("note-query").value = "";
+  $("search-meta").textContent = "";
+  selectView("sources");
+  clearDetail();
+}
+async function api(path, options = {}) {
+  const generation = state.generation;
+  const response = await fetch(path, {
+    ...options, signal: state.request?.signal, cache: "no-store",
+    headers: {"Authorization": "Bearer " + state.key, "Content-Type": "application/json"},
+  });
+  if (generation !== state.generation) throw new DOMException("Stale response", "AbortError");
+  if (response.status === 401) {
+    reset();
+    throw new Error("Authentication failed. Enter the server API key.");
+  }
+  if (!response.ok) throw new Error("Request failed: HTTP " + response.status);
+  const data = await response.json();
+  if (generation !== state.generation) throw new DOMException("Stale response", "AbortError");
+  return data;
+}
+function params(values) { return new URLSearchParams(Object.entries(values).filter(([,v]) => v !== null && v !== undefined)).toString(); }
+function scoped() { return state.scope ? { repository_id: state.scope } : {}; }
+async function action(work) {
+  state.request?.abort();
+  state.request = new AbortController();
+  const generation = ++state.generation;
+  notice();
+  try { await work(); }
+  catch (error) {
+    if (error.name !== "AbortError" && (generation === state.generation || !state.key)) notice(error.message, true);
+  }
+}
+async function statistics() {
+  const data = await api("/knowledge/statistics");
+  $("groups").textContent = format(data.repositories.length);
+  $("source-count").textContent = format(data.sources);
+  $("fragment-count").textContent = format(data.fragments);
+  $("note-count").textContent = format(data.notes);
+  $("collection").textContent = data.collection;
+  const choices = data.repositories.map(r => {
+    const option = new Option(r.name + (r.root ? " — " + r.root + " [" + r.repository_id.slice(0,8) + "]" : ""), r.repository_id);
+    return option;
+  });
+  // Notes may exist in a scope with no indexed files; all-notes view remains available.
+  $("scope").replaceChildren(new Option("All checkouts", ""), ...choices);
+  if (![...$("scope").options].some(o => o.value === state.scope)) state.scope = "";
+  $("scope").value = state.scope;
+}
+function clearDetail() {
+  state.selected = null;
+  state.fragmentOffset = 0;
+  $("detail-title").textContent = "Stored fragments";
+  $("detail-meta").textContent = "Select a source to inspect its persisted text.";
+  $("provenance").replaceChildren();
+  $("fragments").replaceChildren();
+  $("fragment-pagination").hidden = true;
+  $("remove-source").hidden = true;
+}
+async function sources() {
+  const data = await api("/knowledge/sources?" + params({...scoped(), offset: state.sourceOffset, limit: pageSize}));
+  const container = $("sources");
+  container.replaceChildren();
+  $("sources-meta").textContent = format(data.total) + " stored sources";
+  if (!data.items.length) empty(container, "No sources for this selection.");
+  for (const source of data.items) {
+    const button = el("button", source.relative_path, "source");
+    if (state.selected?.source === source.source && state.selected?.repository_id === source.repository_id) button.classList.add("active");
+    button.append(el("small", `${source.repository_name} · ${format(source.fragments)} fragments`));
+    button.onclick = () => action(async () => {
+      state.selected = source;
+      state.fragmentOffset = 0;
+      for (const child of container.children) child.classList.remove("active");
+      button.classList.add("active");
+      await fragments();
+    });
+    container.append(button);
+  }
+  pagination("sources", data.total, state.sourceOffset);
+}
+function fragment(row, search = false) {
+  const box = el("article", undefined, "fragment");
+  const title = el("header", (search ? (row.relative_path || row.source) + " · " : "") +
+    "Line " + row.line + (row.offset ? " · offset " + row.offset : "") +
+    (row.score !== undefined ? " · rank score " + Number(row.score).toFixed(4) : ""));
+  if (search) {
+    const open = el("button", "Inspect source");
+    open.onclick = () => action(async () => {
+      selectView("sources");
+      state.selected = {...row, repository_id: row.repository_id || "legacy", relative_path: row.relative_path || row.source};
+      state.fragmentOffset = 0;
+      await sources();
+      await fragments();
+    });
+    title.append(open);
+  }
+  box.append(title, el("pre", row.text));
+  return box;
+}
+async function fragments() {
+  if (!state.selected) return;
+  const source = state.selected;
+  const data = await api("/knowledge/inspect", {method:"POST", body:JSON.stringify({
+    source: source.source, repository_id: source.repository_id, offset: state.fragmentOffset, limit: pageSize})});
+  $("detail-title").textContent = source.relative_path;
+  $("detail-meta").textContent = format(data.total) + " stored fragments";
+  const provenance = $("provenance");
+  provenance.replaceChildren();
+  for (const [label, value] of [["Checkout", source.repository_id], ["Original path", source.source],
+    ["Indexed", date(source.indexed_at)], ["Content hash", source.digest || "Not recorded (legacy)"]]) {
+    provenance.append(el("dt", label), el("dd", value));
+  }
+  $("fragments").replaceChildren(...data.items.map(row => fragment(row)));
+  if (!data.items.length) empty($("fragments"), "No stored fragments.");
+  $("fragment-pagination").hidden = false;
+  $("remove-source").hidden = false;
+  pagination("fragments", data.total, state.fragmentOffset);
+}
+async function search() {
+  const query = $("query").value.trim();
+  if (!query) { empty($("search-results"), "Enter a search term."); return; }
+  const mode = $("mode").value;
+  const data = await api("/knowledge/" + mode, {method: "POST", body: JSON.stringify({
+    ...scoped(), [mode === "search" ? "query" : "symbol"]: query, limit: 20})});
+  $("search-meta").textContent = data.length + " results · " + (mode === "search" ? "dense + BM25 rank fusion; score is a rank score, not confidence" : "case-sensitive lexical lookup");
+  $("search-results").replaceChildren(...data.map(row => fragment(row, true)));
+  if (!data.length) empty($("search-results"), "No matches.");
+}
+async function notes() {
+  const data = await api("/memory/search?" + params({
+    scope: state.scope || undefined, query: $("note-query").value, offset: state.noteOffset, limit: pageSize}));
+  $("notes-meta").textContent = format(data.total) + " saved notes";
+  const items = data.items.map(note => {
+    const box = el("article", undefined, "note");
+    const header = el("header", note.scope + " · " + date(note.created_at));
+    const remove = el("button", "Delete note", "danger");
+    remove.onclick = () => {
+      if (!confirm("Permanently delete this saved note?")) return;
+      action(async () => {
+        await api("/memory/" + encodeURIComponent(note.id), {method:"DELETE"});
+        state.noteOffset = 0;
+        await statistics();
+        await notes();
+        notice("Note deleted.");
+      });
+    };
+    header.append(remove);
+    box.append(header, el("pre", note.note));
+    return box;
+  });
+  $("notes").replaceChildren(...items);
+  if (!items.length) empty($("notes"), "No saved notes for this selection.");
+  pagination("notes", data.total, state.noteOffset);
+}
+function selectView(view) {
+  state.view = view;
+  for (const name of ["sources", "search", "notes"]) {
+    $(name + "-view").hidden = view !== name;
+    $("tab-" + name).classList.toggle("selected", view === name);
+    $("tab-" + name).setAttribute("aria-pressed", String(view === name));
+  }
+}
+async function currentView() {
+  if (state.view === "sources") { await sources(); if (state.selected) await fragments(); }
+  else if (state.view === "notes") await notes();
+  else if ($("query").value.trim()) await search();
+}
+$("login-form").onsubmit = event => {
+  event.preventDefault();
+  state.key = $("key").value;
+  $("key").value = "";
+  action(async () => {
+    await statistics();
+    $("login").hidden = true;
+    $("logout").hidden = false;
+    $("workspace").hidden = false;
+    $("connection").textContent = "Connected";
+    await sources();
+  });
+};
+$("logout").onclick = () => { reset(); notice("Disconnected."); };
+$("scope").onchange = () => action(async () => {
+  state.scope = $("scope").value;
+  state.sourceOffset = state.noteOffset = 0;
+  clearDetail();
+  await currentView();
+});
+$("refresh").onclick = () => action(async () => { state.sourceOffset = state.noteOffset = 0; await statistics(); await currentView(); });
+for (const name of ["sources", "search", "notes"]) $("tab-" + name).onclick = () => action(async () => { selectView(name); await currentView(); });
+$("search-form").onsubmit = e => { e.preventDefault(); action(search); };
+$("note-form").onsubmit = e => { e.preventDefault(); state.noteOffset = 0; action(notes); };
+for (const [prefix, field, loader] of [["sources", "sourceOffset", sources], ["fragments", "fragmentOffset", fragments], ["notes", "noteOffset", notes]]) {
+  $(prefix + "-prev").onclick = () => action(async () => { state[field] = Math.max(0, state[field] - pageSize); await loader(); });
+  $(prefix + "-next").onclick = () => action(async () => { state[field] += pageSize; await loader(); });
+}
+$("remove-source").onclick = () => {
+  const source = state.selected;
+  if (!source || !confirm("Permanently remove this source from the index? Its original file remains unchanged. Reindex with --force to restore it.")) return;
+  action(async () => {
+    const result = await api("/knowledge/remove-source", {method:"POST",body:JSON.stringify({source:source.source, repository_id:source.repository_id})});
+    clearDetail(); state.sourceOffset = 0;
+    await statistics(); await sources();
+    notice("Removed " + result.removed_fragments + " fragments. Use forced indexing to restore.");
+  });
+};

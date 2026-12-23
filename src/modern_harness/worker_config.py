@@ -1,0 +1,127 @@
+"""Validated, host-owned worker configuration. No model or secret download here."""
+import os
+from pathlib import Path
+import tomllib
+from urllib.parse import urlsplit
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+def default_config() -> Path:
+    return Path.home() / ".config/modern-harness/worker.toml"
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Server(Strict):
+    gateway: str
+    knowledge: str
+    model: str = "coding"
+
+    @field_validator("gateway", "knowledge")
+    @classmethod
+    def clean_url(cls, value):
+        url = urlsplit(value)
+        if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
+            raise ValueError("Use a trusted HTTP(S) URL without credentials, query or fragment")
+        return value.rstrip("/")
+
+
+class Inference(Strict):
+    backend: str = "strata"
+    executable: str = "strata"
+    profile: str = "coding-fast"
+    model_id: str = "strata"
+    url: str = "http://127.0.0.1:8080"
+    startup_timeout: int = Field(default=300, ge=1, le=1800)
+
+    @field_validator("backend")
+    @classmethod
+    def only_strata(cls, value):
+        if value != "strata":
+            raise ValueError("Managed worker currently supports direct Strata; existing llama-swap setup stays separate")
+        return value
+
+    @field_validator("url")
+    @classmethod
+    def url_is_http(cls, value):
+        return Server.clean_url(value)
+
+
+class Embedding(Strict):
+    enabled: bool = True
+    bind: str = "127.0.0.1"
+    port: int = Field(default=8081, ge=1024, le=65535)
+    model: str = "intfloat/multilingual-e5-large"
+    dimension: int = Field(default=1024, ge=1, le=65536)
+    threads: int = Field(default=2, ge=1, le=128)
+    startup_timeout: int = Field(default=60, ge=1, le=1800)
+
+    @property
+    def url(self):
+        host = "127.0.0.1" if self.bind == "0.0.0.0" else self.bind
+        if ":" in host:
+            host = "[" + ("::1" if host == "::" else host) + "]"
+        return f"http://{host}:{self.port}"
+
+
+class Exporter(Strict):
+    enabled: bool = False
+    executable: str
+    args: list[str] = Field(default_factory=list)
+    url: str
+
+    @field_validator("url")
+    @classmethod
+    def url_is_http(cls, value):
+        return Server.clean_url(value)
+
+
+class Monitoring(Strict):
+    node: Exporter = Field(default_factory=lambda: Exporter(executable="node_exporter", url="http://127.0.0.1:9100"))
+    gpu: Exporter = Field(default_factory=lambda: Exporter(executable="nvidia_gpu_exporter", url="http://127.0.0.1:9835"))
+
+
+class Agent(Strict):
+    executable: str = "opencode"
+    config: str | None = None
+    context: int = Field(default=32768, ge=1024)
+    output: int = Field(default=8192, ge=1)
+    nono: str = "nono"
+    profile: str = "harness-opencode"
+    read: list[str] = Field(default_factory=list)
+
+    @field_validator("config")
+    @classmethod
+    def config_path(cls, value):
+        if value is not None and not Path(value).expanduser().is_absolute():
+            raise ValueError("agent.config must be an absolute path")
+        return value
+
+
+class WorkerConfig(Strict):
+    server: Server
+    inference: Inference = Field(default_factory=Inference)
+    embedding: Embedding = Field(default_factory=Embedding)
+    monitoring: Monitoring = Field(default_factory=Monitoring)
+    agent: Agent
+
+    @model_validator(mode="after")
+    def validate_ports(self):
+        if self.agent.output >= self.agent.context:
+            raise ValueError("Agent output limit must be smaller than context limit")
+        urls = [self.inference.url]
+        if self.embedding.enabled:
+            urls.append(self.embedding.url)
+        urls.extend(e.url for e in (self.monitoring.node, self.monitoring.gpu) if e.enabled)
+        ports = [urlsplit(u).port or (443 if u.startswith("https:") else 80) for u in urls]
+        if len(ports) != len(set(ports)):
+            raise ValueError("Worker service ports must be distinct")
+        return self
+
+
+def load_config(path=None):
+    path = Path(path or os.getenv("HARNESS_WORKER_CONFIG", str(default_config()))).expanduser().resolve()
+    with path.open("rb") as file:
+        return WorkerConfig.model_validate(tomllib.load(file)), path

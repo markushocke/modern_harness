@@ -6,7 +6,7 @@ def test_rest_auth_and_memory(monkeypatch, tmp_path):
     monkeypatch.setenv("HARNESS_API_KEY", key)
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "nas.example.internal:8001")
     monkeypatch.setenv("MEMORY_DB", str(tmp_path / "memory.db"))
-    service = importlib.import_module("modern_harness.service")
+    service = importlib.reload(importlib.import_module("modern_harness.service"))
     with TestClient(service.app) as client:
         assert client.get("/health").status_code == 200
         assert client.get("/knowledge/info").status_code == 401

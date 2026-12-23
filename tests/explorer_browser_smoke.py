@@ -1,0 +1,79 @@
+import os, tempfile, threading, time, socket, uuid
+from pathlib import Path
+os.environ["HARNESS_API_KEY"] = "synthetic-browser-test-key"
+os.environ["EMBED_DIM"] = "3"
+db_dir = tempfile.TemporaryDirectory(prefix="mh-browser-")
+os.environ["MEMORY_DB"] = str(Path(db_dir.name) / "memory.db")
+from modern_harness import service
+from modern_harness.knowledge import Knowledge
+from modern_harness.contracts import Fragment, SourceMetadata
+from modern_harness.memory import save_note
+from qdrant_client import QdrantClient
+from playwright.sync_api import sync_playwright
+import uvicorn
+def embeddings(texts, query=False):
+    return [{"index": n, "embedding":[1.,0.,0.],"sparse":{"indices":[1],"values":[1.]}} for n,_ in enumerate(texts)]
+k=Knowledge(db=QdrantClient(":memory:"),embedder=embeddings)
+rid=str(uuid.uuid4())
+for n in ("src/runtime.cpp", "docs/architecture.md", "src/rpc/dispatcher.cpp"):
+    path="/projects/modern_runtime/"+n
+    k.replace(path,[Fragment(source=path,text="RuntimeDatabase::prepare_publication()\n<svg onload='alert(1)'>\nRPC transport example",line=1),
+                    Fragment(source=path,text="struct RuntimeDatabase { int publications; };",line=22)],
+              SourceMetadata(repository_id=rid,repository_name="modern_runtime",repository_root="/projects/modern_runtime",relative_path=n,digest="a"*64))
+save_note(rid,"Synthetic project checkpoint")
+service.Knowledge=lambda:k
+sock=socket.socket()
+sock.bind(("127.0.0.1",0))
+port=sock.getsockname()[1]
+server=uvicorn.Server(uvicorn.Config(service.app, log_level="error"))
+thread=threading.Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+thread.start()
+for _ in range(100):
+    if server.started: break
+    time.sleep(.05)
+url=f"http://127.0.0.1:{port}/explorer"
+with sync_playwright() as p:
+    browser=p.chromium.launch(headless=True,args=["--no-sandbox"])
+    page=browser.new_page(viewport={"width":1440,"height":920})
+    errors=[]
+    page.on("pageerror",lambda e: errors.append(str(e)))
+    page.goto(url)
+    page.locator("#key").fill(os.environ["HARNESS_API_KEY"])
+    page.get_by_role("button",name="Connect",exact=True).click()
+    page.locator("#sources .source").first.wait_for()
+    assert page.locator("#source-count").inner_text()=="3"
+    page.locator("#sources .source").first.click()
+    page.locator("#fragments pre").first.wait_for()
+    assert "<svg onload='alert(1)'>" in page.locator("#fragments pre").first.inner_text()
+    assert page.locator("#fragments svg").count()==0
+    page.screenshot(path="/tmp/mh-explorer-desktop.png",full_page=True)
+    page.locator("#tab-search").click()
+    page.locator("#query").fill("RPC")
+    page.locator("#search-form button").click()
+    page.locator("#search-results .fragment").first.wait_for()
+    page.locator("#search-results button").first.click()
+    page.locator("#fragments pre").first.wait_for()
+    page.locator("#tab-notes").click()
+    page.locator("#notes pre").first.wait_for()
+    assert "Synthetic project checkpoint" in page.locator("#notes pre").first.inner_text()
+    page.on("dialog",lambda dialog:dialog.accept())
+    page.get_by_role("button",name="Delete note").click()
+    page.wait_for_function("document.querySelector('#note-count').textContent === '0'")
+    page.locator("#tab-sources").click()
+    page.locator("#sources .source").first.click()
+    page.locator("#remove-source").wait_for()
+    page.locator("#remove-source").click()
+    page.wait_for_function("document.querySelector('#source-count').textContent === '2' && document.querySelectorAll('#sources .source').length === 2")
+    page.set_viewport_size({"width":390,"height":844})
+    page.locator("#sources .source").first.click()
+    page.locator("#fragments pre").first.wait_for()
+    page.screenshot(path="/tmp/mh-explorer-mobile.png",full_page=True)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    page.locator("#logout").click()
+    assert page.locator("#workspace").is_hidden()
+    assert page.locator("#fragments").inner_text()==""
+    assert not errors, errors
+    browser.close()
+server.should_exit=True
+thread.join(timeout=3)
+print("Browser E2E: passed – connect, scope inventory, inspect literal HTML, hybrid search, note/source deletion, mobile width and logout")
