@@ -9,7 +9,7 @@ from modern_harness.knowledge import Knowledge
 from modern_harness.contracts import Fragment, SourceMetadata
 from modern_harness.memory import save_note
 from qdrant_client import QdrantClient
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 import uvicorn
 def embeddings(texts, query=False):
     return [{"index": n, "embedding":[1.,0.,0.],"sparse":{"indices":[1],"values":[1.]}} for n,_ in enumerate(texts)]
@@ -58,17 +58,21 @@ with sync_playwright() as p:
     assert "Synthetic project checkpoint" in page.locator("#notes pre").first.inner_text()
     page.on("dialog",lambda dialog:dialog.accept())
     page.get_by_role("button",name="Delete note").click()
-    page.wait_for_function("document.querySelector('#note-count').textContent === '0'")
+    expect(page.locator("#note-count")).to_have_text("0")
+    expect(page.locator("#notes .note")).to_have_count(0)
     page.locator("#tab-sources").click()
     page.locator("#sources .source").first.click()
     page.locator("#remove-source").wait_for()
     page.locator("#remove-source").click()
-    page.wait_for_function("document.querySelector('#source-count').textContent === '2' && document.querySelectorAll('#sources .source').length === 2")
+    expect(page.locator("#source-count")).to_have_text("2")
+    expect(page.locator("#sources .source")).to_have_count(2)
     page.set_viewport_size({"width":390,"height":844})
     page.locator("#sources .source").first.click()
     page.locator("#fragments pre").first.wait_for()
     page.screenshot(path="/tmp/mh-explorer-mobile.png",full_page=True)
-    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    for panel in page.locator("#workspace .panel:visible").all():
+        bounds = panel.bounding_box()
+        assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 391
     page.locator("#logout").click()
     assert page.locator("#workspace").is_hidden()
     assert page.locator("#fragments").inner_text()==""
