@@ -55,3 +55,15 @@ Checked items denote implemented repository work unless an explicit validation r
 - [x] Knowledge Explorer: stored-source inventory, scoped search/inspection, provenance, notes and explicit removals, CLI parity.
 - [ ] Scale inventory with a durable source catalogue; backup/restore and operator deployment acceptance.
 - [ ] Autonomous external research/ingestion and source evaluation (separate milestone).
+
+## K — Code intelligence and autonomous knowledge
+
+Design and research: [Intelligence roadmap](docs/intelligence-roadmap.md).
+
+- [ ] K1: Serena + clangd semantic navigation, pinned local stdio MCP in nono.
+- [ ] K2: scoped compiler-aware code dependency graph (CGC/SCIP pilot, compare CBM).
+- [ ] K3: automatic incremental tracking and task-aware context routing; benchmark.
+- [ ] K4: isolated public research, document conversion and evidence ingestion.
+- [ ] K5: evidence-backed learning, candidate review, invalidation and Explorer inventory.
+- [ ] K6: test-driven feedback loop and optional isolated visual verification; quality evaluation.
+- [ ] K7: managed installation/configuration, tool health, upgrade and acceptance gates.
