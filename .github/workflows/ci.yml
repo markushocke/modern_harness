@@ -14,7 +14,7 @@ jobs:
       - run: GATEWAY_CONFIG=./config/litellm.single.yaml docker compose config --quiet
       - name: Check distributed Compose endpoints
         run: |
-          HARNESS_WORKER_HOST=compute.example.internal HARNESS_INFERENCE_METRICS_PATH=/metrics/prometheus docker compose config --format json > /tmp/compose-config.json
+          HARNESS_WORKER_HOST=compute.example.internal HARNESS_SERVER_HOST=server.example.internal HARNESS_INFERENCE_METRICS_PATH=/metrics/prometheus docker compose config --format json > /tmp/compose-config.json
           python - <<'PY'
           import json
           s = json.load(open("/tmp/compose-config.json"))["services"]
@@ -22,10 +22,11 @@ jobs:
           assert s["gateway"]["environment"]["EMBED_URL"] == "http://compute.example.internal:8081/v1"
           assert s["knowledge"]["environment"]["EMBED_URL"] == "http://compute.example.internal:8081/v1"
           assert s["prometheus"]["environment"]["HARNESS_WORKER_HOST"] == "compute.example.internal"
+          assert s["prometheus"]["environment"]["HARNESS_SERVER_HOST"] == "server.example.internal"
           PY
       - name: Render and validate Prometheus config in its real image
         run: |
-          HARNESS_WORKER_HOST=compute.example.internal HARNESS_INFERENCE_METRICS_PATH=/metrics/prometheus docker compose run --rm --no-deps --entrypoint /bin/sh prometheus -ec '
+          HARNESS_WORKER_HOST=compute.example.internal HARNESS_SERVER_HOST=server.example.internal HARNESS_INFERENCE_METRICS_PATH=/metrics/prometheus docker compose run --rm --no-deps --entrypoint /bin/sh prometheus -ec '
             /bin/sh /etc/prometheus/render.sh --version
             /bin/promtool check config /tmp/modern-harness-prometheus.yml
             grep -q compute.example.internal:8080 /tmp/modern-harness-prometheus.yml

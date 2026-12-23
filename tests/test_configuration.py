@@ -68,6 +68,7 @@ def test_init_env_does_not_overwrite(tmp_path):
     settings = dict(line.split("=", 1) for line in value.splitlines())
     assert stat.S_IMODE(output.stat().st_mode) == 0o600
     assert settings["HARNESS_WORKER_HOST"] == "compute.local"
+    assert settings["HARNESS_SERVER_HOST"] == "host.docker.internal"
     assert settings["INFERENCE_MODEL"] == "model-id"
     assert settings["INFERENCE_API_KEY"] == "existing-backend-key"
     assert settings["GATEWAY_CONFIG"] == "./config/litellm.single.yaml"
@@ -75,3 +76,24 @@ def test_init_env_does_not_overwrite(tmp_path):
     assert settings["HARNESS_API_KEY"] != settings["GRAFANA_PASSWORD"]
     assert subprocess.run(run, env=env).returncode != 0
     assert output.read_text() == value
+
+
+def test_render_custom_monitoring_config():
+    script = Path(__file__).parents[1] / "config/render-prometheus.sh"
+    template = (
+        'targets: ["__HARNESS_WORKER_HOST__:9100", "__HARNESS_SERVER_HOST__:9100"]\n'
+        'replacement: "__HARNESS_SERVER_HOST__:9116"\n'
+        'metrics_path: __HARNESS_INFERENCE_METRICS_PATH__\n'
+    )
+    env = dict(os.environ, HARNESS_WORKER_HOST="compute.local",
+               HARNESS_SERVER_HOST="nas.local",
+               HARNESS_INFERENCE_METRICS_PATH="/metrics/prometheus")
+    run = ["sh", str(script), "--render-only"]
+    result = subprocess.run(run, input=template, text=True, capture_output=True, check=True, env=env)
+    assert result.stdout == (
+        'targets: ["compute.local:9100", "nas.local:9100"]\n'
+        'replacement: "nas.local:9116"\n'
+        'metrics_path: /metrics/prometheus\n'
+    )
+    env["HARNESS_SERVER_HOST"] = "nas:9116"
+    assert subprocess.run(run, input=template, text=True, capture_output=True, env=env).returncode != 0

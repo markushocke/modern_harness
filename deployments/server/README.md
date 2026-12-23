@@ -45,7 +45,7 @@ For remote MCP clients, set `MCP_ALLOWED_HOSTS` in `.env` to the actual host and
 
 For direct single-backend mode, set `GATEWAY_CONFIG=./config/litellm.single.yaml` and the real backend model ID. Otherwise the worker must provide both llama-swap aliases.
 
-Prometheus renders its default worker targets from `HARNESS_WORKER_HOST` on startup. Set `HARNESS_INFERENCE_METRICS_PATH` if needed (default `/metrics`, direct Strata may use `/metrics/prometheus`). Existing customized targets can remain explicit; edit them if necessary. Disable jobs for exporters not installed. Scrape the proxy's own metrics; never use a model-waking upstream route. Compose supplies the configured inference API key as a Prometheus bearer credential file. Recreate Prometheus when changing the key. Backend-specific metrics may require a different dashboard.
+Prometheus renders its default worker targets from `HARNESS_WORKER_HOST` on startup. For optional custom server-side monitoring (e.g. NAS node exporter or SNMP), set `HARNESS_SERVER_HOST` and use `__HARNESS_SERVER_HOST__` in the YAML template, e.g. `"__HARNESS_SERVER_HOST__:9100"` or `"__HARNESS_SERVER_HOST__:9116"`. Both host variables default to `host.docker.internal` for local Compose. Set `HARNESS_INFERENCE_METRICS_PATH` if needed (default `/metrics`, direct Strata may use `/metrics/prometheus`). Existing customized targets can remain explicit; edit them if necessary. Disable jobs for exporters not installed. Scrape the proxy's own metrics; never use a model-waking upstream route. Compose supplies the configured inference API key as a Prometheus bearer credential file. Recreate Prometheus when changing the key. Backend-specific metrics may require a different dashboard.
 
 For a **fresh direct Strata deployment**, the following helper generates a private
 `.env` with defaults, three distinct keys and single-engine mode:
@@ -54,7 +54,7 @@ For a **fresh direct Strata deployment**, the following helper generates a priva
 sh deployments/server/init-env.sh worker.example.internal <actual-model-id> <server-LAN-IPv4>
 ```
 
-Replace placeholders before running. This never overwrites an existing `.env`;
+Replace placeholders before running. An optional fourth argument sets `HARNESS_SERVER_HOST` for custom monitoring. This never overwrites an existing `.env`;
 if backend authentication is enabled, match the backend key.
 
 ## 2. Start

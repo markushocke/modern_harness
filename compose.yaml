@@ -34,6 +34,7 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
       HARNESS_WORKER_HOST: ${HARNESS_WORKER_HOST:-host.docker.internal}
+      HARNESS_SERVER_HOST: ${HARNESS_SERVER_HOST:-host.docker.internal}
       HARNESS_INFERENCE_METRICS_PATH: ${HARNESS_INFERENCE_METRICS_PATH:-/metrics}
     volumes: ["./config/prometheus.yaml:/etc/prometheus/prometheus.template.yml:ro","./config/render-prometheus.sh:/etc/prometheus/render.sh:ro","prometheus:/prometheus"]
     entrypoint: ["/bin/sh", "/etc/prometheus/render.sh"]

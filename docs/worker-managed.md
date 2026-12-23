@@ -37,7 +37,8 @@ EMBED_DIM=1024
 
 Remove old explicit `INFERENCE_URL` and `EMBED_URL` entries if you want them
 derived from `HARNESS_WORKER_HOST`. Prometheus renders the worker scrape addresses
-from that same host at container start. Verify the actual Strata metrics endpoint
+from that same host at container start. For custom server-side monitoring set
+`HARNESS_SERVER_HOST` on the NAS and use `__HARNESS_SERVER_HOST__` in the template. Verify the actual Strata metrics endpoint
 and adjust the path if needed; custom Prometheus configurations can retain
 explicit targets. Set `BIND_IP` to a trusted server interface (or use TLS/VPN).
 Restrict worker ports to the NAS with your firewall. Upgrade NAS and worker together.
@@ -117,7 +118,7 @@ commands. Apply `--config /absolute/path.toml` before a worker subcommand or to
 | `GATEWAY_CONFIG` | NAS: gateway mode | Direct: `./config/litellm.single.yaml` (init sets it) |
 | `HARNESS_INFERENCE_METRICS_PATH` | NAS: metrics endpoint | `/metrics` default; direct init sets `/metrics/prometheus` |
 | `EMBED_MODEL`, `EMBED_DIM` | NAS: embeddings | Example/initializer supplies multilingual-e5-large and 1024 |
-| `HARNESS_SERVER_HOST` | Worker: NAS DNS name / IPv4 | Optional environment override of `server.host` |
+| `HARNESS_SERVER_HOST` | NAS: custom monitoring targets; worker: NAS DNS name / IPv4 | Default `host.docker.internal` in Compose; optional environment override of worker `server.host` |
 | `HARNESS_WORKER_CONFIG` | Worker: alternative TOML file | Optional, defaults to `~/.config/modern-harness/worker.toml` |
 | `INFERENCE_URL`, `EMBED_URL` | NAS: explicit endpoint overrides | Optional; otherwise derived from worker host |
 | `HARNESS_GATEWAY_URL`, `HARNESS_URL` | Standalone CLI endpoints | Optional; otherwise derived from worker TOML or server host |
