@@ -23,7 +23,13 @@ def configure(sub):
         agent.add_argument("--workspace", help="Named checkout group from worker.toml")
         agent.add_argument("--repository", help="Start in this approved checkout instead of the workspace primary")
         agent.add_argument("--config")
-        agent.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
+        mode = agent.add_mutually_exclusive_group()
+        mode.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
+        mode.add_argument("--lan", action="store_true", help="OpenCode foreground server with explicitly configured LAN ingress")
+    sub.add_parser("pair", help="Generate an OpenCode app QR code for the active sandboxed LAN session")
+    lan = sub.add_parser("_agent_lan", help="Internal: start the sandboxed OpenCode LAN server")
+    lan.add_argument("executable")
+    lan.add_argument("socket")
     sub.add_parser("_agent_check", help="Internal: inspect gateway and stdio MCP from inside the sandbox")
     sub.add_parser("_agent_start", help="Internal: verify IPC denial, then exec OpenCode").add_argument("executable")
 
@@ -80,11 +86,16 @@ def run(args):
             else:
                 doctor(cfg)
         return 0
+    if args.cmd == "pair":
+        from .opencode_lan import pair
+        return pair()
     cfg, path = load_config(args.config)
+    if args.lan and cfg.agent.lan is None:
+        raise ValueError("Configure [agent.lan] in worker.toml before enabling --lan")
     load_key("HARNESS_API_KEY")
     selection = resolve(cfg, args.project, args.workspace, args.repository)
     if args.cmd == "work":
         validate_launch(cfg, path, selection)
         print(json.dumps(Services().up(plan(cfg)), indent=2))
         doctor(cfg)
-    return launch(cfg, path, selection, check=args.check)
+    return launch(cfg, path, selection, check=args.check, lan=args.lan)

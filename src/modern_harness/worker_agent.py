@@ -86,7 +86,7 @@ def privileged_ipc_paths():
             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, lan_socket=None):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
@@ -110,9 +110,16 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False):
     # this invocation, so never persist it (or grant a broader parent path).
     for path in (Path(canary_path), *privileged_ipc_paths()):
         command.extend(["--suppress-save-prompt", str(path)])
+    if lan_socket is not None:
+        if check:
+            raise ValueError("LAN relay is incompatible with --check")
+        # Exactly one fresh CONNECT-only Unix socket. Network namespace stays enabled.
+        command.extend(["--allow-unix-socket", str(lan_socket)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
-    command.extend([sys.executable, "-I", "-m", "modern_harness.cli", "_agent_check"] if check else
-                   [sys.executable, "-I", "-m", "modern_harness.cli", "_agent_start", executable(agent.executable)])
+    tail = ["_agent_check"] if check else ["_agent_start", executable(agent.executable)]
+    if lan_socket is not None:
+        tail = ["_agent_lan", executable(agent.executable), str(lan_socket)]
+    command.extend([sys.executable, "-I", "-m", "modern_harness.cli", *tail])
     return command
 
 
@@ -139,6 +146,10 @@ def validate_launch(cfg, config_path, project):
                (executable(cfg.agent.executable), "OpenCode executable"),
                (state_dir(), "Worker service state")]
     trusted.append((executable(cfg.inference.executable), "Strata executable"))
+    if cfg.agent.lan:
+        for path in (cfg.agent.lan.tls_cert, cfg.agent.lan.tls_key):
+            if path:
+                trusted.append((path, "LAN TLS material"))
     for exporter in (cfg.monitoring.node, cfg.monitoring.gpu):
         if exporter.enabled:
             trusted.append((executable(exporter.executable), "Exporter executable"))
@@ -168,7 +179,7 @@ def validate_launch(cfg, config_path, project):
     return selection
 
 
-def launch(cfg, config_path, project, *, check=False):
+def launch(cfg, config_path, project, *, check=False, lan=False):
     selection = validate_launch(cfg, config_path, project)
     root = selection.cwd
     key = os.environ.get("HARNESS_API_KEY")
@@ -208,6 +219,13 @@ def launch(cfg, config_path, project, *, check=False):
             canary.bind(path)
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
+            if lan:
+                from .opencode_lan import run_lan
+                if check or cfg.agent.lan is None:
+                    raise ValueError("Configure [agent.lan]; --lan cannot be combined with --check")
+                return asyncio.run(run_lan(cfg.agent.lan,
+                    lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge),
+                    root, env))
             return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check),
                                    cwd=root, env=env)
 

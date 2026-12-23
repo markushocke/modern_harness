@@ -29,6 +29,7 @@ For a single Strata worker plus OpenCode V2, see [all-in-one worker setup](docs/
 Install the hardened nono profile and non-editable worker package, configure one TOML file,
 save the server key once with `harness worker set-key`, then run `harness work .` inside an approved Git checkout.
 Put global OpenCode defaults in `~/.config/modern-harness/opencode.json(c)`; genuine project overrides and `AGENTS.md` remain in the checkout. For explicitly approved sibling checkouts, configure a named workspace and run `harness work --workspace NAME` (see [managed worker](docs/worker-managed.md)).
+For the optional OpenCode app adapter, configure `[agent.lan]` and run `harness work --workspace NAME --lan`; `harness pair` prints a fresh native QR. See [LAN configuration and acceptance](docs/worker-managed.md#optional-opencode-app-lan). Real mobile/nono acceptance is pending.
 The NAS uses `HARNESS_WORKER_HOST` in its `.env`; the worker uses `server.host` (or
 `HARNESS_SERVER_HOST`). Endpoints and default monitoring targets are derived automatically. Host services are managed by
 systemd; OpenCode and the local MCP run inside nono. Inspect stored knowledge at

@@ -54,3 +54,14 @@ read = [] # add only required read-only runtime paths
 # primary = "app"
 # write = ["app", "library"]
 # read = ["dependency"]
+
+# Optional OpenCode-specific frontend, activated ONLY with agent/work --lan.
+# Choose exactly the worker LAN address and the trusted client subnet.
+# [agent.lan]
+# bind = "192.168.10.5"
+# allow_from = "192.168.10.0/24"
+# port = 4096
+# allow_http = true # explicit cleartext opt-in; trusted private LAN only
+# Alternatively, supply a certificate and private key trusted by the mobile device:
+# tls_cert = "~/.config/modern-harness/lan-cert.pem"
+# tls_key = "~/.config/modern-harness/lan-key.pem"

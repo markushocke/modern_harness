@@ -1,5 +1,6 @@
 """Validated, host-owned worker configuration. No model or secret download here."""
 import os
+import ipaddress
 import re
 from pathlib import Path
 import tomllib
@@ -104,6 +105,40 @@ class Monitoring(Strict):
     gpu: Exporter = Field(default_factory=lambda: Exporter(executable="nvidia_gpu_exporter", url="http://127.0.0.1:9835"))
 
 
+# Restrict the initial LAN adapter to explicitly chosen RFC1918 IPv4 networks.
+_PRIVATE_LAN = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+class AgentLan(Strict):
+    bind: str
+    allow_from: str
+    port: int = Field(default=4096, ge=1024, le=65535)
+    allow_http: bool = False
+    tls_cert: str | None = None
+    tls_key: str | None = None
+
+    @model_validator(mode="after")
+    def validate_lan(self):
+        address = ipaddress.IPv4Address(self.bind)
+        network = ipaddress.IPv4Network(self.allow_from)
+        if not any(network.subnet_of(private) for private in _PRIVATE_LAN) or address not in network:
+            raise ValueError("LAN bind must be a specific private IPv4 address in allow_from (RFC1918 CIDR)")
+        if address in (network.network_address, network.broadcast_address):
+            raise ValueError("LAN bind must be a host address")
+        if bool(self.tls_cert) != bool(self.tls_key):
+            raise ValueError("Configure both LAN TLS certificate and key")
+        if not self.tls_cert and not self.allow_http:
+            raise ValueError("Configure LAN TLS or explicitly opt in to cleartext with allow_http = true")
+        for path in (self.tls_cert, self.tls_key):
+            if path and not Path(path).expanduser().is_absolute():
+                raise ValueError("LAN TLS paths must be absolute")
+        return self
+
+    @property
+    def url(self):
+        return f"{'https' if self.tls_cert else 'http'}://{self.bind}:{self.port}"
+
+
 class Agent(Strict):
     executable: str = "opencode"
     config: str | None = None
@@ -112,6 +147,7 @@ class Agent(Strict):
     nono: str = "nono"
     profile: str = "harness-opencode"
     read: list[str] = Field(default_factory=list)
+    lan: AgentLan | None = None
 
     @field_validator("config")
     @classmethod

@@ -148,6 +148,69 @@ optional `repository` alias and default to the selected checkout. Read-only
 filesystem grants still allow explicit indexing into remote knowledge storage.
 These scopes are not remote authorization: the shared API key is single-tenant.
 
+## Optional OpenCode app (LAN)
+
+This is the W7 OpenCode-specific adapter, not an additional inference service.
+It requires OpenCode v2 with native `POST /api/pair` and an up-to-date nono
+supporting `--allow-unix-socket` and pathname Unix IPC mediation. Check your
+worker's LAN address (`ip -br -4 addr`) and local CIDR (`ip -4 route`).
+
+Add to the **host-owned** worker TOML, replacing these example addresses:
+
+```toml
+[agent.lan]
+bind = "192.168.10.5"
+allow_from = "192.168.10.0/24"
+port = 4096
+allow_http = true
+```
+
+The example explicitly opts into **unencrypted HTTP** on a trusted private LAN.
+Pairing codes, tokens, prompts and code can be observed on untrusted networks.
+For HTTPS, configure `tls_cert` and `tls_key` as absolute paths (or paths
+starting with `~/`) with a certificate trusted by your mobile device; omit
+`allow_http` or leave it false. Do not forward the port from a router or expose
+it through a public tunnel. Restrict the host firewall to the chosen client
+subnet as well. The adapter binds a single RFC1918 IPv4 address, not every
+interface, and checks the client's source subnet.
+
+```bash
+harness work --workspace example_platform --lan
+# Or if worker services are already running:
+harness agent --workspace example_platform --lan
+# New one-time QR code from a second terminal:
+harness pair
+```
+
+Stop the previous standalone agent before starting the LAN instance. The LAN
+mode is a **foreground server**, without a simultaneous TUI in this first
+increment. Scan the automatically printed QR with the OpenCode app (or use
+the printed connection link in a compatible browser). A new password is
+generated each server start; the native one-time pairing code expires after
+five minutes and the app must pair again after restart. Never post QR codes
+or pairing URLs in shared logs/chats. A mode-0600 temporary session record
+contains the password for `harness pair` and is removed on normal exit.
+
+The foreground server and loopback relay run inside the same nono sandbox;
+`--isolate net,loopback` and the privileged IPC canary are unchanged.
+A host-owned, unique, mode-0600 Unix socket is the only additional socket
+grant (connect-only). The sandbox's relay establishes bounded connections
+to this socket; the host only relays already accepted LAN connections.
+The inner relay always targets the fixed sandbox loopback OpenCode port.
+No arbitrary target, host listener, privileged IPC, port grant, external
+tunnel or cloud service is granted to the agent. The host checks both
+authenticated readiness and unauthenticated rejection before opening the
+LAN listener. Pairing is minted through a separate private host Unix socket
+to the **same** OpenCode instance, not via a possibly unsandboxed shared
+background service. The listener and relay are owned by the invocation.
+Ctrl+C shuts them down; worker inference/embedding services stay running.
+
+Acceptance on the real worker: scan the QR, send a prompt, invoke
+`harness_knowledge`, verify the expected repository scope and effective
+network/IPC privileges. Verify that an unpaired device is rejected, and
+that the LAN port closes on agent exit. Real nono/mobile acceptance is
+not implied by the synthetic transport and pairing tests.
+
 ## Configuration reference
 
 | Variable | Role | Required / default |
@@ -186,6 +249,7 @@ Linux Landlock filesystem restrictions and network namespaces alone do **not**
 mediate pathname AF_UNIX connects; see
 [nono's security docs](https://github.com/nolabs-ai/nono/blob/main/docs/cli/internals/landlock.mdx).
 Never grant Docker, Podman, session bus/user-systemd, credential or SSH socket access.
+The optional LAN adapter grants only its own fresh dedicated relay socket.
 Use an up-to-date patched nono with pathname mediation; fail closed if unavailable.
 Use a dedicated user/container/VM for stronger isolation; nono shares the host kernel.
 

@@ -56,6 +56,14 @@ Checked items denote implemented repository work unless an explicit validation r
 - [ ] Scale inventory with a durable source catalogue; backup/restore and operator deployment acceptance.
 - [ ] Autonomous external research/ingestion and source evaluation (separate milestone).
 
+## W7 — OpenCode-specific LAN frontend
+
+- [x] W7.1: dedicated foreground OpenCode server under the existing hardened nono profile.
+- [x] W7.2: opt-in private LAN bind and source subnet filter, bounded connect-only Unix bridge; optional TLS.
+- [x] W7.3: per-instance authenticated native pairing, automatic QR and `harness pair`; no shared background service.
+- [ ] W7.4: shared terminal-client attachment to the LAN session; first increment is the standalone server and app.
+- [ ] W7.5: real worker nono, mobile app, lifecycle and security acceptance; synthetic transport tests are not proof of actual sandbox behavior.
+
 ## K — Code intelligence and autonomous knowledge
 
 Design and research: [Intelligence roadmap](docs/intelligence-roadmap.md).

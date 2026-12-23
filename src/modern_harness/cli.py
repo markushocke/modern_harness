@@ -23,11 +23,17 @@ def main():
     bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
     worker_cli.configure(sub)
     args=parser.parse_args()
-    if args.cmd in ("worker", "agent", "work"):
+    if args.cmd in ("worker", "agent", "work", "pair"):
         try:
             raise SystemExit(worker_cli.run(args) or 0)
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
+    if args.cmd == "_agent_lan":
+        import asyncio
+        from .worker_agent import check_ipc
+        from .opencode_lan import serve_inside
+        check_ipc()
+        raise SystemExit(asyncio.run(serve_inside(args.executable, args.socket)))
     if args.cmd == "_agent_start":
         from .worker_agent import start_inside
         return start_inside(args.executable)
