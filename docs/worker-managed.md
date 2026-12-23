@@ -159,16 +159,22 @@ Add to the **host-owned** worker TOML, replacing these example addresses:
 
 ```toml
 [agent.lan]
-bind = "192.168.10.5"
+bind = "compute.example.internal" # or "192.168.10.5"
 allow_from = "192.168.10.0/24"
 port = 4096
 allow_http = true
 ```
 
+A hostname is resolved only when the LAN session starts. It must resolve to
+exactly one RFC1918 IPv4 host address in the configured subnet; ambiguous,
+wildcard, loopback and out-of-subnet addresses are rejected. The actual bind
+and QR URL use that same pinned IP, so the phone does not require local DNS.
+
 The example explicitly opts into **unencrypted HTTP** on a trusted private LAN.
 Pairing codes, tokens, prompts and code can be observed on untrusted networks.
 For HTTPS, configure `tls_cert` and `tls_key` as absolute paths (or paths
-starting with `~/`) with a certificate trusted by your mobile device; omit
+starting with `~/`) with a certificate trusted by your mobile device (the pinned IPv4 address
+must be in the certificate IP SAN); omit
 `allow_http` or leave it false. Do not forward the port from a router or expose
 it through a public tunnel. Restrict the host firewall to the chosen client
 subnet as well. The adapter binds a single RFC1918 IPv4 address, not every
@@ -178,14 +184,29 @@ interface, and checks the client's source subnet.
 harness work --workspace example_platform --lan
 # Or if worker services are already running:
 harness agent --workspace example_platform --lan
-# New one-time QR code from a second terminal:
+# From another terminal: connect to the SAME server and choose the same session.
+harness attach
+# Fresh one-time QR code if needed:
 harness pair
+# Probe the published LAN URL, native app auth and replay denial:
+harness lan-check
+# With a privately trusted HTTPS CA:
+# harness lan-check --ca-file ~/.config/modern-harness/lan-ca.pem
 ```
 
 Stop the previous standalone agent before starting the LAN instance. The LAN
-mode is a **foreground server**, without a simultaneous TUI in this first
-increment. Scan the automatically printed QR with the OpenCode app (or use
-the printed connection link in a compatible browser). A new password is
+mode is a foreground server; `harness attach` starts the native OpenCode TUI
+in another nono sandbox and points it at that exact server with `--server`.
+Choose the same session in the app and the terminal session picker. The server
+owns session state, tool permissions and MCPs. Closing the TUI does not stop
+the server or the app; stopping the server disconnects the TUI. A lost session
+causes the attachment to exit, never to fall back to a shared server. The
+client uses only its own loopback and the current session's private Unix
+frontend (`--block-net`, no gateway/knowledge credential, no extra cache grant).
+Reloading worker TOML does not broaden the active session's approved checkouts.
+
+Scan the automatically printed QR with the OpenCode app (or use the printed
+connection link in a compatible browser). A new password is
 generated each server start; the native one-time pairing code expires after
 five minutes and the app must pair again after restart. Never post QR codes
 or pairing URLs in shared logs/chats. A mode-0600 temporary session record
@@ -203,13 +224,47 @@ authenticated readiness and unauthenticated rejection before opening the
 LAN listener. Pairing is minted through a separate private host Unix socket
 to the **same** OpenCode instance, not via a possibly unsandboxed shared
 background service. The listener and relay are owned by the invocation.
-Ctrl+C shuts them down; worker inference/embedding services stay running.
+Ctrl+C/SIGTERM/HUP unwind the listeners and owned processes, including active
+streams. The owner-only session record is published atomically and cleaned up
+on normal exit; stale records are not accepted after a killed process. Worker
+inference/embedding services stay running.
 
-Acceptance on the real worker: scan the QR, send a prompt, invoke
-`harness_knowledge`, verify the expected repository scope and effective
-network/IPC privileges. Verify that an unpaired device is rejected, and
-that the LAN port closes on agent exit. Real nono/mobile acceptance is
-not implied by the synthetic transport and pairing tests.
+### W7.5 acceptance (actual worker and device)
+
+The automated `harness lan-check` uses the session's private Unix frontend to
+mint a disposable pairing code, redeems it through the real LAN listener,
+authenticates the session API using the resulting native token, and verifies
+the same one-time code cannot be redeemed again. It also checks unpaired API
+access is rejected. It never sends the admin password through the LAN or prints
+the diagnostic code/token. TLS verification is not disabled (use
+`--ca-file` if needed). The test intentionally creates and consumes a native
+pairing token; it is not saved or reused.
+
+Run the remaining hardware acceptance on the worker:
+
+1. Verify installed OpenCode v2 and nono support the required features
+   (`opencode --version`, `nono --version`, `nono run --help`).
+2. Run `harness agent --workspace example_platform --check` for the
+   actual gateway, MCP stdio handshake, scoped repository inventory and IPC
+   probes; then start the LAN server. Its own IPC canary must also pass.
+3. Run `harness lan-check` and require all four checks to pass. Scan a fresh
+   QR with the app, send a prompt, invoke `harness_knowledge`, and verify
+   the intended repository scope.
+4. Run `harness attach` from a second terminal, select the same session,
+   and verify changes/messages and permission requests are visible on
+   both clients. Close the TUI; the mobile session must continue.
+5. Check the client subnet/firewall, the actual nono grants and the absence of
+   unexpected external communication. Stop the foreground server; the TUI
+   must disconnect, `harness lan-check` must fail closed, and
+   `ss -ltn 'sport = :4096'` (adjust for the configured port) must show no
+   remaining LAN listener. Restart and verify old mobile credentials fail.
+
+The automated regression suite exercises DNS validation, a fixed-target
+stream relay including shutdown with active streams, token/replay protocol,
+terminal attachment and signal cleanup. Where AF_UNIX is available, a
+separate integration test launches a synthetic server subprocess, exercises
+the real Unix + TCP listener and client attachment, and checks shutdown.
+This does not replace the real nono/OpenCode/mobile acceptance above.
 
 ## Configuration reference
 

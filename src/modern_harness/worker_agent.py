@@ -86,16 +86,22 @@ def privileged_ipc_paths():
             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, lan_socket=None):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, lan_socket=None, attach_socket=None):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
+    if (lan_socket is not None and attach_socket is not None) or (check and (lan_socket or attach_socket)):
+        raise ValueError("Choose exactly one agent execution mode")
     cache = managed_cache()
-    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # The only extra writable host path is the local indexing manifest/cache.
     command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
-               "--allow", str(cache),
                "--isolate", "net,loopback", "--read", str(config_dir)]
+    if attach_socket is None:
+        cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+        command.extend(["--allow", str(cache)])
+    else:
+        # The attached terminal is only a client of the existing server.
+        # It gets neither a gateway route nor a knowledge credential.
+        command.append("--block-net")
     for root in selection.writable:
         command.extend(["--allow", str(root)])
     for root in selection.readonly:
@@ -103,27 +109,29 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, lan
     for p in (Path(sys.prefix), Path(__file__).parent, *map(Path, agent.read)):
         path = p.expanduser().resolve()
         command.extend(["--read-file" if path.is_file() else "--read", str(path)])
-    for host in domains:
-        command.extend(["--allow-domain", host])
+    if attach_socket is None:
+        for host in domains:
+            command.extend(["--allow-domain", host])
     # These probes are intentionally denied. Suppress only their save-profile
     # suggestions, not the diagnostics or enforcement. The canary is unique to
     # this invocation, so never persist it (or grant a broader parent path).
     for path in (Path(canary_path), *privileged_ipc_paths()):
         command.extend(["--suppress-save-prompt", str(path)])
-    if lan_socket is not None:
-        if check:
-            raise ValueError("LAN relay is incompatible with --check")
-        # Exactly one fresh CONNECT-only Unix socket. Network namespace stays enabled.
-        command.extend(["--allow-unix-socket", str(lan_socket)])
+    sock = lan_socket or attach_socket
+    if sock is not None:
+        # Exactly one CONNECT-only Unix socket. Network namespace stays enabled.
+        command.extend(["--allow-unix-socket", str(sock)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
     tail = ["_agent_check"] if check else ["_agent_start", executable(agent.executable)]
     if lan_socket is not None:
         tail = ["_agent_lan", executable(agent.executable), str(lan_socket)]
+    if attach_socket is not None:
+        tail = ["_agent_attach", executable(agent.executable), str(attach_socket)]
     command.extend([sys.executable, "-I", "-m", "modern_harness.cli", *tail])
     return command
 
 
-def validate_launch(cfg, config_path, project):
+def validate_launch(cfg, config_path, project, *, require_key=True):
     selection = project if isinstance(project, Selection) else single(project)
     # IPC mediation is not implied by --isolate net,loopback. Require the exact hardened
     # profile rather than silently accepting a less restrictive arbitrary profile.
@@ -174,9 +182,19 @@ def validate_launch(cfg, config_path, project):
         _outside_workspace(path, cache, label)
     if state.is_relative_to(cache) or cache.is_relative_to(state):
         raise ValueError("Index cache must not overlap worker service state")
-    if not os.environ.get("HARNESS_API_KEY"):
+    if require_key and not os.environ.get("HARNESS_API_KEY"):
         raise ValueError("Export HARNESS_API_KEY before starting the agent")
     return selection
+
+
+def runtime_env(*, with_key=False):
+    names = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "LANG",
+                 "LC_ALL", "LC_CTYPE", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
+                 "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
+                 "SSL_CERT_FILE", "SSL_CERT_DIR"}
+    if with_key:
+        names.add("HARNESS_API_KEY")
+    return {name: value for name, value in os.environ.items() if name in names}
 
 
 def launch(cfg, config_path, project, *, check=False, lan=False):
@@ -201,11 +219,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
         file.chmod(0o600)
         # Only forward runtime/session variables and the harness key. Do not copy arbitrary
         # cloud/SSH credentials into the agent process environment.
-        names = {"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "COLORTERM", "LANG",
-                 "LC_ALL", "LC_CTYPE", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
-                 "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
-                 "HARNESS_API_KEY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
-        inherited = {name: value for name, value in os.environ.items() if name in names}
+        inherited = runtime_env(with_key=True)
         # V2 discovers configuration directories, including the native project
         # opencode.json(c) and AGENTS.md from cwd. Do not copy or replace them.
         # OPENCODE_CONFIG (single file) is not reliably consumed by V2 core.
@@ -220,12 +234,14 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
             if lan:
-                from .opencode_lan import run_lan
+                from .opencode_lan import run_lan, run_owned
                 if check or cfg.agent.lan is None:
                     raise ValueError("Configure [agent.lan]; --lan cannot be combined with --check")
-                return asyncio.run(run_lan(cfg.agent.lan,
+                return run_owned(run_lan(cfg.agent.lan,
                     lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge),
-                    root, env))
+                    root, env, context={"worker": cfg.model_dump(mode="json"),
+                                        "config_path": str(config_path),
+                                        "workspace": selection.encode(), "cwd": str(root)}))
             return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check),
                                    cwd=root, env=env)
 

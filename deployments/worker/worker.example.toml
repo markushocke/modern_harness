@@ -58,7 +58,7 @@ read = [] # add only required read-only runtime paths
 # Optional OpenCode-specific frontend, activated ONLY with agent/work --lan.
 # Choose exactly the worker LAN address and the trusted client subnet.
 # [agent.lan]
-# bind = "192.168.10.5"
+# bind = "compute.example.internal" # or "192.168.10.5"; resolves to one approved IP
 # allow_from = "192.168.10.0/24"
 # port = 4096
 # allow_http = true # explicit cleartext opt-in; trusted private LAN only

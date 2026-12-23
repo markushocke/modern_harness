@@ -23,17 +23,21 @@ def main():
     bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
     worker_cli.configure(sub)
     args=parser.parse_args()
-    if args.cmd in ("worker", "agent", "work", "pair"):
+    if args.cmd in ("worker", "agent", "work", "pair", "attach", "lan-check"):
         try:
             raise SystemExit(worker_cli.run(args) or 0)
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
-    if args.cmd == "_agent_lan":
-        import asyncio
+    if args.cmd in ("_agent_lan", "_agent_attach"):
         from .worker_agent import check_ipc
-        from .opencode_lan import serve_inside
-        check_ipc()
-        raise SystemExit(asyncio.run(serve_inside(args.executable, args.socket)))
+        from .opencode_lan import run_owned, serve_inside
+        from .opencode_attach import attach_inside
+        try:
+            check_ipc()
+            fn = serve_inside if args.cmd == "_agent_lan" else attach_inside
+            raise SystemExit(run_owned(fn(args.executable, args.socket)))
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
     if args.cmd == "_agent_start":
         from .worker_agent import start_inside
         return start_inside(args.executable)

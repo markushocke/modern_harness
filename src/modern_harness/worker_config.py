@@ -1,6 +1,7 @@
 """Validated, host-owned worker configuration. No model or secret download here."""
 import os
 import ipaddress
+import socket
 import re
 from pathlib import Path
 import tomllib
@@ -117,14 +118,30 @@ class AgentLan(Strict):
     tls_cert: str | None = None
     tls_key: str | None = None
 
+    def _checked_ip(self, value):
+        address = ipaddress.IPv4Address(value)
+        network = ipaddress.IPv4Network(self.allow_from)
+        if address not in network or address in (network.network_address, network.broadcast_address):
+            raise ValueError("LAN bind must be a specific private IPv4 host address in allow_from")
+        return str(address)
+
     @model_validator(mode="after")
     def validate_lan(self):
-        address = ipaddress.IPv4Address(self.bind)
         network = ipaddress.IPv4Network(self.allow_from)
-        if not any(network.subnet_of(private) for private in _PRIVATE_LAN) or address not in network:
-            raise ValueError("LAN bind must be a specific private IPv4 address in allow_from (RFC1918 CIDR)")
-        if address in (network.network_address, network.broadcast_address):
-            raise ValueError("LAN bind must be a host address")
+        if not any(network.subnet_of(private) for private in _PRIVATE_LAN):
+            raise ValueError("LAN allow_from must be an RFC1918 IPv4 CIDR")
+        try:
+            address = ipaddress.ip_address(self.bind)
+        except ValueError:
+            # DNS is resolved only on explicit LAN startup, not config loading.
+            labels = self.bind.removesuffix(".").split(".")
+            if len(self.bind) > 254 or not all(
+                re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+                for label in labels
+            ):
+                raise ValueError("LAN bind must be an IPv4 address or a DNS hostname") from None
+        else:
+            self._checked_ip(address)
         if bool(self.tls_cert) != bool(self.tls_key):
             raise ValueError("Configure both LAN TLS certificate and key")
         if not self.tls_cert and not self.allow_http:
@@ -134,9 +151,28 @@ class AgentLan(Strict):
                 raise ValueError("LAN TLS paths must be absolute")
         return self
 
+    def resolve_bind(self):
+        try:
+            return self._checked_ip(ipaddress.IPv4Address(self.bind))
+        except ipaddress.AddressValueError:
+            pass
+        try:
+            addresses = {entry[4][0] for entry in socket.getaddrinfo(
+                self.bind, self.port, socket.AF_INET, socket.SOCK_STREAM)}
+        except OSError as exc:
+            raise ValueError(f"Cannot resolve LAN hostname {self.bind}: {exc}") from exc
+        if len(addresses) != 1:
+            raise ValueError("LAN hostname must resolve to exactly one IPv4 address; use an explicit IP if ambiguous")
+        return self._checked_ip(addresses.pop())
+
+    def url_for(self, bind_ip, actual_port=None):
+        if actual_port is not None and actual_port != self.port:
+            raise ValueError("LAN listener is not bound to the configured port")
+        return f"{'https' if self.tls_cert else 'http'}://{self._checked_ip(bind_ip)}:{self.port}"
+
     @property
     def url(self):
-        return f"{'https' if self.tls_cert else 'http'}://{self.bind}:{self.port}"
+        return self.url_for(self.resolve_bind())
 
 
 class Agent(Strict):

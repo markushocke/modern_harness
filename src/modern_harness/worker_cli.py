@@ -27,6 +27,12 @@ def configure(sub):
         mode.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
         mode.add_argument("--lan", action="store_true", help="OpenCode foreground server with explicitly configured LAN ingress")
     sub.add_parser("pair", help="Generate an OpenCode app QR code for the active sandboxed LAN session")
+    sub.add_parser("attach", help="Attach a sandboxed terminal client to the active LAN server")
+    lan_check = sub.add_parser("lan-check", help="Verify actual LAN pairing, token access and replay denial")
+    lan_check.add_argument("--ca-file", help="CA certificate for a private HTTPS deployment (otherwise system trust)")
+    attach = sub.add_parser("_agent_attach", help="Internal: sandboxed terminal attachment")
+    attach.add_argument("executable")
+    attach.add_argument("socket")
     lan = sub.add_parser("_agent_lan", help="Internal: start the sandboxed OpenCode LAN server")
     lan.add_argument("executable")
     lan.add_argument("socket")
@@ -89,6 +95,12 @@ def run(args):
     if args.cmd == "pair":
         from .opencode_lan import pair
         return pair()
+    if args.cmd == "attach":
+        from .opencode_attach import attach
+        return attach()
+    if args.cmd == "lan-check":
+        from .opencode_lan import lan_check
+        return lan_check(args.ca_file)
     cfg, path = load_config(args.config)
     if args.lan and cfg.agent.lan is None:
         raise ValueError("Configure [agent.lan] in worker.toml before enabling --lan")

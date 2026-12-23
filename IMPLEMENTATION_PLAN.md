@@ -59,10 +59,11 @@ Checked items denote implemented repository work unless an explicit validation r
 ## W7 — OpenCode-specific LAN frontend
 
 - [x] W7.1: dedicated foreground OpenCode server under the existing hardened nono profile.
-- [x] W7.2: opt-in private LAN bind and source subnet filter, bounded connect-only Unix bridge; optional TLS.
+- [x] W7.2: opt-in private IP/hostname bind (single validated address, pinned QR) and source subnet filter, bounded connect-only Unix bridge; optional TLS.
 - [x] W7.3: per-instance authenticated native pairing, automatic QR and `harness pair`; no shared background service.
-- [ ] W7.4: shared terminal-client attachment to the LAN session; first increment is the standalone server and app.
-- [ ] W7.5: real worker nono, mobile app, lifecycle and security acceptance; synthetic transport tests are not proof of actual sandbox behavior.
+- [x] W7.4: native terminal attachment to the same LAN server/session, isolated client-only nono with blocked external networking, no gateway credential; no unsandboxed fallback.
+- [x] W7.5 implementation: lifecycle ownership and signal cleanup, atomic session state, stale-session rejection, active-stream regression, live native pairing/token/replay diagnostic and hardware acceptance instructions.
+- [ ] W7.5 release gate: run the documented [actual worker and mobile acceptance](docs/worker-managed.md#w75-acceptance-actual-worker-and-device). Synthetic tests do not prove the real nono/OpenCode/app integration.
 
 ## K — Code intelligence and autonomous knowledge
 

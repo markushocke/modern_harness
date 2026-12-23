@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import ssl
 import stat
 import tempfile
@@ -61,17 +62,18 @@ class HostRelay:
         self.idle = asyncio.Queue(maxsize=limit)
         self.bridges = set()
         self.clients = set()
+        self.closed = False
 
     def accept_bridge(self, reader, writer):
         # The socket is owner-only and generated freshly outside agent write paths.
-        if len(self.bridges) >= self.limit:
+        if self.closed or len(self.bridges) >= self.limit:
             writer.close()
             return
         self.bridges.add(writer)
         self.idle.put_nowait((reader, writer))
 
     async def accept_client(self, reader, writer):
-        if len(self.clients) >= self.limit:
+        if self.closed or len(self.clients) >= self.limit:
             await close(writer)
             return
         task = asyncio.current_task()
@@ -102,12 +104,15 @@ class HostRelay:
             self.clients.discard(task)
 
     async def shutdown(self):
+        self.closed = True
         tasks = list(self.clients)
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await asyncio.gather(*(close(w) for w in self.bridges), return_exceptions=True)
         self.bridges.clear()
+        while not self.idle.empty():
+            self.idle.get_nowait()
 
 
 async def bridge_connection(reader, bridge):
@@ -139,6 +144,57 @@ async def bridge_worker(path):
                 await close(bridge)
 
 
+async def spawn_owned(*argv, **kwargs):
+    # If the owner is cancelled midway through spawn, still reap the child.
+    start = asyncio.create_task(asyncio.create_subprocess_exec(*argv, **kwargs))
+    try:
+        return await asyncio.shield(start)
+    except asyncio.CancelledError:
+        proc = await start
+        await stop_process(proc)
+        raise
+
+
+def run_owned(coro):
+    """Normal SIGINT/TERM/HUP unwind through listener and child cleanup."""
+    async def run():
+        task = asyncio.current_task()
+        loop = asyncio.get_running_loop()
+        received = None
+
+        def stop(signum):
+            nonlocal received
+            if received is None:
+                received = signum
+                task.cancel()
+
+        signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+        for sig in signals:
+            loop.add_signal_handler(sig, stop, sig)
+        try:
+            return await coro
+        except asyncio.CancelledError:
+            if received is not None:
+                return 128 + received
+            raise
+        finally:
+            for sig in signals:
+                loop.remove_signal_handler(sig)
+
+    return asyncio.run(run())
+
+
+async def close_listeners(servers, shutdown):
+    # Python 3.12+ wait_closed may also wait for accepted connections.
+    # Close listening sockets first, then cancel/close active relay streams.
+    for server in servers:
+        server.close()
+    await shutdown()
+    for server in servers:
+        # A stuck listener/connection is a failed shutdown, not a success.
+        await asyncio.wait_for(server.wait_closed(), 10)
+
+
 async def stop_process(proc):
     if proc.returncode is not None:
         return
@@ -154,7 +210,7 @@ async def stop_process(proc):
 
 async def serve_inside(agent, path):
     # Foreground server belongs to this exact sandbox. Do not start a shared service.
-    proc = await asyncio.create_subprocess_exec(agent, "serve", "--hostname", "127.0.0.1",
+    proc = await spawn_owned(agent, "serve", "--hostname", "127.0.0.1",
                                                 "--port", str(INNER_PORT),
                                                 stdout=asyncio.subprocess.DEVNULL,
                                                 stdin=asyncio.subprocess.DEVNULL)
@@ -193,8 +249,15 @@ def private_folder():
 
 
 def write_session(path, data):
-    with os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), "w") as file:
-        json.dump(data, file)
+    # Publish a complete owner-only record atomically, without overwriting an
+    # existing session. The session lock prevents competing publishers.
+    fd, temporary = tempfile.mkstemp(prefix=".session-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as file:
+            json.dump(data, file)
+        os.link(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def read_session(path):
@@ -205,20 +268,89 @@ def read_session(path):
         return json.load(file)
 
 
-def pair():
+def active_session():
+    folder = private_folder()
+    # Do not use a stale credential record left behind by a killed process.
     try:
-        session = read_session(private_folder() / "session.json")
+        with FileLock(str(folder / "session.lock"), timeout=0):
+            raise ValueError("No active LAN session; start harness agent/work --lan")
+    except Timeout:
+        pass
+    try:
+        session = read_session(folder / "session.json")
     except FileNotFoundError:
-        raise ValueError("No active LAN session; start harness agent/work --lan") from None
-    # Native code must be minted by this exact foreground OpenCode server, via
+        raise ValueError("LAN session is starting or stopping; wait until it is ready") from None
+    if session.get("version") != 1:
+        raise ValueError("Restart the LAN session with this Harness version")
+    return session
+
+
+def private_client(session):
+    return httpx.Client(transport=httpx.HTTPTransport(uds=session["private"]),
+                        base_url="http://localhost", trust_env=False, timeout=15,
+                        auth=("opencode", session["password"]))
+
+
+def mint_code(client, url):
+    response = client.post("/api/pair")
+    if not response.is_success:
+        raise RuntimeError(f"OpenCode could not create a pairing code (HTTP {response.status_code})")
+    code = response.json().get("code")
+    pairing_payload(url, code)
+    return code
+
+
+def pair():
+    session = active_session()
+    # Code must be minted by this exact foreground OpenCode server, via
     # a private host Unix listener. Never call 'opencode pair' (shared service).
-    with httpx.Client(transport=httpx.HTTPTransport(uds=session["private"]),
-                      base_url="http://localhost", trust_env=False, timeout=15,
-                      auth=("opencode", session["password"])) as client:
-        response = client.post("/api/pair")
-        response.raise_for_status()
-        code = response.json().get("code")
+    with private_client(session) as client:
+        code = mint_code(client, session["url"])
     show_pair(session["url"], code)
+
+
+def frontend_checks(private, public, url):
+    """End-to-end native app protocol through the published LAN socket.
+
+    The admin password is only sent over the private Unix relay. A disposable
+    native pairing code and token are never printed or written to disk.
+    """
+    for method, path in (("GET", "/api/session"), ("POST", "/api/pair")):
+        denied = public.request(method, path)
+        if denied.status_code not in (401, 403):
+            raise RuntimeError(f"LAN {path} accepted an unpaired request (HTTP {denied.status_code})")
+    code = mint_code(private, url)
+    headers = {"Accept": "application/json"}
+    try:
+        response = public.get(f"/auth/connect/{code}", headers=headers)
+        if not response.is_success:
+            raise RuntimeError(f"Native pairing redemption failed (HTTP {response.status_code})")
+        token = response.json().get("token")
+        if not isinstance(token, str) or not token or len(token) > 16384:
+            raise RuntimeError("OpenCode did not return a native pairing token")
+        public.cookies.clear()
+        if not public.get("/api/session", auth=("opencode", token)).is_success:
+            raise RuntimeError("Native pairing token was rejected by the LAN session API")
+        public.cookies.clear()
+        replay = public.get(f"/auth/connect/{code}", headers=headers)
+        if replay.status_code not in (401, 403):
+            raise RuntimeError(f"One-time pairing code replay was not rejected (HTTP {replay.status_code})")
+    except httpx.HTTPError:
+        # Never include the one-time pairing URL in an exception message.
+        raise RuntimeError("LAN native pairing probe failed") from None
+    return {"unauthenticated": "rejected", "pairing": "redeemed",
+            "session_api": "authenticated", "replay": "rejected"}
+
+
+def lan_check(ca_file=None):
+    session = active_session()
+    verify = ssl.create_default_context(cafile=str(Path(ca_file).expanduser())) if ca_file else True
+    with private_client(session) as private, httpx.Client(
+        base_url=session["url"], timeout=15, trust_env=False, verify=verify,
+        follow_redirects=False,
+    ) as public:
+        result = frontend_checks(private, public, session["url"])
+    print(json.dumps({"url": session["url"], **result}, indent=2))
 
 
 async def verify_server(client, proc, password):
@@ -241,6 +373,9 @@ async def verify_server(client, proc, password):
             denied = await client.request(method, path, timeout=10)
             if denied.status_code not in (401, 403):
                 raise RuntimeError(f"OpenCode {path} did not reject unauthenticated access")
+        session_response = await client.get("/api/session", auth=("opencode", password), timeout=10)
+        if not session_response.is_success:
+            raise RuntimeError("Sandboxed OpenCode session API is not available")
         response = await client.post("/api/pair", auth=("opencode", password), timeout=10)
         response.raise_for_status()
         code = response.json().get("code")
@@ -257,8 +392,11 @@ def tls_context(config):
     return context
 
 
-async def run_lan(config, command, cwd, env):
+async def run_lan(config, command, cwd, env, *, context):
     """Own listeners and nono process together; no listener survives agent exit."""
+    # Resolve a hostname once, require exactly one private address and pin the
+    # same literal address for both bind() and the QR advertisement.
+    bind_ip = config.resolve_bind()
     folder = private_folder()
     lock = FileLock(str(folder / "session.lock"))
     try:
@@ -285,7 +423,7 @@ async def run_lan(config, command, cwd, env):
                 servers.append(private_server)
                 os.chmod(private_path, 0o600)
                 child_env = dict(env, OPENCODE_PASSWORD=password)
-                proc = await asyncio.create_subprocess_exec(*command(bridge_path), cwd=cwd, env=child_env)
+                proc = await spawn_owned(*command(bridge_path), cwd=cwd, env=child_env)
                 async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=private_path),
                                              base_url="http://localhost", trust_env=False) as http:
                     code = await verify_server(http, proc, password)
@@ -297,22 +435,24 @@ async def run_lan(config, command, cwd, env):
                         return
                     await host.accept_client(reader, writer)
 
-                listener = await asyncio.start_server(from_lan, config.bind, config.port, ssl=tls)
+                listener = await asyncio.start_server(from_lan, bind_ip, config.port, ssl=tls,
+                                                      **({"ssl_handshake_timeout": 5} if tls else {}))
                 servers.append(listener)
-                write_session(manifest, {"private": private_path, "password": password, "url": config.url})
+                url = config.url_for(bind_ip, listener.sockets[0].getsockname()[1])
+                write_session(manifest, {"version": 1, "private": private_path, "password": password,
+                                         "url": url, "context": context})
                 if not tls:
                     print("WARNING: OpenCode LAN uses cleartext HTTP; use only on a trusted private network.", flush=True)
-                print(f"OpenCode LAN listening at {config.url}; Ctrl+C stops the sandbox and listener.", flush=True)
-                show_pair(config.url, code)
+                print(f"OpenCode LAN listening at {url}; Ctrl+C stops the sandbox and listener.", flush=True)
+                show_pair(url, code)
+                print("From another terminal: harness attach | harness pair | harness lan-check", flush=True)
                 return await proc.wait()
             finally:
                 manifest.unlink(missing_ok=True)
-                for server in servers:
-                    server.close()
-                for server in servers:
-                    await server.wait_closed()
-                await host.shutdown()
-                if proc is not None:
-                    await stop_process(proc)
+                try:
+                    await close_listeners(servers, host.shutdown)
+                finally:
+                    if proc is not None:
+                        await stop_process(proc)
     finally:
         lock.release()
