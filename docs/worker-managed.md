@@ -143,6 +143,11 @@ for standalone calls. Host names and normal operational settings are not secrets
 The launcher requires the supplied hardened nono profile and `--isolate net,loopback`.
 The actual OpenCode command is exec'd inside nono after a live host Unix-socket
 canary is denied. It also checks common privileged sockets without sending requests.
+Expected IPC probe denials are excluded from nono's interactive save-profile
+suggestions using session-local `--suppress-save-prompt` paths, including the
+unique canary. They remain denied and visible in diagnostics. Never save a
+modified hardened profile from an interactive denial review; cancel that review
+and use the supplied profile. If necessary, restore the original profile once.
 Linux Landlock filesystem restrictions and network namespaces alone do **not**
 mediate pathname AF_UNIX connects; see
 [nono's security docs](https://github.com/nolabs-ai/nono/blob/main/docs/cli/internals/landlock.mdx).

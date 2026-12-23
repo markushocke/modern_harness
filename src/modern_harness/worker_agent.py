@@ -65,7 +65,15 @@ def _outside_workspace(path, root, label):
 def managed_cache():
     return (Path.home() / ".cache/modern-harness").resolve()
 
-def sandbox_command(cfg, project, config_dir, *, check=False):
+
+def privileged_ipc_paths():
+    """The exact host sockets probed by the agent's fail-closed IPC check."""
+    runtime = Path(os.getenv("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    return (runtime / "bus", runtime / "systemd/private", Path("/var/run/docker.sock"),
+            runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
+
+
+def sandbox_command(cfg, project, config_dir, *, canary_path, check=False):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
@@ -80,6 +88,11 @@ def sandbox_command(cfg, project, config_dir, *, check=False):
         command.extend(["--read-file" if path.is_file() else "--read", str(path)])
     for host in domains:
         command.extend(["--allow-domain", host])
+    # These probes are intentionally denied. Suppress only their save-profile
+    # suggestions, not the diagnostics or enforcement. The canary is unique to
+    # this invocation, so never persist it (or grant a broader parent path).
+    for path in (Path(canary_path), *privileged_ipc_paths()):
+        command.extend(["--suppress-save-prompt", str(path)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
     command.extend([sys.executable, "-I", "-m", "modern_harness.cli", "_agent_check"] if check else
                    [sys.executable, "-I", "-m", "modern_harness.cli", "_agent_start", executable(agent.executable)])
@@ -168,7 +181,8 @@ def launch(cfg, config_path, project, *, check=False):
             canary.bind(path)
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
-            return subprocess.call(sandbox_command(cfg, root, config_dir, check=check), cwd=root, env=env)
+            return subprocess.call(sandbox_command(cfg, root, config_dir, canary_path=path, check=check),
+                                   cwd=root, env=env)
 
 
 async def _mcp_check():
@@ -204,10 +218,7 @@ def check_ipc():
                 raise RuntimeError("Cannot establish that nono denied host Unix IPC") from exc
         else:
             raise RuntimeError("Sandbox connected to host IPC canary; refusing to run OpenCode")
-    runtime = Path(os.getenv("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    paths = [runtime / "bus", runtime / "systemd/private", Path("/var/run/docker.sock"),
-             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket")]
-    for path in paths:
+    for path in privileged_ipc_paths():
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(1)
             try:

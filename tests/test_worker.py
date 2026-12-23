@@ -39,7 +39,8 @@ def test_config_rejects_bad_urls_and_limits():
                                      "agent": {"context": 1024, "output": 2048}})
 
 
-def test_nono_argv(monkeypatch, tmp_path):
+@pytest.mark.parametrize("check", [False, True])
+def test_nono_argv(monkeypatch, tmp_path, check):
     cfg = config()
     monkeypatch.setattr("modern_harness.worker_agent.executable", lambda name: "/usr/bin/" + name)
     monkeypatch.setattr("modern_harness.worker_agent.managed_cache", lambda: tmp_path / "cache")
@@ -48,7 +49,10 @@ def test_nono_argv(monkeypatch, tmp_path):
     file = tmp_path / "read-only.txt"
     file.write_text("example")
     cfg.agent.read = [str(file)]
-    args = sandbox_command(cfg, tmp_path / "repo", config_dir)
+    runtime = tmp_path / "runtime"
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    canary = tmp_path / "canary" / "host.sock"
+    args = sandbox_command(cfg, tmp_path / "repo", config_dir, canary_path=canary, check=check)
     assert args[:3] == ["/usr/bin/nono", "run", "-vv"]
     assert args[args.index("--profile")+1] == "harness-opencode"
     assert args[args.index("--isolate")+1] == "net,loopback"
@@ -56,7 +60,15 @@ def test_nono_argv(monkeypatch, tmp_path):
     assert args[args.index("--read")+1] == str(config_dir)
     assert args[args.index("--read-file")+1] == str(file)
     assert str(config_dir / "opencode.json") not in args
-    assert args[-2:] == ["_agent_start", "/usr/bin/opencode"]
+    expected_tail = ["_agent_check"] if check else ["_agent_start", "/usr/bin/opencode"]
+    assert args[-len(expected_tail):] == expected_tail
+    suppressed = [args[i+1] for i, arg in enumerate(args) if arg == "--suppress-save-prompt"]
+    assert suppressed == [str(p) for p in (canary, runtime / "bus", runtime / "systemd/private",
+                                         Path("/var/run/docker.sock"), runtime / "docker.sock",
+                                         runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))]
+    assert not any(arg.startswith("--allow-unix-socket") for arg in args)
+    assert not set(suppressed).intersection(args[i+1] for i, arg in enumerate(args)
+                                             if arg in {"--allow", "--allow-file", "--read", "--read-file"})
     assert "NO_PROXY=localhost,127.0.0.1,::1" in args
     assert str(tmp_path / "repo") in args
     assert "HARNESS_API_KEY" not in " ".join(args)
@@ -99,6 +111,8 @@ def test_launch_keeps_project_config_and_instructions(monkeypatch, tmp_path):
         assert "OPENCODE_DISABLE_PROJECT_CONFIG" not in env
         canary.bind.assert_called_once_with(env["HARNESS_IPC_CANARY"])
         canary.listen.assert_called_once_with(1)
+        suppressed = [argv[i+1] for i, arg in enumerate(argv) if arg == "--suppress-save-prompt"]
+        assert env["HARNESS_IPC_CANARY"] in suppressed
         generated = session / "opencode.json"
         assert generated.stat().st_mode & 0o777 == 0o600
         data = json.loads(generated.read_text())
@@ -187,13 +201,15 @@ def test_ipc_canary_rejects_reachable_socket(monkeypatch, tmp_path):
 
     class Probe:
         deny = False
+        connected = []
         def __enter__(self):
             return self
         def __exit__(self, *_):
             pass
         def settimeout(self, _):
             pass
-        def connect(self, _):
+        def connect(self, path):
+            self.connected.append(path)
             if self.deny:
                 raise PermissionError(errno.EACCES, "denied")
 
@@ -203,9 +219,37 @@ def test_ipc_canary_rejects_reachable_socket(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="connected to host IPC"):
         check_ipc()
     probe.deny = True
+    probe.connected.clear()
     check_ipc()
+    from modern_harness.worker_agent import privileged_ipc_paths
+    assert probe.connected == [str(tmp_path / "host.sock"), *map(str, privileged_ipc_paths())]
     monkeypatch.delenv("HARNESS_IPC_CANARY")
     with pytest.raises(RuntimeError, match="canary missing"):
+        check_ipc()
+
+
+def test_ipc_check_rejects_reachable_privileged_socket(monkeypatch, tmp_path):
+    import errno
+    from modern_harness.worker_agent import check_ipc, privileged_ipc_paths
+
+    runtime = tmp_path / "runtime"
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
+    monkeypatch.setenv("HARNESS_IPC_CANARY", str(tmp_path / "host.sock"))
+
+    class Probe:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_):
+            pass
+        def settimeout(self, _):
+            pass
+        def connect(self, path):
+            if path != str(runtime / "systemd/private"):
+                raise PermissionError(errno.EACCES, "denied")
+
+    assert runtime / "systemd/private" in privileged_ipc_paths()
+    monkeypatch.setattr("modern_harness.worker_agent.socket.socket", lambda *_: Probe())
+    with pytest.raises(RuntimeError, match="unexpectedly permits a privileged UNIX socket"):
         check_ipc()
 
 
