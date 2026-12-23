@@ -28,6 +28,7 @@ Run both roles on one host, or split persistent services and compute across mach
 For a single Strata worker plus OpenCode V2, see [all-in-one worker setup](docs/worker-managed.md).
 Install the hardened nono profile and non-editable worker package, configure one TOML file,
 save the server key once with `harness worker set-key`, then run `harness work .` inside an approved Git checkout.
+Keep the project's `opencode.json(c)` and `AGENTS.md` in that checkout; the worker generates only session connection defaults.
 The NAS uses `HARNESS_WORKER_HOST` in its `.env`; the worker uses `server.host` (or
 `HARNESS_SERVER_HOST`). Endpoints and default monitoring targets are derived automatically. Host services are managed by
 systemd; OpenCode and the local MCP run inside nono. Inspect stored knowledge at

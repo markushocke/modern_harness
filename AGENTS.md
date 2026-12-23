@@ -1,1 +1,2 @@
 Keep interfaces narrow. Prefer existing middleware to bespoke frameworks. Preserve local-only operation. No hidden network calls except explicit dependency/model installation. Never claim integration tests passed unless executed. Keep README status aligned with implementation.
+Keep real deployment hostnames, machine-specific paths and credentials out of Git (including examples and commit messages). Use reserved example hostnames and portable paths; keep actual values in untracked deployment configuration.

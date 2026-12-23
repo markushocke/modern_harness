@@ -65,7 +65,7 @@ def _outside_workspace(path, root, label):
 def managed_cache():
     return (Path.home() / ".cache/modern-harness").resolve()
 
-def sandbox_command(cfg, project, config_file, *, check=False):
+def sandbox_command(cfg, project, config_dir, *, check=False):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
@@ -74,9 +74,10 @@ def sandbox_command(cfg, project, config_file, *, check=False):
     # The only extra writable host path is the local indexing manifest/cache.
     command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
                "--allow", str(project), "--allow", str(cache),
-               "--isolate", "net,loopback", "--read", str(config_file)]
+               "--isolate", "net,loopback", "--read", str(config_dir)]
     for p in (Path(sys.prefix), Path(__file__).parent, *map(Path, agent.read)):
-        command.extend(["--read", str(p.expanduser().resolve())])
+        path = p.expanduser().resolve()
+        command.extend(["--read-file" if path.is_file() else "--read", str(path)])
     for host in domains:
         command.extend(["--allow-domain", host])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
@@ -112,7 +113,11 @@ def validate_launch(cfg, config_path, project):
         if exporter.enabled:
             trusted.append((executable(exporter.executable), "Exporter executable"))
     if cfg.agent.config:
-        trusted.append((cfg.agent.config, "Base OpenCode config"))
+        base = Path(cfg.agent.config).expanduser().resolve()
+        if base == root or base.is_relative_to(root):
+            raise ValueError("agent.config is for host-owned defaults only; remove it from worker.toml "
+                             "and keep your project opencode.json(c) in the checkout for OpenCode to discover")
+        trusted.append((base, "Base OpenCode config"))
     # Use the dedicated host cache, not an arbitrary environment-controlled writable grant.
     cache = managed_cache()
     for path, label in trusted:
@@ -139,7 +144,8 @@ def launch(cfg, config_path, project, *, check=False):
     folder = state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp:
-        file = Path(temp) / "opencode.json"
+        config_dir = Path(temp)
+        file = config_dir / "opencode.json"
         file.write_text(json.dumps(generated, indent=2))
         file.chmod(0o600)
         # Only forward runtime/session variables and the harness key. Do not copy arbitrary
@@ -149,7 +155,10 @@ def launch(cfg, config_path, project, *, check=False):
                  "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
                  "HARNESS_API_KEY", "SSL_CERT_FILE", "SSL_CERT_DIR"}
         inherited = {name: value for name, value in os.environ.items() if name in names}
-        env = dict(inherited, OPENCODE_CONFIG=str(file), HARNESS_URL=cfg.server.knowledge,
+        # V2 discovers configuration directories, including the native project
+        # opencode.json(c) and AGENTS.md from cwd. Do not copy or replace them.
+        # OPENCODE_CONFIG (single file) is not reliably consumed by V2 core.
+        env = dict(inherited, OPENCODE_CONFIG_DIR=str(config_dir), HARNESS_URL=cfg.server.knowledge,
                    HARNESS_GATEWAY_URL=cfg.server.gateway,
                    HARNESS_CACHE_DIR=str(managed_cache()))
         # A live host socket canary proves Unix IPC denial even on machines without
@@ -159,7 +168,7 @@ def launch(cfg, config_path, project, *, check=False):
             canary.bind(path)
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
-            return subprocess.call(sandbox_command(cfg, root, file, check=check), cwd=root, env=env)
+            return subprocess.call(sandbox_command(cfg, root, config_dir, check=check), cwd=root, env=env)
 
 
 async def _mcp_check():

@@ -62,9 +62,18 @@ Edit the TOML to set `server.host` to the NAS hostname (e.g. `nas.example.intern
 the actual saved Strata profile and model ID,
 binding, context/output limits, optional exporter binaries and arguments. Only the
 TOML is required for generating the OpenCode V2 provider and MCP configuration.
-An optional trusted V2 JSONC file can supply additional agent settings; the Harness
-provider/model and legacy Harness MCP entries are replaced. Keep the optional config
-outside any agent-writable repository. FastEmbed may download weights on the first
+An optional trusted V2 JSONC file (`agent.config`) can supply additional host-wide
+defaults; the Harness provider/model and legacy Harness MCP entries in that file
+are replaced. Keep that optional file outside any agent-writable repository.
+Project-specific `opencode.json` (or `opencode.jsonc`) and `AGENTS.md` stay in the
+selected checkout and are discovered by OpenCode from its working directory. Do
+not set `agent.config` to a project file or copy project instructions into a global
+directory. The launcher generates only session defaults in a temporary config
+directory (`OPENCODE_CONFIG_DIR`); native project settings can override those defaults.
+For Harness inference and knowledge, use the same `harness/<server.model>` and
+avoid redefining the generated `harness` provider or `harness_knowledge` MCP server
+in the project. OpenCode V2 configuration must use the V2 schema.
+FastEmbed may download weights on the first
 explicit use; prewarm with `harness worker doctor` before agent sessions.
 
 From a shell on the worker, save the NAS's `HARNESS_API_KEY` once (hidden prompt):
@@ -142,8 +151,9 @@ Use an up-to-date patched nono with pathname mediation; fail closed if unavailab
 Use a dedicated user/container/VM for stronger isolation; nono shares the host kernel.
 
 Only the selected checkout and index cache receive explicit extra write grants; the
-pack contributes its own runtime permissions. Generated configuration is ephemeral,
-outside the checkout. The API key is inherited, not in generated JSON or argv.
+pack contributes its own runtime permissions. Generated configuration lives in an
+ephemeral read-only directory outside the checkout; no worker-state parent directory
+is granted. The API key is inherited, not in generated JSON or argv.
 The proxy domain allowlist is derived from the configured server URLs; it is **not**
 an authorization boundary by service/port. Verify effective grants and restrict NAS
 services/firewall/TLS. The shared bearer key permits all knowledge clients to read/write

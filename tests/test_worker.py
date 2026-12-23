@@ -43,15 +43,95 @@ def test_nono_argv(monkeypatch, tmp_path):
     cfg = config()
     monkeypatch.setattr("modern_harness.worker_agent.executable", lambda name: "/usr/bin/" + name)
     monkeypatch.setattr("modern_harness.worker_agent.managed_cache", lambda: tmp_path / "cache")
-    args = sandbox_command(cfg, tmp_path / "repo", tmp_path / "opencode.json")
+    config_dir = tmp_path / "session-config"
+    config_dir.mkdir()
+    file = tmp_path / "read-only.txt"
+    file.write_text("example")
+    cfg.agent.read = [str(file)]
+    args = sandbox_command(cfg, tmp_path / "repo", config_dir)
     assert args[:3] == ["/usr/bin/nono", "run", "-vv"]
     assert args[args.index("--profile")+1] == "harness-opencode"
     assert args[args.index("--isolate")+1] == "net,loopback"
     assert args[args.index("--allow-domain")+1] == "nas"
+    assert args[args.index("--read")+1] == str(config_dir)
+    assert args[args.index("--read-file")+1] == str(file)
+    assert str(config_dir / "opencode.json") not in args
     assert args[-2:] == ["_agent_start", "/usr/bin/opencode"]
     assert "NO_PROXY=localhost,127.0.0.1,::1" in args
     assert str(tmp_path / "repo") in args
     assert "HARNESS_API_KEY" not in " ".join(args)
+
+
+def test_launch_keeps_project_config_and_instructions(monkeypatch, tmp_path):
+    from unittest.mock import MagicMock
+    from modern_harness import worker_agent
+
+    cfg = config()
+    root = tmp_path / "repo"
+    root.mkdir()
+    project_config = root / "opencode.json"
+    project_config.write_text('{"model": "harness/coding", "default_agent": "build"}')
+    instructions = root / "AGENTS.md"
+    instructions.write_text("Project-specific instructions\n")
+    before = {p: p.read_bytes() for p in (project_config, instructions)}
+    monkeypatch.setattr(worker_agent, "validate_launch", lambda *_: root)
+    monkeypatch.setattr(worker_agent, "executable", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(worker_agent, "managed_cache", lambda: tmp_path / "cache")
+    monkeypatch.setattr(worker_agent, "state_dir", lambda: tmp_path / "state")
+    monkeypatch.setenv("HARNESS_API_KEY", "test-key")
+    monkeypatch.setenv("OPENCODE_CONFIG", "/unrelated/config.json")
+    monkeypatch.setenv("OPENCODE_CONFIG_DIR", "/unrelated/config-dir")
+    # This is a launcher unit test; IPC enforcement is covered separately below.
+    # It must also run on CI executors that prohibit Unix sockets entirely.
+    canary = MagicMock()
+    canary.__enter__.return_value = canary
+    monkeypatch.setattr(worker_agent.socket, "socket", lambda *_: canary)
+    launched = []
+
+    def run(argv, *, cwd, env):
+        assert cwd == root
+        session = Path(env["OPENCODE_CONFIG_DIR"])
+        launched.append(session)
+        assert session.parent == tmp_path / "state"
+        assert argv[argv.index("--read")+1] == str(session)
+        assert str(session) not in [argv[i+1] for i, arg in enumerate(argv) if arg == "--allow"]
+        assert "OPENCODE_CONFIG" not in env
+        assert "OPENCODE_DISABLE_PROJECT_CONFIG" not in env
+        canary.bind.assert_called_once_with(env["HARNESS_IPC_CANARY"])
+        canary.listen.assert_called_once_with(1)
+        generated = session / "opencode.json"
+        assert generated.stat().st_mode & 0o777 == 0o600
+        data = json.loads(generated.read_text())
+        assert data["model"] == "harness/coding"
+        assert "harness_knowledge" in data["mcp"]["servers"]
+        assert "test-key" not in generated.read_text()
+        assert not (session / "AGENTS.md").exists()
+        assert {p: p.read_bytes() for p in before} == before
+        return 0
+
+    monkeypatch.setattr(worker_agent.subprocess, "call", run)
+    assert worker_agent.launch(cfg, tmp_path / "worker.toml", root) == 0
+    assert len(launched) == 1 and not launched[0].exists()
+    assert {p: p.read_bytes() for p in before} == before
+
+
+def test_project_config_is_not_a_host_owned_base(monkeypatch, tmp_path):
+    from modern_harness import worker_agent
+
+    cfg = config()
+    root = tmp_path / "repo"
+    root.mkdir()
+    cfg.agent.config = str(root / "opencode.json")
+    profile = tmp_path / "config/nono/profiles/harness-opencode.json"
+    profile.parent.mkdir(parents=True)
+    profile.write_text(json.dumps({"extends": "nolabs-ai/opencode", "meta": {},
+                                   "linux": {"af_unix_mediation": "pathname"},
+                                   "security": {"capability_elevation": False}}))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(worker_agent, "repository_root", lambda _: root)
+    monkeypatch.setattr(worker_agent, "executable", lambda name: "/usr/bin/" + name)
+    with pytest.raises(ValueError, match="remove it from worker.toml"):
+        worker_agent.validate_launch(cfg, tmp_path / "worker.toml", root)
 
 
 class FakeSystemd:
