@@ -9,12 +9,16 @@ import threading
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from modern_harness.worker_mcp import TOOLS
+from modern_harness.workspaces import Selection, Checkout
 
 
 def test_stdio_roundtrip(tmp_path):
     root = tmp_path / "checkout"
     root.mkdir()
     subprocess.run(["git", "init", "-q", str(root)], check=True)
+    other = tmp_path / "library"
+    subprocess.run(["git", "init", "-q", str(other)], check=True)
+    selection = Selection("checkout", (Checkout("checkout", root, "write"), Checkout("library", other, "read")))
     observed = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -35,7 +39,7 @@ def test_stdio_roundtrip(tmp_path):
     thread.start()
     env = {k:v for k,v in os.environ.items() if not k.lower().endswith("_proxy")}
     env.update(HARNESS_API_KEY="test-key", HARNESS_URL=f"http://127.0.0.1:{http.server_port}",
-               HARNESS_CACHE_DIR=str(tmp_path / "cache"), NO_PROXY="localhost,127.0.0.1")
+               HARNESS_CACHE_DIR=str(tmp_path / "cache"), HARNESS_WORKSPACE=selection.encode(), NO_PROXY="localhost,127.0.0.1")
 
     async def verify():
         # CI installs the package, local development may use a user-site editable install.
@@ -47,12 +51,19 @@ def test_stdio_roundtrip(tmp_path):
                 assert {tool.name for tool in (await session.list_tools()).tools} == TOOLS
                 result = await session.call_tool("statistics", {})
                 assert not result.isError
+                result = await session.call_tool("list_repositories", {})
+                assert not result.isError
+                result = await session.call_tool("statistics", {"repository": "library"})
+                assert not result.isError
+                result = await session.call_tool("statistics", {"repository": "unapproved"})
+                assert result.isError
 
     try:
         asyncio.run(asyncio.wait_for(verify(), timeout=20))
-        assert len(observed) == 1
-        assert observed[0][0].startswith("/knowledge/statistics?repository_id=")
-        assert observed[0][1] == "Bearer test-key"
+        assert len(observed) == 2
+        assert all(path.startswith("/knowledge/statistics?repository_id=") and key == "Bearer test-key"
+                   for path, key in observed)
+        assert observed[0][0] != observed[1][0]
     finally:
         http.shutdown()
         http.server_close()

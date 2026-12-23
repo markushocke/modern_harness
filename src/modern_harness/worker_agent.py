@@ -12,14 +12,17 @@ from urllib.parse import urlsplit
 import httpx
 import json5
 from .knowledge_client import client, request
-from .worker_mcp import repository_root, TOOLS
+from .worker_mcp import TOOLS
+from .workspaces import Selection, single, decode
+from .worker_config import default_config
 from .worker_services import executable, state_dir
 
 
 def local_mcp(server_url):
     return {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
             "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
-            "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}"}}
+            "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}",
+                            "HARNESS_WORKSPACE": "{env:HARNESS_WORKSPACE}"}}
 
 
 def merged_config(base, cfg):
@@ -58,8 +61,18 @@ def merged_config(base, cfg):
 def _outside_workspace(path, root, label):
     path = Path(path).expanduser().resolve()
     if path == root or path.is_relative_to(root):
-        raise ValueError(f"{label} is inside the agent-writable project; install/copy it outside: {path}")
+        raise ValueError(f"{label} is inside an approved checkout or managed cache; install/copy it outside: {path}")
     return path
+
+
+def global_config(cfg):
+    if cfg.agent.config:
+        return Path(cfg.agent.config).expanduser().resolve()
+    candidates = [p for p in (default_config().parent / "opencode.json",
+                              default_config().parent / "opencode.jsonc") if p.exists()]
+    if len(candidates) > 1:
+        raise ValueError("Both global opencode.json and opencode.jsonc exist; select agent.config explicitly")
+    return candidates[0].resolve() if candidates else None
 
 
 def managed_cache():
@@ -73,7 +86,7 @@ def privileged_ipc_paths():
             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
 
 
-def sandbox_command(cfg, project, config_dir, *, canary_path, check=False):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
@@ -81,8 +94,12 @@ def sandbox_command(cfg, project, config_dir, *, canary_path, check=False):
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     # The only extra writable host path is the local indexing manifest/cache.
     command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
-               "--allow", str(project), "--allow", str(cache),
+               "--allow", str(cache),
                "--isolate", "net,loopback", "--read", str(config_dir)]
+    for root in selection.writable:
+        command.extend(["--allow", str(root)])
+    for root in selection.readonly:
+        command.extend(["--read", str(root)])
     for p in (Path(sys.prefix), Path(__file__).parent, *map(Path, agent.read)):
         path = p.expanduser().resolve()
         command.extend(["--read-file" if path.is_file() else "--read", str(path)])
@@ -100,7 +117,7 @@ def sandbox_command(cfg, project, config_dir, *, canary_path, check=False):
 
 
 def validate_launch(cfg, config_path, project):
-    root = repository_root(Path(project).resolve())
+    selection = project if isinstance(project, Selection) else single(project)
     # IPC mediation is not implied by --isolate net,loopback. Require the exact hardened
     # profile rather than silently accepting a less restrictive arbitrary profile.
     if cfg.agent.profile != "harness-opencode":
@@ -125,33 +142,43 @@ def validate_launch(cfg, config_path, project):
     for exporter in (cfg.monitoring.node, cfg.monitoring.gpu):
         if exporter.enabled:
             trusted.append((executable(exporter.executable), "Exporter executable"))
-    if cfg.agent.config:
-        base = Path(cfg.agent.config).expanduser().resolve()
-        if base == root or base.is_relative_to(root):
-            raise ValueError("agent.config is for host-owned defaults only; remove it from worker.toml "
-                             "and keep your project opencode.json(c) in the checkout for OpenCode to discover")
+    base = global_config(cfg)
+    if base is not None:
+        if any(base.is_relative_to(c.root) for c in selection.checkouts):
+            raise ValueError("Global OpenCode config must be outside every checkout; copy it to "
+                             "~/.config/modern-harness and remove it from worker.toml or update agent.config")
+        if not base.is_file():
+            raise ValueError(f"Global OpenCode config not found: {base}")
         trusted.append((base, "Base OpenCode config"))
-    # Use the dedicated host cache, not an arbitrary environment-controlled writable grant.
+    # Neither the cache nor service state may overlap an approved checkout.
     cache = managed_cache()
+    state = state_dir().resolve()
+    for c in selection.checkouts:
+        for directory in (cache, state):
+            if directory.is_relative_to(c.root) or c.root.is_relative_to(directory):
+                raise ValueError(f"Checkout overlaps managed cache/service state: {c.root}")
+        for path, label in trusted:
+            _outside_workspace(path, c.root, label)
     for path, label in trusted:
-        resolved = _outside_workspace(path, root, label)
-        _outside_workspace(resolved, cache, label)
-    if state_dir().resolve() == cache or cache.is_relative_to(state_dir().resolve()):
+        _outside_workspace(path, cache, label)
+    if state.is_relative_to(cache) or cache.is_relative_to(state):
         raise ValueError("Index cache must not overlap worker service state")
     if not os.environ.get("HARNESS_API_KEY"):
         raise ValueError("Export HARNESS_API_KEY before starting the agent")
-    return root
+    return selection
 
 
 def launch(cfg, config_path, project, *, check=False):
-    root = validate_launch(cfg, config_path, project)
+    selection = validate_launch(cfg, config_path, project)
+    root = selection.cwd
     key = os.environ.get("HARNESS_API_KEY")
     if not key:
         raise ValueError("Export HARNESS_API_KEY before starting the agent")
     # Trusted base is only read. No secret is written to generated JSON or passed in argv.
     base = {}
-    if cfg.agent.config:
-        with Path(cfg.agent.config).expanduser().open() as source:
+    source_path = global_config(cfg)
+    if source_path is not None:
+        with source_path.open() as source:
             base = json5.load(source, allow_duplicate_keys=False)
     generated = merged_config(base, cfg)
     folder = state_dir()
@@ -173,7 +200,7 @@ def launch(cfg, config_path, project, *, check=False):
         # OPENCODE_CONFIG (single file) is not reliably consumed by V2 core.
         env = dict(inherited, OPENCODE_CONFIG_DIR=str(config_dir), HARNESS_URL=cfg.server.knowledge,
                    HARNESS_GATEWAY_URL=cfg.server.gateway,
-                   HARNESS_CACHE_DIR=str(managed_cache()))
+                   HARNESS_CACHE_DIR=str(managed_cache()), HARNESS_WORKSPACE=selection.encode())
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
         with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary:
@@ -181,7 +208,7 @@ def launch(cfg, config_path, project, *, check=False):
             canary.bind(path)
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
-            return subprocess.call(sandbox_command(cfg, root, config_dir, canary_path=path, check=check),
+            return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check),
                                    cwd=root, env=env)
 
 
@@ -198,9 +225,14 @@ async def _mcp_check():
             tools = {t.name for t in (await session.list_tools()).tools}
             if tools != TOOLS:
                 raise RuntimeError(f"Unexpected MCP tool catalogue: {sorted(tools)}")
-            result = await session.call_tool("statistics", {})
+            selection = decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd())
+            result = await session.call_tool("list_repositories", {})
             if result.isError:
-                raise RuntimeError("MCP statistics failed: " + str(result.content))
+                raise RuntimeError("MCP workspace inventory failed: " + str(result.content))
+            for checkout in selection.checkouts:
+                result = await session.call_tool("statistics", {"repository": checkout.name})
+                if result.isError:
+                    raise RuntimeError(f"MCP statistics failed for {checkout.name}: " + str(result.content))
             return sorted(tools)
 
 
@@ -237,7 +269,8 @@ def check_inside():
         models = request(http, "GET", os.environ["HARNESS_GATEWAY_URL"].rstrip("/") + "/models")
     tools = asyncio.run(asyncio.wait_for(_mcp_check(), timeout=120))
     print(json.dumps({"knowledge": knowledge, "gateway_models": [m["id"] for m in models["data"]],
-                      "mcp_tools": tools, "sandbox_check": "passed"}, indent=2))
+                      "mcp_tools": tools, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),
+                      "sandbox_check": "passed"}, indent=2))
 
 
 def start_inside(agent):

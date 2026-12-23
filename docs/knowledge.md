@@ -17,14 +17,16 @@ Use the [managed worker setup](worker-managed.md) or merge
 with your existing provider. The `harness_knowledge` local stdio server runs
 with the agent's permissions and uses authenticated REST via the same server.
 It exposes `index_repository`, `search`, `find_symbol`, `list_sources`,
-`inspect_source`, `search_notes`, `save_note` and `statistics`.
+`inspect_source`, `search_notes`, `save_note`, `statistics`,
+`list_repositories`, `index_workspace` and `search_workspace`.
 The remote HTTP MCP remains compatible for other clients; the managed worker
 does not need it. Replace previous `harness` / `harness_worker` entries.
 An MCP initialization instruction describes explicit index and note policy;
 it is not a technical permission check.
 
 The working directory selects the current approved Git checkout. MCP retrieval is
-checkout-scoped by default; local CLI and Explorer offer all-checkout inspection.
+checkout-scoped by default; named managed workspaces permit explicit approved
+repository aliases and grouped searches. Local CLI and Explorer offer all-checkout inspection.
 The persisted installation ID and checkout path identify new sources and notes.
 See [Knowledge Explorer](knowledge-explorer.md) for status, migration and limits.
 No automatic watcher or research ingestion is implemented.

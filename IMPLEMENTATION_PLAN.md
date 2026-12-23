@@ -48,7 +48,7 @@ Checked items denote implemented repository work unless an explicit validation r
 
 - [x] W1: validated worker TOML, direct Strata profile, optional trusted V2 agent configuration.
 - [x] W2: systemd user service plan, readiness checks, rollback, managed stop/status/logs.
-- [x] W3: unified local `harness_knowledge` MCP with eight named tools; scope IDs, authenticated REST inventory and notes, legacy preservation.
+- [x] W3: unified local `harness_knowledge` MCP with eleven named tools; scope IDs, authenticated REST inventory and notes, legacy preservation.
 - [x] W4: hardened nono launcher, generated provider configuration, standalone agent and Unix IPC canary; no unsandboxed fallback.
 - [x] W5: diagnostic commands for real models, embeddings and sandboxed stdio MCP; local synthetic regression coverage.
 - [ ] W6: real worker/NAS hardware, systemd, Strata, exporter and nono/OpenCode acceptance, including actual tool calling and effective sandbox grants.
@@ -60,6 +60,7 @@ Checked items denote implemented repository work unless an explicit validation r
 
 Design and research: [Intelligence roadmap](docs/intelligence-roadmap.md).
 
+- [x] Named multi-checkout workspaces, individual nono grants, global OpenCode base and workspace-scoped MCP tools (real sandbox acceptance pending).
 - [ ] K1: Serena + clangd semantic navigation, pinned local stdio MCP in nono.
 - [ ] K2: scoped compiler-aware code dependency graph (CGC/SCIP pilot, compare CBM).
 - [ ] K3: automatic incremental tracking and task-aware context routing; benchmark.

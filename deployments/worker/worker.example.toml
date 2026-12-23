@@ -38,7 +38,8 @@ url = "http://127.0.0.1:9835"
 
 [agent]
 executable = "opencode"
-# Optional host-owned V2 defaults, not a project configuration file:
+# Global V2 defaults are loaded from ~/.config/modern-harness/opencode.json(c) automatically.
+# Optional explicit override (outside all approved checkouts):
 # config = "~/.config/modern-harness/opencode.jsonc"
 # Keep project opencode.json(c) and AGENTS.md in the selected checkout.
 context = 65536 # match your actual Strata profile
@@ -46,3 +47,10 @@ output = 8192
 nono = "nono"
 profile = "harness-opencode"
 read = [] # add only required read-only runtime paths
+
+# Optional named workspace: root groups sibling repositories, but is NOT granted.
+# [workspaces.example_platform]
+# root = "~/work/repos"
+# primary = "app"
+# write = ["app", "library"]
+# read = ["dependency"]

@@ -62,9 +62,10 @@ Edit the TOML to set `server.host` to the NAS hostname (e.g. `nas.example.intern
 the actual saved Strata profile and model ID,
 binding, context/output limits, optional exporter binaries and arguments. Only the
 TOML is required for generating the OpenCode V2 provider and MCP configuration.
-An optional trusted V2 JSONC file (`agent.config`) can supply additional host-wide
-defaults; the Harness provider/model and legacy Harness MCP entries in that file
-are replaced. Keep that optional file outside any agent-writable repository.
+A host-owned V2 `~/.config/modern-harness/opencode.json` or `opencode.jsonc`
+is discovered automatically. Specify `agent.config` to select an alternative absolute
+path (or resolve ambiguity if both files exist). These supply host-wide defaults; the Harness provider/model and legacy Harness MCP entries in that file
+are replaced. Keep that optional file outside all approved repositories.
 Project-specific `opencode.json` (or `opencode.jsonc`) and `AGENTS.md` stay in the
 selected checkout and are discovered by OpenCode from its working directory. Do
 not set `agent.config` to a project file or copy project instructions into a global
@@ -114,6 +115,39 @@ for a logged-in user, not automatic boot-time services. Use the same user for al
 commands. Apply `--config /absolute/path.toml` before a worker subcommand or to
 `agent/work`, or set `HARNESS_WORKER_CONFIG`.
 
+## Multi-repository workspaces
+
+Define an explicit group of sibling Git checkouts in the host-owned worker TOML:
+
+```toml
+[workspaces.example_platform]
+root = "~/work/repos"
+primary = "app"
+write = ["app", "library"]
+read = ["dependency"]
+```
+
+```bash
+harness agent --workspace example_platform --check
+harness work --workspace example_platform
+harness agent --workspace example_platform --repository library
+```
+
+The root is a grouping directory only. Each named Git checkout receives its own
+nono grant; read-only dependencies are not added to the write allowlist.
+The primary or selected repository is OpenCode's working directory; its native
+project instructions remain in effect. Review sibling instructions before changing
+their code. No sibling repository is discovered or granted implicitly. Use
+`harness agent .` for the previous single-checkout behavior. Linked Git worktrees
+with metadata outside the checkout may require additional deliberate configuration
+and real sandbox validation; no external Git metadata is granted automatically.
+
+The knowledge MCP exposes approved aliases via `list_repositories`, explicit
+`index_workspace`, and grouped `search_workspace`. The usual tools accept an
+optional `repository` alias and default to the selected checkout. Read-only
+filesystem grants still allow explicit indexing into remote knowledge storage.
+These scopes are not remote authorization: the shared API key is single-tenant.
+
 ## Configuration reference
 
 | Variable | Role | Required / default |
@@ -155,7 +189,7 @@ Never grant Docker, Podman, session bus/user-systemd, credential or SSH socket a
 Use an up-to-date patched nono with pathname mediation; fail closed if unavailable.
 Use a dedicated user/container/VM for stronger isolation; nono shares the host kernel.
 
-Only the selected checkout and index cache receive explicit extra write grants; the
+Only explicitly writable checkouts and the index cache receive extra write grants; the
 pack contributes its own runtime permissions. Generated configuration lives in an
 ephemeral read-only directory outside the checkout; no worker-state parent directory
 is granted. The API key is inherited, not in generated JSON or argv.

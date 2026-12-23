@@ -6,6 +6,7 @@ import pytest
 from modern_harness.worker_config import WorkerConfig, load_config
 from modern_harness.worker_agent import merged_config, sandbox_command
 from modern_harness.worker_services import Service, Services
+from modern_harness.workspaces import Selection, Checkout
 
 
 def config():
@@ -52,7 +53,10 @@ def test_nono_argv(monkeypatch, tmp_path, check):
     runtime = tmp_path / "runtime"
     monkeypatch.setenv("XDG_RUNTIME_DIR", str(runtime))
     canary = tmp_path / "canary" / "host.sock"
-    args = sandbox_command(cfg, tmp_path / "repo", config_dir, canary_path=canary, check=check)
+    selection = Selection("repo", (Checkout("repo", tmp_path / "repo", "write"),
+                                   Checkout("lib", tmp_path / "lib", "read"),
+                                   Checkout("other", tmp_path / "other", "write")))
+    args = sandbox_command(cfg, selection, config_dir, canary_path=canary, check=check)
     assert args[:3] == ["/usr/bin/nono", "run", "-vv"]
     assert args[args.index("--profile")+1] == "harness-opencode"
     assert args[args.index("--isolate")+1] == "net,loopback"
@@ -70,7 +74,9 @@ def test_nono_argv(monkeypatch, tmp_path, check):
     assert not set(suppressed).intersection(args[i+1] for i, arg in enumerate(args)
                                              if arg in {"--allow", "--allow-file", "--read", "--read-file"})
     assert "NO_PROXY=localhost,127.0.0.1,::1" in args
-    assert str(tmp_path / "repo") in args
+    assert {args[i+1] for i, a in enumerate(args) if a == "--allow"} == {str(p) for p in (tmp_path / "repo", tmp_path / "other", tmp_path / "cache")}
+    assert str(tmp_path / "lib") in [args[i+1] for i, a in enumerate(args) if a == "--read"]
+    assert str(tmp_path) not in args
     assert "HARNESS_API_KEY" not in " ".join(args)
 
 
@@ -86,7 +92,12 @@ def test_launch_keeps_project_config_and_instructions(monkeypatch, tmp_path):
     instructions = root / "AGENTS.md"
     instructions.write_text("Project-specific instructions\n")
     before = {p: p.read_bytes() for p in (project_config, instructions)}
-    monkeypatch.setattr(worker_agent, "validate_launch", lambda *_: root)
+    selection = Selection("repo", (Checkout("repo", root, "write"),))
+    monkeypatch.setattr(worker_agent, "validate_launch", lambda *_: selection)
+    global_dir = tmp_path / "global"
+    global_dir.mkdir()
+    (global_dir / "opencode.jsonc").write_text('{// global settings\n"default_agent":"plan"}')
+    monkeypatch.setattr(worker_agent, "default_config", lambda: global_dir / "worker.toml")
     monkeypatch.setattr(worker_agent, "executable", lambda name: "/usr/bin/" + name)
     monkeypatch.setattr(worker_agent, "managed_cache", lambda: tmp_path / "cache")
     monkeypatch.setattr(worker_agent, "state_dir", lambda: tmp_path / "state")
@@ -102,6 +113,7 @@ def test_launch_keeps_project_config_and_instructions(monkeypatch, tmp_path):
 
     def run(argv, *, cwd, env):
         assert cwd == root
+        assert env["HARNESS_WORKSPACE"] == selection.encode()
         session = Path(env["OPENCODE_CONFIG_DIR"])
         launched.append(session)
         assert session.parent == tmp_path / "state"
@@ -117,6 +129,7 @@ def test_launch_keeps_project_config_and_instructions(monkeypatch, tmp_path):
         assert generated.stat().st_mode & 0o777 == 0o600
         data = json.loads(generated.read_text())
         assert data["model"] == "harness/coding"
+        assert data["default_agent"] == "plan"
         assert "harness_knowledge" in data["mcp"]["servers"]
         assert "test-key" not in generated.read_text()
         assert not (session / "AGENTS.md").exists()
@@ -127,6 +140,22 @@ def test_launch_keeps_project_config_and_instructions(monkeypatch, tmp_path):
     assert worker_agent.launch(cfg, tmp_path / "worker.toml", root) == 0
     assert len(launched) == 1 and not launched[0].exists()
     assert {p: p.read_bytes() for p in before} == before
+
+
+def test_global_config_selection(monkeypatch, tmp_path):
+    from modern_harness import worker_agent
+    cfg = config()
+    monkeypatch.setattr(worker_agent, "default_config", lambda: tmp_path / "worker.toml")
+    assert worker_agent.global_config(cfg) is None
+    jsonc = tmp_path / "opencode.jsonc"
+    jsonc.touch()
+    assert worker_agent.global_config(cfg) == jsonc
+    json_file = tmp_path / "opencode.json"
+    json_file.touch()
+    with pytest.raises(ValueError, match="Both global"):
+        worker_agent.global_config(cfg)
+    cfg.agent.config = str(json_file)
+    assert worker_agent.global_config(cfg) == json_file
 
 
 def test_project_config_is_not_a_host_owned_base(monkeypatch, tmp_path):
@@ -142,10 +171,9 @@ def test_project_config_is_not_a_host_owned_base(monkeypatch, tmp_path):
                                    "linux": {"af_unix_mediation": "pathname"},
                                    "security": {"capability_elevation": False}}))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
-    monkeypatch.setattr(worker_agent, "repository_root", lambda _: root)
     monkeypatch.setattr(worker_agent, "executable", lambda name: "/usr/bin/" + name)
     with pytest.raises(ValueError, match="remove it from worker.toml"):
-        worker_agent.validate_launch(cfg, tmp_path / "worker.toml", root)
+        worker_agent.validate_launch(cfg, tmp_path / "worker.toml", Selection("repo", (Checkout("repo", root, "write"),)))
 
 
 class FakeSystemd:

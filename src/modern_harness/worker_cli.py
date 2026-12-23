@@ -1,12 +1,12 @@
 """Worker and agent entry points, shared host configuration."""
 import json
 import os
-from pathlib import Path
 import httpx
 from .worker_config import load_config
 from .credentials import load_key, save_key
 from .worker_services import Services, plan
 from .worker_agent import launch, validate_launch
+from .workspaces import resolve
 
 
 def configure(sub):
@@ -19,7 +19,9 @@ def configure(sub):
         commands.add_parser(name)
     for name in ("agent", "work"):
         agent = sub.add_parser(name, help="Start OpenCode inside nono" if name == "agent" else "Prepare worker and start sandboxed OpenCode")
-        agent.add_argument("project", nargs="?", default=".")
+        agent.add_argument("project", nargs="?", help="Single checkout (default: current directory)")
+        agent.add_argument("--workspace", help="Named checkout group from worker.toml")
+        agent.add_argument("--repository", help="Start in this approved checkout instead of the workspace primary")
         agent.add_argument("--config")
         agent.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
     sub.add_parser("_agent_check", help="Internal: inspect gateway and stdio MCP from inside the sandbox")
@@ -80,8 +82,9 @@ def run(args):
         return 0
     cfg, path = load_config(args.config)
     load_key("HARNESS_API_KEY")
+    selection = resolve(cfg, args.project, args.workspace, args.repository)
     if args.cmd == "work":
-        validate_launch(cfg, path, Path(args.project))
+        validate_launch(cfg, path, selection)
         print(json.dumps(Services().up(plan(cfg)), indent=2))
         doctor(cfg)
-    return launch(cfg, path, Path(args.project), check=args.check)
+    return launch(cfg, path, selection, check=args.check)

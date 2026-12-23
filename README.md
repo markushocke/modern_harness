@@ -28,7 +28,7 @@ Run both roles on one host, or split persistent services and compute across mach
 For a single Strata worker plus OpenCode V2, see [all-in-one worker setup](docs/worker-managed.md).
 Install the hardened nono profile and non-editable worker package, configure one TOML file,
 save the server key once with `harness worker set-key`, then run `harness work .` inside an approved Git checkout.
-Keep the project's `opencode.json(c)` and `AGENTS.md` in that checkout; the worker generates only session connection defaults.
+Put global OpenCode defaults in `~/.config/modern-harness/opencode.json(c)`; genuine project overrides and `AGENTS.md` remain in the checkout. For explicitly approved sibling checkouts, configure a named workspace and run `harness work --workspace NAME` (see [managed worker](docs/worker-managed.md)).
 The NAS uses `HARNESS_WORKER_HOST` in its `.env`; the worker uses `server.host` (or
 `HARNESS_SERVER_HOST`). Endpoints and default monitoring targets are derived automatically. Host services are managed by
 systemd; OpenCode and the local MCP run inside nono. Inspect stored knowledge at
@@ -57,7 +57,7 @@ Follow [worker setup](deployments/worker/README.md) for inference, embeddings an
 
 ## Connect your agent
 
-Use the gateway at `http://localhost:4000/v1`, model aliases `coding-dense` (llama.cpp), `coding-fast` (Strata), or `coding` (default), and MCP at `http://localhost:8001/mcp` with the configured bearer key. For distributed operation replace localhost with the server address. The [classic OpenCode example](integrations/opencode/opencode.json) uses the V1 provider/remote MCP schema. For V2, merge the [MCP configuration](integrations/opencode/opencode-v2-mcp.json) with your existing inference provider. The V2 local `harness_knowledge` MCP provides eight checkout-scoped tools for reading, indexing and explicit notes via authenticated REST; see [Knowledge](docs/knowledge.md).
+Use the gateway at `http://localhost:4000/v1`, model aliases `coding-dense` (llama.cpp), `coding-fast` (Strata), or `coding` (default), and MCP at `http://localhost:8001/mcp` with the configured bearer key. For distributed operation replace localhost with the server address. The [classic OpenCode example](integrations/opencode/opencode.json) uses the V1 provider/remote MCP schema. For V2, merge the [MCP configuration](integrations/opencode/opencode-v2-mcp.json) with your existing inference provider. The V2 local `harness_knowledge` MCP provides eleven workspace-aware tools for reading, indexing and explicit notes via authenticated REST; see [Knowledge](docs/knowledge.md).
 
 | Server endpoint | Port |
 | --- | ---: |

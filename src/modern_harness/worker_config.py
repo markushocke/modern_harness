@@ -121,12 +121,27 @@ class Agent(Strict):
         return value
 
 
+class WorkspaceConfig(Strict):
+    root: str
+    primary: str
+    write: list[str] = Field(default_factory=list)
+    read: list[str] = Field(default_factory=list)
+
+    @field_validator("root")
+    @classmethod
+    def absolute_root(cls, value):
+        if not Path(value).expanduser().is_absolute():
+            raise ValueError("workspace.root must be an absolute path")
+        return value
+
+
 class WorkerConfig(Strict):
     server: Server
     inference: Inference = Field(default_factory=Inference)
     embedding: Embedding = Field(default_factory=Embedding)
     monitoring: Monitoring = Field(default_factory=Monitoring)
     agent: Agent
+    workspaces: dict[str, WorkspaceConfig] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_ports(self):
