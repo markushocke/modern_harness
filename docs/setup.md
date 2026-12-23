@@ -19,7 +19,7 @@ Follow [worker setup](../deployments/worker/README.md) and [llama-swap setup](..
 
 ## 3. Server
 
-Follow [server setup](../deployments/server/README.md). Copy .env.example to .env, set the worker addresses, model IDs and secrets. For direct single-engine operation set GATEWAY_CONFIG=./config/litellm.single.yaml and INFERENCE_MODEL to the actual model ID. Configure Prometheus targets. Run docker compose up -d --build.
+Follow [server setup](../deployments/server/README.md). Copy .env.example to .env, set `HARNESS_WORKER_HOST`, model IDs and secrets (Compose derives the URLs). For a fresh direct Strata setup use `sh deployments/server/init-env.sh WORKER_HOST MODEL_ID BIND_IP`. For direct single-engine operation set GATEWAY_CONFIG=./config/litellm.single.yaml and INFERENCE_MODEL to the actual model ID. Prometheus derives the standard worker targets from the same host; set the metrics path if needed. Run docker compose up -d --build.
 
 ## 4. Client
 
@@ -28,12 +28,11 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -e .
 export HARNESS_API_KEY='your-server-key'
-export HARNESS_GATEWAY_URL=http://127.0.0.1:4000/v1
-export HARNESS_URL=http://127.0.0.1:8001
+export HARNESS_SERVER_HOST=127.0.0.1
 harness models
 ```
 
-Replace loopback with the server address for distributed operation. Adapt the [OpenCode config](../integrations/opencode/opencode.json) to your installed CLI version and backend context/output limits; preserve existing user configuration. Start the desired model:
+Replace loopback with the server address for distributed operation. For the managed worker, set `server.host` once in worker.toml and run `harness worker set-key` instead of exporting the variables every session. Adapt the [OpenCode config](../integrations/opencode/opencode.json) to your installed CLI version and backend context/output limits; preserve existing user configuration. Start the desired model:
 
 ```bash
 opencode --model harness/coding-dense

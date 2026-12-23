@@ -1,5 +1,6 @@
 """Validated, host-owned worker configuration. No model or secret download here."""
 import os
+import re
 from pathlib import Path
 import tomllib
 from urllib.parse import urlsplit
@@ -14,10 +15,30 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def server_urls(host):
+    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", host):
+        raise ValueError("HARNESS_SERVER_HOST/server.host must be a DNS name or IPv4 address")
+    return f"http://{host}:4000/v1", f"http://{host}:8001"
+
+
 class Server(Strict):
+    host: str | None = None
     gateway: str
     knowledge: str
     model: str = "coding"
+
+    @model_validator(mode="before")
+    @classmethod
+    def resolve_host(cls, value):
+        if not isinstance(value, dict):
+            return value
+        value = dict(value)
+        host = os.getenv("HARNESS_SERVER_HOST") or value.get("host")
+        if host:
+            gateway, knowledge = server_urls(host)
+            value.setdefault("gateway", gateway)
+            value.setdefault("knowledge", knowledge)
+        return value
 
     @field_validator("gateway", "knowledge")
     @classmethod

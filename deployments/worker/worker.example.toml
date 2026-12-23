@@ -1,8 +1,10 @@
 # Copy to ~/.config/modern-harness/worker.toml (outside writable projects).
-# Keep private credentials in environment; never put the API key here.
+# Run harness worker set-key once; never put the API key here.
 [server]
-gateway = "http://nas.example.internal:4000/v1"
-knowledge = "http://nas.example.internal:8001"
+host = "nas.example.internal" # or export HARNESS_SERVER_HOST; set once
+# Optional explicit overrides for non-default ports/TLS:
+# gateway = "https://gateway.example.internal/v1"
+# knowledge = "https://knowledge.example.internal"
 model = "coding"
 
 [inference]

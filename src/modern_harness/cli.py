@@ -34,6 +34,12 @@ def main():
     if args.cmd == "_agent_check":
         from .worker_agent import check_inside
         return check_inside()
+    if args.cmd in {"knowledge", "models", "benchmark", "index", "search", "symbol", "remember"}:
+        from .credentials import configure_client
+        try:
+            configure_client()
+        except (ValueError, OSError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
     if args.cmd == "knowledge":
         return knowledge_cli.run(args)
     if args.cmd == "mcp":

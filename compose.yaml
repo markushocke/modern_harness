@@ -3,6 +3,8 @@ services:
     image: ghcr.io/berriai/litellm:main-stable
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
+      INFERENCE_URL: ${INFERENCE_URL:-http://${HARNESS_WORKER_HOST:-host.docker.internal}:8080/v1}
+      EMBED_URL: ${EMBED_URL:-http://${HARNESS_WORKER_HOST:-host.docker.internal}:8081/v1}
       LITELLM_INFERENCE_MODEL: openai/${INFERENCE_MODEL:?set model}
       LITELLM_FAST_MODEL: openai/${INFERENCE_FAST_MODEL:-coding-fast}
       LITELLM_EMBED_MODEL: openai/${EMBED_MODEL:?set model}
@@ -20,6 +22,7 @@ services:
     env_file: .env
     environment:
       QDRANT_URL: http://qdrant:6333
+      EMBED_URL: ${EMBED_URL:-http://${HARNESS_WORKER_HOST:-host.docker.internal}:8081/v1}
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: ["knowledge:/data"]
     ports: ["${BIND_IP:-127.0.0.1}:8001:8001"]
@@ -29,8 +32,12 @@ services:
     secrets: [inference_metrics_key]
     image: prom/prometheus:v3.4.0
     extra_hosts: ["host.docker.internal:host-gateway"]
-    volumes: ["./config/prometheus.yaml:/etc/prometheus/prometheus.yml:ro","prometheus:/prometheus"]
-    command: ["--config.file=/etc/prometheus/prometheus.yml","--storage.tsdb.retention.time=15d"]
+    environment:
+      HARNESS_WORKER_HOST: ${HARNESS_WORKER_HOST:-host.docker.internal}
+      HARNESS_INFERENCE_METRICS_PATH: ${HARNESS_INFERENCE_METRICS_PATH:-/metrics}
+    volumes: ["./config/prometheus.yaml:/etc/prometheus/prometheus.template.yml:ro","./config/render-prometheus.sh:/etc/prometheus/render.sh:ro","prometheus:/prometheus"]
+    entrypoint: ["/bin/sh", "/etc/prometheus/render.sh"]
+    command: ["--config.file=/tmp/modern-harness-prometheus.yml","--storage.tsdb.retention.time=15d"]
     ports: ["${BIND_IP:-127.0.0.1}:9090:9090"]
     restart: unless-stopped
   grafana:

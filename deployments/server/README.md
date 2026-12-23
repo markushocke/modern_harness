@@ -31,22 +31,31 @@ Generate distinct secrets for the gateway and Grafana. Edit `.env`:
 BIND_IP=127.0.0.1
 HARNESS_API_KEY=<generated-secret>
 GRAFANA_PASSWORD=<another-generated-secret>
-INFERENCE_URL=http://worker.example.internal:8080/v1
+HARNESS_WORKER_HOST=worker.example.internal
 INFERENCE_MODEL=coding-dense
 INFERENCE_FAST_MODEL=coding-fast
 INFERENCE_API_KEY=<same-key-as-worker>
-EMBED_URL=http://worker.example.internal:8081/v1
 EMBED_MODEL=intfloat/multilingual-e5-large
 EMBED_DIM=1024
 ```
 
-For a distributed deployment replace the example hostname with the reachable worker address. Set `BIND_IP` to a trusted server interface if remote clients need access, or keep loopback binding and use a TLS reverse proxy or VPN. For standalone mode retain the default host-gateway URLs and ensure worker listeners are reachable from containers.
+For a distributed deployment set `HARNESS_WORKER_HOST` to the reachable worker DNS name or IPv4. Compose derives the inference and embedding URLs; optional explicit `INFERENCE_URL` and `EMBED_URL` entries override these defaults. Remove stale explicit entries when migrating. Set `BIND_IP` to a trusted server interface if remote clients need access, or keep loopback binding and use a TLS reverse proxy or VPN. For standalone mode retain `HARNESS_WORKER_HOST=host.docker.internal` and ensure worker listeners are reachable from containers.
 
 For remote MCP clients, set `MCP_ALLOWED_HOSTS` in `.env` to the actual host and port used in the client URL (for example `MCP_ALLOWED_HOSTS=nas.example.internal:8001,192.168.1.10:8001`). The loopback hosts remain allowed. If a browser client sends an Origin header, explicitly allow its trusted origin via `MCP_ALLOWED_ORIGINS`. Keep DNS-rebinding protection and bearer authentication enabled. Recreate the knowledge container after changing these values.
 
 For direct single-backend mode, set `GATEWAY_CONFIG=./config/litellm.single.yaml` and the real backend model ID. Otherwise the worker must provide both llama-swap aliases.
 
-Edit `config/prometheus.yaml`: replace the three worker scrape targets with the worker address, retaining ports 8080, 9100 and 9835 as applicable. Disable jobs for exporters not installed. Scrape the proxy's own metrics; never use a model-waking upstream route. Compose supplies the configured inference API key as a Prometheus bearer credential file. Recreate Prometheus when changing the key. Backend-specific metrics may require a different dashboard.
+Prometheus renders its default worker targets from `HARNESS_WORKER_HOST` on startup. Set `HARNESS_INFERENCE_METRICS_PATH` if needed (default `/metrics`, direct Strata may use `/metrics/prometheus`). Existing customized targets can remain explicit; edit them if necessary. Disable jobs for exporters not installed. Scrape the proxy's own metrics; never use a model-waking upstream route. Compose supplies the configured inference API key as a Prometheus bearer credential file. Recreate Prometheus when changing the key. Backend-specific metrics may require a different dashboard.
+
+For a **fresh direct Strata deployment**, the following helper generates a private
+`.env` with defaults, three distinct keys and single-engine mode:
+
+```bash
+sh deployments/server/init-env.sh worker.example.internal <actual-model-id> <server-LAN-IPv4>
+```
+
+Replace placeholders before running. This never overwrites an existing `.env`;
+if backend authentication is enabled, match the backend key.
 
 ## 2. Start
 

@@ -27,7 +27,7 @@ llama-server --model /path/to/model.gguf \
 
 Replace the bind address with an interface reachable by the server (including containers in standalone mode). Configure context, acceleration and quantization for the selected model and available resources. For Strata or another compatible backend, configure its OpenAI-compatible endpoint instead. Avoid simultaneous model processes that exceed available accelerator memory.
 
-For direct mode set `GATEWAY_CONFIG=./config/litellm.single.yaml` on the server. Set the server's `INFERENCE_MODEL` to the alias or model ID exposed by that backend and `INFERENCE_URL` to its actual API base URL.
+For direct mode set `GATEWAY_CONFIG=./config/litellm.single.yaml` on the server. Set the server's `INFERENCE_MODEL` to the alias or model ID exposed by that backend and `HARNESS_WORKER_HOST` to its DNS name or IPv4 address (or override `INFERENCE_URL` explicitly).
 
 ## 2. Embeddings
 

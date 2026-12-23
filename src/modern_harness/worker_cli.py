@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import httpx
 from .worker_config import load_config
+from .credentials import load_key, save_key
 from .worker_services import Services, plan
 from .worker_agent import launch, validate_launch
 
@@ -12,6 +13,8 @@ def configure(sub):
     worker = sub.add_parser("worker", help="Manage worker host services via systemd")
     worker.add_argument("--config")
     commands = worker.add_subparsers(dest="worker_cmd", required=True)
+    key = commands.add_parser("set-key", help="Save a private credential for subsequent starts")
+    key.add_argument("--inference", action="store_true", help="Backend key for doctor, not passed to OpenCode")
     for name in ("up", "down", "status", "logs", "doctor"):
         commands.add_parser(name)
     for name in ("agent", "work"):
@@ -24,6 +27,8 @@ def configure(sub):
 
 
 def doctor(cfg):
+    load_key("HARNESS_API_KEY")
+    load_key("INFERENCE_API_KEY", required=False)
     key = os.environ.get("HARNESS_API_KEY")
     if not key:
         raise ValueError("Export HARNESS_API_KEY for the server checks")
@@ -56,6 +61,9 @@ def doctor(cfg):
 
 def run(args):
     if args.cmd == "worker":
+        if args.worker_cmd == "set-key":
+            save_key("INFERENCE_API_KEY" if args.inference else "HARNESS_API_KEY")
+            return 0
         services = Services()
         if args.worker_cmd == "down":
             services.down()
@@ -71,6 +79,7 @@ def run(args):
                 doctor(cfg)
         return 0
     cfg, path = load_config(args.config)
+    load_key("HARNESS_API_KEY")
     if args.cmd == "work":
         validate_launch(cfg, path, Path(args.project))
         print(json.dumps(Services().up(plan(cfg)), indent=2))
