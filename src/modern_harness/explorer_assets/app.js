@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const pageSize = 25;
-const state = { key: "", scope: "", view: "sources", sourceOffset: 0, fragmentOffset: 0, noteOffset: 0,
+const state = { key: "", scope: "", view: "sources", sourceOffset: 0, fragmentOffset: 0, noteOffset: 0, lessonOffset: 0,
   selected: null, request: null, generation: 0 };
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -28,7 +28,7 @@ function reset() {
   state.key = "";
   state.scope = "";
   state.selected = null;
-  state.sourceOffset = state.fragmentOffset = state.noteOffset = 0;
+  state.sourceOffset = state.fragmentOffset = state.noteOffset = state.lessonOffset = 0;
   state.view = "sources";
   $("key").value = "";
   $("workspace").hidden = true;
@@ -37,7 +37,7 @@ function reset() {
   $("connection").textContent = "Not connected";
   $("scope").replaceChildren(new Option("All checkouts", ""));
   $("scope").value = "";
-  for (const id of ["sources", "fragments", "notes", "search-results", "provenance"]) $(id).replaceChildren();
+  for (const id of ["sources", "fragments", "notes", "lessons", "search-results", "provenance"]) $(id).replaceChildren();
   $("query").value = "";
   $("note-query").value = "";
   $("search-meta").textContent = "";
@@ -148,7 +148,7 @@ async function fragments() {
   const provenance = $("provenance");
   provenance.replaceChildren();
   for (const [label, value] of [["Checkout", source.repository_id], ["Original path", source.source],
-    ["Indexed", date(source.indexed_at)], ["Content hash", source.digest || "Not recorded (legacy)"]]) {
+    ["Indexed", date(data.items[0]?.indexed_at)], ["Content hash", data.items[0]?.digest || "Not recorded"]]) {
     provenance.append(el("dt", label), el("dd", value));
   }
   $("fragments").replaceChildren(...data.items.map(row => fragment(row)));
@@ -193,9 +193,53 @@ async function notes() {
   if (!items.length) empty($("notes"), "No saved notes for this selection.");
   pagination("notes", data.total, state.noteOffset);
 }
+async function lessons() {
+  const data = await api("/learning/candidates?" + params({...scoped(), offset: state.lessonOffset, limit: pageSize}));
+  $("lessons-meta").textContent = format(data.total) + " candidate lessons";
+  const items = data.items.map(lesson => {
+    const box = el("article", undefined, "note");
+    const header = el("header", lesson.status.toUpperCase() + " · " + lesson.kind + " · " + lesson.model + " · " + date(lesson.created_at));
+    const controls = lesson.status === "pending" ? ["approved", "rejected"] : lesson.status === "approved" ? ["rejected"] : [];
+    for (const decision of controls) {
+      const button = el("button", decision === "approved" ? "Approve" : "Reject / revoke");
+      button.onclick = () => {
+        if (!confirm("Mark this candidate " + decision + "?")) return;
+        action(async () => {
+          await api("/learning/candidates/" + encodeURIComponent(lesson.id) + "/review",
+                    {method:"POST", body:JSON.stringify({decision})});
+          await lessons();
+          notice("Candidate " + decision + ".");
+        });
+      };
+      header.append(button);
+    }
+    const evidence = el("ul");
+    for (const row of lesson.evidence) {
+      const item = el("li", row.source + ":" + row.line + " · offset " + row.offset + " · digest " + row.digest);
+      const inspect = el("button", "Inspect current stored source");
+      inspect.onclick = () => action(async () => {
+        selectView("sources");
+        state.scope = lesson.repository_id;
+        state.sourceOffset = 0;
+        $("scope").value = state.scope;
+        state.selected = {source: row.source, relative_path: row.source, repository_id: lesson.repository_id, digest: row.digest};
+        state.fragmentOffset = 0;
+        await sources();
+        await fragments();
+      });
+      item.append(inspect);
+      evidence.append(item);
+    }
+    box.append(header, el("pre", lesson.claim), el("p", "Checkout: " + lesson.repository_id), evidence);
+    return box;
+  });
+  $("lessons").replaceChildren(...items);
+  if (!items.length) empty($("lessons"), "No candidate lessons for this selection.");
+  pagination("lessons", data.total, state.lessonOffset);
+}
 function selectView(view) {
   state.view = view;
-  for (const name of ["sources", "search", "notes"]) {
+  for (const name of ["sources", "search", "notes", "lessons"]) {
     $(name + "-view").hidden = view !== name;
     $("tab-" + name).classList.toggle("selected", view === name);
     $("tab-" + name).setAttribute("aria-pressed", String(view === name));
@@ -204,6 +248,7 @@ function selectView(view) {
 async function currentView() {
   if (state.view === "sources") { await sources(); if (state.selected) await fragments(); }
   else if (state.view === "notes") await notes();
+  else if (state.view === "lessons") await lessons();
   else if ($("query").value.trim()) await search();
 }
 $("login-form").onsubmit = event => {
@@ -222,15 +267,15 @@ $("login-form").onsubmit = event => {
 $("logout").onclick = () => { reset(); notice("Disconnected."); };
 $("scope").onchange = () => action(async () => {
   state.scope = $("scope").value;
-  state.sourceOffset = state.noteOffset = 0;
+  state.sourceOffset = state.noteOffset = state.lessonOffset = 0;
   clearDetail();
   await currentView();
 });
-$("refresh").onclick = () => action(async () => { state.sourceOffset = state.noteOffset = 0; await statistics(); await currentView(); });
-for (const name of ["sources", "search", "notes"]) $("tab-" + name).onclick = () => action(async () => { selectView(name); await currentView(); });
+$("refresh").onclick = () => action(async () => { state.sourceOffset = state.noteOffset = state.lessonOffset = 0; await statistics(); await currentView(); });
+for (const name of ["sources", "search", "notes", "lessons"]) $("tab-" + name).onclick = () => action(async () => { selectView(name); await currentView(); });
 $("search-form").onsubmit = e => { e.preventDefault(); action(search); };
 $("note-form").onsubmit = e => { e.preventDefault(); state.noteOffset = 0; action(notes); };
-for (const [prefix, field, loader] of [["sources", "sourceOffset", sources], ["fragments", "fragmentOffset", fragments], ["notes", "noteOffset", notes]]) {
+for (const [prefix, field, loader] of [["sources", "sourceOffset", sources], ["fragments", "fragmentOffset", fragments], ["notes", "noteOffset", notes], ["lessons", "lessonOffset", lessons]]) {
   $(prefix + "-prev").onclick = () => action(async () => { state[field] = Math.max(0, state[field] - pageSize); await loader(); });
   $(prefix + "-next").onclick = () => action(async () => { state[field] += pageSize; await loader(); });
 }

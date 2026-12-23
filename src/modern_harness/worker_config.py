@@ -207,6 +207,33 @@ class WorkspaceConfig(Strict):
         return value
 
 
+class SemanticNavigation(Strict):
+    installation: str
+    executable: str
+    executable_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    clangd: str
+    clangd_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    version: str = Field(min_length=1, max_length=100)
+    config: str
+    require_compilation_database: bool = True
+    timeout: int = Field(default=120, ge=10, le=300)
+
+    @field_validator("installation", "executable", "clangd", "config")
+    @classmethod
+    def absolute_path(cls, value):
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ValueError("Code intelligence paths must be absolute")
+        return str(path)
+
+
+class Intelligence(Strict):
+    # Explicit opt-in; disabled installations do not expose any new MCP.
+    auto_index: bool = False
+    task_context: bool = False
+    semantic_navigation: SemanticNavigation | None = None
+
+
 class WorkerConfig(Strict):
     server: Server
     inference: Inference = Field(default_factory=Inference)
@@ -214,6 +241,7 @@ class WorkerConfig(Strict):
     monitoring: Monitoring = Field(default_factory=Monitoring)
     agent: Agent
     workspaces: dict[str, WorkspaceConfig] = Field(default_factory=dict)
+    intelligence: Intelligence = Field(default_factory=Intelligence)
 
     @model_validator(mode="after")
     def validate_ports(self):

@@ -8,6 +8,7 @@ from modern_harness import service
 from modern_harness.knowledge import Knowledge
 from modern_harness.contracts import Fragment, SourceMetadata
 from modern_harness.memory import save_note
+from modern_harness.learning import Candidate, propose
 from qdrant_client import QdrantClient
 from playwright.sync_api import sync_playwright, expect
 import uvicorn
@@ -21,6 +22,8 @@ for n in ("src/runtime.cpp", "docs/architecture.md", "src/rpc/dispatcher.cpp"):
                     Fragment(source=path,text="struct RuntimeDatabase { int publications; };",line=22)],
               SourceMetadata(repository_id=rid,repository_name="modern_runtime",repository_root="/projects/modern_runtime",relative_path=n,digest="a"*64))
 save_note(rid,"Synthetic project checkpoint")
+propose(k, Candidate(repository_id=rid, kind="fact", claim="<svg onload='alert(1)'> Synthetic lesson",
+    model="manual", evidence=[{"source":"/projects/modern_runtime/src/runtime.cpp","line":1,"digest":"a"*64}]))
 service.Knowledge=lambda:k
 sock=socket.socket()
 sock.bind(("127.0.0.1",0))
@@ -57,6 +60,12 @@ with sync_playwright() as p:
     page.locator("#notes pre").first.wait_for()
     assert "Synthetic project checkpoint" in page.locator("#notes pre").first.inner_text()
     page.on("dialog",lambda dialog:dialog.accept())
+    page.locator("#tab-lessons").click()
+    expect(page.locator("#lessons pre").first).to_contain_text("Synthetic lesson")
+    assert page.locator("#lessons svg").count() == 0
+    page.get_by_role("button",name="Approve",exact=True).click()
+    expect(page.locator("#lessons header").first).to_contain_text("APPROVED")
+    page.locator("#tab-notes").click()
     page.get_by_role("button",name="Delete note").click()
     expect(page.locator("#note-count")).to_have_text("0")
     expect(page.locator("#notes .note")).to_have_count(0)

@@ -22,7 +22,50 @@ def main():
     knowledge_cli.configure(sub.add_parser("knowledge", help="Inspect persistent knowledge"))
     bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
     worker_cli.configure(sub)
+    intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
+    intelligence.add_argument("action", choices=["status", "benchmark-context"])
+    intelligence.add_argument("project", nargs="?")
+    intelligence.add_argument("--workspace")
+    intelligence.add_argument("--repository")
+    intelligence.add_argument("--config")
+    intelligence.add_argument("--cases", help="JSON gold cases for benchmark-context")
+    intelligence.add_argument("--max-chars", type=int, default=12000)
+    sub.add_parser("_semantic_navigation", help=argparse.SUPPRESS).add_argument("session")
+    sub.add_parser("_agent_refresh", help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.cmd == "intelligence":
+        from .intelligence import status
+        from .worker_config import load_config
+        from .worker_agent import managed_cache
+        from .workspaces import resolve
+        try:
+            cfg, _ = load_config(args.config)
+            selection = resolve(cfg, args.project, args.workspace, args.repository)
+            if args.action == "status":
+                result = status(cfg, selection, managed_cache())
+            else:
+                if not args.cases:
+                    raise ValueError("benchmark-context requires --cases")
+                from .credentials import load_key
+                from .context_benchmark import evaluate, load_cases
+                from .worker_mcp import WorkerKnowledge
+                cases = load_cases(args.cases)
+                load_key("HARNESS_API_KEY")
+                worker = WorkerKnowledge(selection.cwd, cfg.server.knowledge, os.environ["HARNESS_API_KEY"],
+                                         selection=selection)
+                result = evaluate(worker, cases, args.max_chars)
+            print(json.dumps(result, indent=2))
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
+        return
+    if args.cmd == "_agent_refresh":
+        from .worker_agent import check_ipc
+        from .intelligence import refresh_inside
+        check_ipc()
+        return refresh_inside()
+    if args.cmd == "_semantic_navigation":
+        from .intelligence import run_navigation
+        return run_navigation(args.session)
     if args.cmd in ("worker", "agent", "work", "pair", "attach", "lan-check"):
         try:
             raise SystemExit(worker_cli.run(args) or 0)

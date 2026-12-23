@@ -45,7 +45,7 @@ def chunks(source, text, lines=60, syntax_rows=None, max_chars=1800):
                 yield Fragment(source=source, text=part, line=i + 1 + block[:offset].count("\n"), offset=offset)
         i = end
 
-def documents(root):
+def snapshots(root):
     root = Path(root).resolve()
     if (root / ".git").exists():
         paths = [root / p for p in subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"], text=True).split("\0") if p]
@@ -70,4 +70,13 @@ def documents(root):
         source = str(path)
         # Version the chunking policy so existing clients re-index after upgrade.
         digest = hashlib.sha256(("v2:" + text).encode()).hexdigest()
-        yield source, digest, list(chunks(source, text, syntax_rows=boundaries(text, path.suffix.lower())))
+        yield source, digest, text
+
+
+def fragments(source, text):
+    return list(chunks(source, text, syntax_rows=boundaries(text, Path(source).suffix.lower())))
+
+
+def documents(root):
+    for source, digest, text in snapshots(root):
+        yield source, digest, fragments(source, text)

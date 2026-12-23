@@ -150,6 +150,30 @@ def remove_source(body: SourceRef):
         raise HTTPException(400, "Explicit checkout or legacy scope required")
     return Knowledge().remove_source(body.source, body.repository_id)
 
+# Candidate lessons are separate from notes and indexed source text.
+from . import learning
+
+@app.post("/learning/candidates", dependencies=[Depends(authorize)])
+def propose_candidate(body: learning.Candidate):
+    try:
+        return learning.propose(Knowledge(), body)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+@app.get("/learning/candidates", dependencies=[Depends(authorize)])
+def list_candidates(repository_id: str | None = None, offset: int = Query(0, ge=0),
+                    limit: int = Query(30, ge=1, le=50)):
+    return learning.inventory(Knowledge(), repository_id, offset, limit)
+
+@app.post("/learning/candidates/{lesson_id}/review", dependencies=[Depends(authorize)])
+def review_candidate(lesson_id: int, body: learning.Review):
+    item = learning.review(Knowledge(), lesson_id, body.decision)
+    if item is None:
+        raise HTTPException(404, "Candidate not found")
+    if not item["transitioned"]:
+        raise HTTPException(409, "Candidate cannot be reviewed in its current state: " + item["status"])
+    return item
+
 app.include_router(explorer_router)
 app.mount("/metrics",make_asgi_app())
 app.mount("/",mcp_app)

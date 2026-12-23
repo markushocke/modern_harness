@@ -1,10 +1,20 @@
 """Human-readable inventory and exact source inspection through the authenticated REST API."""
 import json
+from pathlib import Path
 from .knowledge_client import client, request
 
 
 def configure(parser):
     sub = parser.add_subparsers(dest="knowledge_cmd", required=True)
+    propose = sub.add_parser("propose", help="Submit evidence-bound candidate JSON for review")
+    propose.add_argument("file")
+    review = sub.add_parser("review", help="Approve or reject a pending candidate (operator only)")
+    review.add_argument("id", type=int)
+    review.add_argument("decision", choices=["approved", "rejected"])
+    lessons = sub.add_parser("lessons", help="Inspect candidate lessons and evidence freshness")
+    lessons.add_argument("--repository-id")
+    lessons.add_argument("--offset", type=int, default=0)
+    lessons.add_argument("--limit", type=int, default=30)
     for name in ("stats", "repositories", "sources", "notes", "inspect", "search", "symbol"):
         p = sub.add_parser(name)
         p.add_argument("--repository-id", help="Checkout ID from repositories; 'legacy' for unscoped sources")
@@ -22,10 +32,20 @@ def configure(parser):
 
 def run(args):
     with client() as http:
-        rid = args.repository_id
+        rid = getattr(args, "repository_id", None)
         params = {"repository_id": rid} if rid else {}
         cmd = args.knowledge_cmd
-        if cmd in ("stats", "repositories"):
+        if cmd == "propose":
+            path = Path(args.file)
+            if path.stat().st_size > 64_000:
+                raise ValueError("Candidate JSON too large")
+            data = request(http, "POST", "/learning/candidates", json=json.loads(path.read_text()))
+        elif cmd == "review":
+            data = request(http, "POST", f"/learning/candidates/{args.id}/review", json={"decision": args.decision})
+        elif cmd == "lessons":
+            data = request(http, "GET", "/learning/candidates", params={
+                **params, "offset": args.offset, "limit": args.limit})
+        elif cmd in ("stats", "repositories"):
             data = request(http, "GET", "/knowledge/statistics", params=params)
             if cmd == "repositories":
                 data = data["repositories"]

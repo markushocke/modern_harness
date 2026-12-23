@@ -76,3 +76,41 @@ def test_worker_failed_sync_does_not_advance_manifest(tmp_path):
 def test_worker_requires_git_repository(tmp_path):
     with pytest.raises(ValueError, match="Git repository"):
         repository_root(tmp_path)
+
+
+def test_unchanged_sources_do_not_reparse_and_renamed_sources_removed(tmp_path, monkeypatch):
+    root = git_repo(tmp_path / "repo")
+    requests = []
+    def handler(request):
+        if request.url.path == "/knowledge/info":
+            return httpx.Response(200, json={"collection": "test"})
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+    worker = WorkerKnowledge(root, "http://nas:8001", "test-key", state=tmp_path / "state.json",
+                             transport=httpx.MockTransport(handler))
+    worker.index()
+    def no_parse(*args, **kwargs):
+        raise AssertionError("an unchanged file should not be parsed")
+    with monkeypatch.context() as m:
+        m.setattr("modern_harness.indexer.boundaries", no_parse)
+        assert worker.index()["unchanged"] == 1
+    subprocess.run(["git", "-C", str(root), "mv", "status.md", "renamed.md"], check=True)
+    result = worker.index()
+    assert result["changed"] == 1 and result["removed"] == 1
+    assert requests[-1]["source"].endswith("status.md") and requests[-1]["fragments"] == []
+
+
+def test_task_context_opt_in_and_budget(tmp_path):
+    root = git_repo(tmp_path / "repo")
+    def handler(request):
+        return httpx.Response(200, json=[
+            {"source": f"/repo/{i}.cpp", "line": 1, "digest": "a" * 64, "text": "x" * 1400}
+            for i in range(3)])
+    worker = WorkerKnowledge(root, "http://nas:8001", "test-key", state=tmp_path / "state.json",
+                             transport=httpx.MockTransport(handler))
+    context = worker.task_context("example", 2000)
+    assert context["truncated"] and len(context["items"]) == 1
+    assert len(json.dumps(context, ensure_ascii=False)) <= 2000
+    assert context["items"][0]["repository_id"] == worker.scope()
+    assert {t.name for t in asyncio.run(build_mcp(worker).list_tools())} == TOOLS
+    assert {t.name for t in asyncio.run(build_mcp(worker, task_context=True).list_tools())} == TOOLS | {"context_for_task"}

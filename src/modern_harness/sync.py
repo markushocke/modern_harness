@@ -6,7 +6,7 @@ from collections.abc import Callable
 import httpx
 from filelock import FileLock
 
-from .indexer import documents
+from .indexer import snapshots, fragments
 from .repository import cache_dir, identity
 
 
@@ -35,13 +35,13 @@ def sync_repository(
         previous = data.get(namespace, {})
         current = {}
         changed = 0
-        for source, digest, fragments in documents(root):
+        for source, digest, text in snapshots(root):
             current[source] = digest
             if force or previous.get(source) != digest:
                 client.put("/knowledge/source", json={
                     "source": source,
                     "metadata": {**repo, "relative_path": str(Path(source).relative_to(root)), "digest": digest},
-                    "fragments": [fragment.model_dump() for fragment in fragments],
+                    "fragments": [fragment.model_dump() for fragment in fragments(source, text)],
                 }).raise_for_status()
                 changed += 1
                 if on_change is not None:

@@ -68,12 +68,13 @@ Checked items denote implemented repository work unless an explicit validation r
 ## K — Code intelligence and autonomous knowledge
 
 Design and research: [Intelligence roadmap](docs/intelligence-roadmap.md).
+Implemented pilot and remaining release gates: [Intelligence pilot](docs/intelligence-pilot.md).
 
 - [x] Named multi-checkout workspaces, individual nono grants, global OpenCode base and workspace-scoped MCP tools (real sandbox acceptance pending).
-- [ ] K1: Serena + clangd semantic navigation, pinned local stdio MCP in nono.
+- [ ] K1: opt-in filtered Serena stdio integration, entrypoint pin checks and tool health implemented; exact upstream installation, full lock and real C++/nono acceptance pending.
 - [ ] K2: scoped compiler-aware code dependency graph (CGC/SCIP pilot, compare CBM).
-- [ ] K3: automatic incremental tracking and task-aware context routing; benchmark.
+- [ ] K3: opt-in startup sync, unchanged-file parse avoidance and bounded task context and retrieval benchmark implemented; background tracking, build graph invalidation and real benchmark runs pending.
 - [ ] K4: isolated public research, document conversion and evidence ingestion.
-- [ ] K5: evidence-backed learning, candidate review, invalidation and Explorer inventory.
-- [ ] K6: test-driven feedback loop and optional isolated visual verification; quality evaluation.
-- [ ] K7: managed installation/configuration, tool health, upgrade and acceptance gates.
+- [ ] K5: scoped candidate evidence, manual review, persisted-snapshot invalidation, CLI and Explorer implemented; model extraction, validated test evidence and independent review pending.
+- [ ] K6: gold-location retrieval benchmark implemented; end-to-end test-driven task feedback, model quality and isolated visual verification pending.
+- [ ] K7: opt-in worker configuration, pin validation, status/agent --check and pilot instructions implemented; installer/upgrade/backup and hardware gates pending.

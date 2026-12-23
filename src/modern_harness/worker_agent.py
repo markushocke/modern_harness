@@ -18,14 +18,15 @@ from .worker_config import default_config
 from .worker_services import executable, state_dir
 
 
-def local_mcp(server_url):
+def local_mcp(server_url, task_context=False):
     return {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
             "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
             "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}",
-                            "HARNESS_WORKSPACE": "{env:HARNESS_WORKSPACE}"}}
+                            "HARNESS_WORKSPACE": "{env:HARNESS_WORKSPACE}",
+                            "HARNESS_TASK_CONTEXT": "1" if task_context else "0"}}
 
 
-def merged_config(base, cfg):
+def merged_config(base, cfg, session=None):
     if not isinstance(base, dict):
         raise ValueError("OpenCode configuration must be an object")
     # OpenCode V2 provider is generated from the same gateway contract as doctor.
@@ -54,7 +55,13 @@ def merged_config(base, cfg):
         raise ValueError("Legacy OpenCode V1 MCP config; use V2 mcp.servers")
     for old in ("harness", "harness_worker"):
         servers.pop(old, None)
-    servers["harness_knowledge"] = local_mcp(cfg.server.knowledge)
+    servers["harness_knowledge"] = local_mcp(cfg.server.knowledge, cfg.intelligence.task_context)
+    from .intelligence import MCP_NAME, navigation_config
+    servers.pop(MCP_NAME, None)
+    if cfg.intelligence.semantic_navigation is not None:
+        if session is None:
+            raise ValueError("Semantic navigation requires a managed session")
+        servers[MCP_NAME] = navigation_config(cfg.intelligence.semantic_navigation, session)
     return config
 
 
@@ -86,11 +93,11 @@ def privileged_ipc_paths():
             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, lan_socket=None, attach_socket=None):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
-    if (lan_socket is not None and attach_socket is not None) or (check and (lan_socket or attach_socket)):
+    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket)) > 1:
         raise ValueError("Choose exactly one agent execution mode")
     cache = managed_cache()
     command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
@@ -110,6 +117,11 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, lan
         path = p.expanduser().resolve()
         command.extend(["--read-file" if path.is_file() else "--read", str(path)])
     if attach_socket is None:
+        spec = cfg.intelligence.semantic_navigation
+        if spec is not None:
+            from .intelligence import validate_navigation
+            installation, clangd, _ = validate_navigation(spec, selection, cache)
+            command.extend(["--read", str(installation), "--read-file", str(clangd)])
         for host in domains:
             command.extend(["--allow-domain", host])
     # These probes are intentionally denied. Suppress only their save-profile
@@ -122,7 +134,7 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, lan
         # Exactly one CONNECT-only Unix socket. Network namespace stays enabled.
         command.extend(["--allow-unix-socket", str(sock)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
-    tail = ["_agent_check"] if check else ["_agent_start", executable(agent.executable)]
+    tail = ["_agent_refresh"] if refresh else ["_agent_check"] if check else ["_agent_start", executable(agent.executable)]
     if lan_socket is not None:
         tail = ["_agent_lan", executable(agent.executable), str(lan_socket)]
     if attach_socket is not None:
@@ -182,6 +194,9 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
         _outside_workspace(path, cache, label)
     if state.is_relative_to(cache) or cache.is_relative_to(state):
         raise ValueError("Index cache must not overlap worker service state")
+    if require_key and cfg.intelligence.semantic_navigation is not None:
+        from .intelligence import validate_navigation
+        validate_navigation(cfg.intelligence.semantic_navigation, selection, cache)
     if require_key and not os.environ.get("HARNESS_API_KEY"):
         raise ValueError("Export HARNESS_API_KEY before starting the agent")
     return selection
@@ -209,11 +224,13 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
     if source_path is not None:
         with source_path.open() as source:
             base = json5.load(source, allow_duplicate_keys=False)
-    generated = merged_config(base, cfg)
     folder = state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp:
         config_dir = Path(temp)
+        from .intelligence import prepare_session
+        intelligence_path = prepare_session(cfg.intelligence, selection, config_dir, managed_cache())
+        generated = merged_config(base, cfg, config_dir)
         file = config_dir / "opencode.json"
         file.write_text(json.dumps(generated, indent=2))
         file.chmod(0o600)
@@ -225,7 +242,9 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
         # OPENCODE_CONFIG (single file) is not reliably consumed by V2 core.
         env = dict(inherited, OPENCODE_CONFIG_DIR=str(config_dir), HARNESS_URL=cfg.server.knowledge,
                    HARNESS_GATEWAY_URL=cfg.server.gateway,
-                   HARNESS_CACHE_DIR=str(managed_cache()), HARNESS_WORKSPACE=selection.encode())
+                   HARNESS_CACHE_DIR=str(managed_cache()), HARNESS_WORKSPACE=selection.encode(),
+                   HARNESS_INTELLIGENCE_CONFIG=str(intelligence_path),
+                   HARNESS_TASK_CONTEXT="1" if cfg.intelligence.task_context else "0")
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
         with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary:
@@ -237,6 +256,14 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
                 from .opencode_lan import run_lan, run_owned
                 if check or cfg.agent.lan is None:
                     raise ValueError("Configure [agent.lan]; --lan cannot be combined with --check")
+                # Large first-time ingest must finish before the LAN server's
+                # bounded readiness deadline starts. This is a separate nono
+                # preflight with no LAN socket grant, not a host-side indexer.
+                if cfg.intelligence.auto_index:
+                    result = subprocess.call(sandbox_command(cfg, selection, config_dir,
+                                             canary_path=path, refresh=True), cwd=root, env=env)
+                    if result:
+                        return result
                 return run_owned(run_lan(cfg.agent.lan,
                     lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge),
                     root, env, context={"worker": cfg.model_dump(mode="json"),
@@ -257,7 +284,8 @@ async def _mcp_check():
         async with ClientSession(read, write) as session:
             await session.initialize()
             tools = {t.name for t in (await session.list_tools()).tools}
-            if tools != TOOLS:
+            expected = TOOLS | ({"context_for_task"} if os.getenv("HARNESS_TASK_CONTEXT") == "1" else set())
+            if tools != expected:
                 raise RuntimeError(f"Unexpected MCP tool catalogue: {sorted(tools)}")
             selection = decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd())
             result = await session.call_tool("list_repositories", {})
@@ -302,12 +330,30 @@ def check_inside():
         # Use full URL to retain the /v1 base path with all httpx versions.
         models = request(http, "GET", os.environ["HARNESS_GATEWAY_URL"].rstrip("/") + "/models")
     tools = asyncio.run(asyncio.wait_for(_mcp_check(), timeout=120))
+    from .intelligence import session_settings, NAVIGATION_TOOLS
+    navigation = None
+    if session_settings().get("semantic_navigation"):
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        async def verify_navigation():
+            params = StdioServerParameters(command=sys.executable, args=["-I", "-m", "modern_harness.cli",
+                        "_semantic_navigation", os.environ["HARNESS_INTELLIGENCE_CONFIG"]], env=dict(os.environ))
+            async with stdio_client(params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    names = {t.name for t in (await session.list_tools()).tools}
+                    if names != NAVIGATION_TOOLS:
+                        raise RuntimeError("Unexpected navigation MCP tools")
+                    return sorted(names)
+        navigation = asyncio.run(asyncio.wait_for(verify_navigation(), timeout=360))
     print(json.dumps({"knowledge": knowledge, "gateway_models": [m["id"] for m in models["data"]],
-                      "mcp_tools": tools, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),
+                      "mcp_tools": tools, "semantic_navigation_tools": navigation, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),
                       "sandbox_check": "passed"}, indent=2))
 
 
 def start_inside(agent):
     check_ipc()
+    from .intelligence import refresh_inside
+    refresh_inside()
     # Do not involve a shell and do not leave the sandbox; exec inherits restrictions.
     os.execv(agent, [agent, "--standalone"])

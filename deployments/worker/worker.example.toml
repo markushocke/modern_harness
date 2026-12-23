@@ -65,3 +65,19 @@ read = [] # add only required read-only runtime paths
 # Alternatively, supply a certificate and private key trusted by the mobile device:
 # tls_cert = "~/.config/modern-harness/lan-cert.pem"
 # tls_key = "~/.config/modern-harness/lan-key.pem"
+
+# Opt in only for repositories approved for internal knowledge ingestion.
+# [intelligence]
+# auto_index = true     # incremental sync at a fresh agent/server start, inside nono
+# task_context = true   # optional bounded cross-repository context tool
+
+# Optional K1 C++ pilot. Install/pin Serena and clangd on the host first.
+# See docs/intelligence-pilot.md for preparation and actual acceptance.
+# [intelligence.semantic_navigation]
+# installation = "~/.local/share/modern-harness/tools/serena"
+# executable = "~/.local/share/modern-harness/tools/serena/bin/serena"
+# executable_sha256 = "<64 lowercase hex characters from sha256sum>"
+# clangd = "/usr/bin/clangd-18"
+# clangd_sha256 = "<64 lowercase hex characters from sha256sum>"
+# version = "<qualified exact Serena version or git revision>"
+# config = "~/.config/modern-harness/serena.yml"

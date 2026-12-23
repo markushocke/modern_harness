@@ -88,3 +88,7 @@ llama-swap starts and stops the selected engine on demand; use one model per ses
 Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, unified local knowledge MCP, managed worker CLI and Knowledge Explorer are included; retrieval quality validation, complete AI tracing, real engine-switch, nono/OpenCode and distributed deployment acceptance remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
 
 #LocalAI #MCP #RAG #SelfHosted #Observability
+
+## Code intelligence pilot
+
+Optional startup indexing, bounded task context, filtered Serena navigation and reviewable source-bound lessons: [setup and acceptance](docs/intelligence-pilot.md). Unqualified capabilities stay disabled; full K1–K7 release gates remain open.

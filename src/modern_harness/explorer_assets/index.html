@@ -31,6 +31,7 @@
         <button id="tab-sources" class="selected" aria-pressed="true">Sources</button>
         <button id="tab-search" aria-pressed="false">Search</button>
         <button id="tab-notes" aria-pressed="false">Notes</button>
+        <button id="tab-lessons" aria-pressed="false">Lessons</button>
       </nav>
       <section id="sources-view" class="columns">
         <article class="panel list-panel">
@@ -55,6 +56,12 @@
         <form id="note-form" class="toolbar"><input id="note-query" placeholder="Filter note text" aria-label="Filter note text"><button class="primary">Filter</button></form>
         <p id="notes-meta"></p><div id="notes"></div>
         <div class="pagination"><button id="notes-prev">Previous</button><span id="notes-page"></span><button id="notes-next">Next</button></div>
+      </section>
+      <section id="lessons-view" class="panel" hidden>
+        <h2>Candidate lessons</h2>
+        <p>Source-bound proposals, reviewed separately from saved notes. Approval does not prove a claim or train the model.</p>
+        <p id="lessons-meta"></p><div id="lessons"></div>
+        <div class="pagination"><button id="lessons-prev">Previous</button><span id="lessons-page"></span><button id="lessons-next">Next</button></div>
       </section>
     </section>
   </main>

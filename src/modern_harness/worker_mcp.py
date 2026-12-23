@@ -1,5 +1,6 @@
 """Local knowledge MCP: all workspace and REST operations stay inside the agent sandbox."""
 import os
+import json
 from pathlib import Path
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -11,6 +12,32 @@ from .workspaces import repository_root, single, decode, Selection
 TOOLS = {"index_repository", "search", "find_symbol", "search_notes",
          "save_note", "list_sources", "inspect_source", "statistics",
          "list_repositories", "search_workspace", "index_workspace"}
+
+
+def route_context(groups, primary, max_chars, ranks=3):
+    # Primary first, then round-robin among independent rank lists. No
+    # comparison of scores from different queries/retrieval scopes.
+    groups = sorted(groups, key=lambda g: g["repository"] != primary)
+    result = {"strategy": "primary-first round robin; indexed snapshots, verify live sources",
+              "items": [], "truncated": False}
+    seen = set()
+    for rank in range(ranks):
+        for group in groups:
+            if rank >= len(group["results"]):
+                continue
+            row = group["results"][rank]
+            key = (group["repository_id"], row.get("source"), row.get("line"), row.get("offset", 0))
+            if key in seen:
+                continue
+            seen.add(key)
+            hit = {"repository": group["repository"], "repository_id": group["repository_id"],
+                   **{k: row[k] for k in ("source", "relative_path", "line", "offset", "digest", "text")
+                      if k in row}}
+            if len(result["items"]) >= 12 or len(json.dumps({**result, "items": result["items"] + [hit]}, ensure_ascii=False)) > max_chars - 20:
+                result["truncated"] = True
+                continue
+            result["items"].append(hit)
+    return result
 
 
 class WorkerKnowledge:
@@ -52,6 +79,13 @@ class WorkerKnowledge:
                      "repository_id": self.scope(c.name)})}
                 for c in self.selected().checkouts]
 
+    def task_context(self, query, max_chars=12000):
+        """Deterministic per-repository interleaving under an explicit serialized context budget."""
+        if not query.strip() or len(query) > 8000 or not 2000 <= max_chars <= 32000:
+            raise ValueError("Invalid task query or max_chars (2000..32000)")
+        groups = self.search_all(query, 3)
+        return route_context(groups, self.selected().primary, max_chars)
+
     def read(self, method, path, **kwargs):
         with self.client() as http:
             return request(http, method, path, **kwargs)
@@ -70,7 +104,7 @@ class WorkerKnowledge:
         return self.repository(repository)["repository_id"]
 
 
-def build_mcp(worker: WorkerKnowledge) -> FastMCP:
+def build_mcp(worker: WorkerKnowledge, *, task_context=False) -> FastMCP:
     mcp = FastMCP("modern-harness-knowledge", instructions=(
         "Use list_repositories to locate explicitly approved checkout aliases and read/write access. "
         "Index only approved Git repositories at the start of authorized work and after relevant edits. "
@@ -140,6 +174,13 @@ def build_mcp(worker: WorkerKnowledge) -> FastMCP:
         """Search all approved checkouts; results grouped per repo, not a global score ranking."""
         return worker.search_all(query, limit_per_repository)
 
+    if task_context:
+        @mcp.tool()
+        def context_for_task(query: str, max_chars: int = 12000) -> dict:
+            """Collect a bounded cross-checkout context with source/line/digest citations.
+            Results are indexed snapshots, not live files or authoritative graph edges."""
+            return worker.task_context(query, max_chars)
+
     return mcp
 
 
@@ -147,4 +188,4 @@ def run() -> None:
     worker = WorkerKnowledge(Path.cwd(), os.getenv("HARNESS_URL", "http://127.0.0.1:8001"),
                              os.environ["HARNESS_API_KEY"],
                              selection=decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()))
-    build_mcp(worker).run(transport="stdio")
+    build_mcp(worker, task_context=os.getenv("HARNESS_TASK_CONTEXT") == "1").run(transport="stdio")
