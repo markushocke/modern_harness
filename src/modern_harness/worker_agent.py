@@ -18,12 +18,15 @@ from .worker_config import default_config
 from .worker_services import executable, state_dir
 
 
-def local_mcp(server_url, task_context=False):
+def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False):
     return {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
             "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
             "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}",
                             "HARNESS_WORKSPACE": "{env:HARNESS_WORKSPACE}",
-                            "HARNESS_TASK_CONTEXT": "1" if task_context else "0"}}
+                            "HARNESS_TASK_CONTEXT": "1" if task_context else "0",
+                            "HARNESS_LEARNING": "1" if learning else "0",
+                            "HARNESS_REFRESH_INTERVAL": str(refresh_interval),
+                            "HARNESS_PUBLIC_RESEARCH": "1" if public_research else "0"}}
 
 
 def merged_config(base, cfg, session=None):
@@ -55,13 +58,21 @@ def merged_config(base, cfg, session=None):
         raise ValueError("Legacy OpenCode V1 MCP config; use V2 mcp.servers")
     for old in ("harness", "harness_worker"):
         servers.pop(old, None)
-    servers["harness_knowledge"] = local_mcp(cfg.server.knowledge, cfg.intelligence.task_context)
+    servers["harness_knowledge"] = local_mcp(cfg.server.knowledge, cfg.intelligence.task_context,
+                                           cfg.intelligence.learning, cfg.intelligence.refresh_interval_seconds,
+                                           cfg.intelligence.public_research)
     from .intelligence import MCP_NAME, navigation_config
     servers.pop(MCP_NAME, None)
     if cfg.intelligence.semantic_navigation is not None:
         if session is None:
             raise ValueError("Semantic navigation requires a managed session")
         servers[MCP_NAME] = navigation_config(cfg.intelligence.semantic_navigation, session)
+    from .code_graph import NAME as GRAPH_NAME
+    servers.pop(GRAPH_NAME, None)
+    if cfg.intelligence.code_graph:
+        servers[GRAPH_NAME] = {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "_code_graph"],
+                               "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
+                               "environment": {"HARNESS_WORKSPACE": "{env:HARNESS_WORKSPACE}"}}
     return config
 
 
@@ -244,7 +255,10 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
                    HARNESS_GATEWAY_URL=cfg.server.gateway,
                    HARNESS_CACHE_DIR=str(managed_cache()), HARNESS_WORKSPACE=selection.encode(),
                    HARNESS_INTELLIGENCE_CONFIG=str(intelligence_path),
-                   HARNESS_TASK_CONTEXT="1" if cfg.intelligence.task_context else "0")
+                   HARNESS_TASK_CONTEXT="1" if cfg.intelligence.task_context else "0",
+                   HARNESS_LEARNING="1" if cfg.intelligence.learning else "0",
+                   HARNESS_REFRESH_INTERVAL=str(cfg.intelligence.refresh_interval_seconds),
+                   HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0")
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
         with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary:
@@ -285,6 +299,10 @@ async def _mcp_check():
             await session.initialize()
             tools = {t.name for t in (await session.list_tools()).tools}
             expected = TOOLS | ({"context_for_task"} if os.getenv("HARNESS_TASK_CONTEXT") == "1" else set())
+            if os.getenv("HARNESS_LEARNING") == "1":
+                expected.add("approved_lessons")
+            if os.getenv("HARNESS_PUBLIC_RESEARCH") == "1":
+                expected.add("search_public_research")
             if tools != expected:
                 raise RuntimeError(f"Unexpected MCP tool catalogue: {sorted(tools)}")
             selection = decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd())
@@ -346,8 +364,27 @@ def check_inside():
                         raise RuntimeError("Unexpected navigation MCP tools")
                     return sorted(names)
         navigation = asyncio.run(asyncio.wait_for(verify_navigation(), timeout=360))
+    graph = None
+    if session_settings().get("code_graph"):
+        from .code_graph import TOOLS as GRAPH_TOOLS
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        async def verify_graph():
+            params = StdioServerParameters(command=sys.executable,
+                args=["-I", "-m", "modern_harness.cli", "_code_graph"], env=dict(os.environ))
+            async with stdio_client(params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    names = {t.name for t in (await session.list_tools()).tools}
+                    if names != GRAPH_TOOLS:
+                        raise RuntimeError("Unexpected graph MCP tools")
+                    result = await session.call_tool("graph_status", {})
+                    if result.isError:
+                        raise RuntimeError("Graph status failed")
+                    return {"tools": sorted(names), "status": result.structuredContent}
+        graph = asyncio.run(asyncio.wait_for(verify_graph(), timeout=120))
     print(json.dumps({"knowledge": knowledge, "gateway_models": [m["id"] for m in models["data"]],
-                      "mcp_tools": tools, "semantic_navigation_tools": navigation, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),
+                      "mcp_tools": tools, "semantic_navigation_tools": navigation, "code_graph": graph, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),
                       "sandbox_check": "passed"}, indent=2))
 
 

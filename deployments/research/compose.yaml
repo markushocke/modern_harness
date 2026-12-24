@@ -1,0 +1,15 @@
+# Deploy on a separate egress-controlled machine/network, not in the agent or
+# knowledge Compose project. No repository volumes or Harness API key.
+services:
+  public-research:
+    build: ../..
+    command: ["uvicorn", "modern_harness.research_service:app", "--host", "0.0.0.0", "--port", "8002", "--limit-concurrency", "4", "--no-access-log"]
+    environment:
+      HARNESS_RESEARCH_KEY: ${HARNESS_RESEARCH_KEY:?set independent research key}
+      SEARXNG_URL: ${SEARXNG_URL:?set trusted SearXNG endpoint}
+    ports: ["${RESEARCH_BIND_IP:-127.0.0.1}:8002:8002"]
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped

@@ -68,13 +68,13 @@ Checked items denote implemented repository work unless an explicit validation r
 ## K — Code intelligence and autonomous knowledge
 
 Design and research: [Intelligence roadmap](docs/intelligence-roadmap.md).
-Implemented pilot and remaining release gates: [Intelligence pilot](docs/intelligence-pilot.md).
+Implemented pilot and remaining release gates: [Intelligence pilot](docs/intelligence-pilot.md), [second integration increment](docs/intelligence-next.md).
 
 - [x] Named multi-checkout workspaces, individual nono grants, global OpenCode base and workspace-scoped MCP tools (real sandbox acceptance pending).
-- [ ] K1: opt-in filtered Serena stdio integration, entrypoint pin checks and tool health implemented; exact upstream installation, full lock and real C++/nono acceptance pending.
-- [ ] K2: scoped compiler-aware code dependency graph (CGC/SCIP pilot, compare CBM).
-- [ ] K3: opt-in startup sync, unchanged-file parse avoidance and bounded task context and retrieval benchmark implemented; background tracking, build graph invalidation and real benchmark runs pending.
-- [ ] K4: isolated public research, document conversion and evidence ingestion.
-- [ ] K5: scoped candidate evidence, manual review, persisted-snapshot invalidation, CLI and Explorer implemented; model extraction, validated test evidence and independent review pending.
+- [ ] K1: opt-in filtered Serena stdio integration, entrypoint pin checks and tool health implemented; explicit versioned upstream installation and hashed lock implemented; real C++/nono acceptance pending.
+- [ ] K2: scoped SCIP import, local graph MCP and stale snapshot refusal implemented; real compiler output and CGC/CBM comparison pending.
+- [ ] K3: opt-in startup sync, unchanged-file parse avoidance and bounded task context and retrieval benchmark implemented; query-triggered coalesced refresh and SCIP invalidation implemented; file watcher and real benchmark runs pending.
+- [ ] K4: isolated public research broker, public-address/redirect validation, explicit provenance ingestion and imported-source MCP search implemented; real broker/SearXNG deployment and document conversion pending.
+- [ ] K5: scoped candidate evidence, manual review, persisted-snapshot invalidation, CLI and Explorer implemented; explicit local model extraction and independent review token implemented; validated test evidence and real model acceptance pending.
 - [ ] K6: gold-location retrieval benchmark implemented; end-to-end test-driven task feedback, model quality and isolated visual verification pending.
-- [ ] K7: opt-in worker configuration, pin validation, status/agent --check and pilot instructions implemented; installer/upgrade/backup and hardware gates pending.
+- [ ] K7: opt-in worker configuration, pin validation, status/agent --check and pilot instructions implemented; versioned installer and rollback/backup instructions implemented; real upgrade and hardware gates pending.

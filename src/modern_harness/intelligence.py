@@ -45,6 +45,10 @@ def validate_navigation(spec: SemanticNavigation, selection: Selection, cache: P
             raise ValueError("Tool executable is inside writable managed cache")
     if sha256(exe) != spec.executable_sha256 or sha256(clangd) != spec.clangd_sha256:
         raise ValueError("Code intelligence executable digest mismatch; requalify the pinned installation")
+    if spec.dependency_sha256 is not None:
+        from .intelligence_setup import dependency_digest
+        if dependency_digest(root) != spec.dependency_sha256:
+            raise ValueError("Serena installed dependency digest mismatch; requalify the installation")
     # Configuration is operator-owned and copied into the private session directory.
     config = Path(spec.config).expanduser().resolve(strict=True)
     for other in (cache, *(c.root for c in selection.checkouts)):
@@ -87,6 +91,13 @@ def check_serena_config(spec, config, project):
     project_data = yaml.safe_load(project_config.read_text())
     if not isinstance(project_data, dict) or project_data.get("language_servers") != ["cpp"]:
         raise ValueError("Configure only language_servers: [cpp] for this pilot")
+    local = project / ".serena/project.local.yml"
+    if local.exists():
+        raise ValueError("Remove or explicitly merge Serena project.local.yml before using managed navigation")
+    if project_data.get("activation_command") or project_data.get("ls_additional_workspace_folders") or project_data.get("additional_workspace_folders"):
+        raise ValueError("Managed Serena does not allow activation commands or additional workspaces")
+    if project_data.get("language_backend") not in (None, "LSP") or project_data.get("agent_interface") not in (None, "tools"):
+        raise ValueError("Managed Serena requires LSP and individual tools")
     if project_data.get("ls_specific_settings"):
         raise ValueError("Project cannot override the pinned language server configuration")
 
@@ -99,7 +110,7 @@ def navigation_config(spec: SemanticNavigation, session: Path):
 
 
 def prepare_session(intelligence: Intelligence, selection: Selection, session: Path, cache: Path):
-    config = {"auto_index": intelligence.auto_index, "task_context": intelligence.task_context}
+    config = {"auto_index": intelligence.auto_index, "task_context": intelligence.task_context, "code_graph": intelligence.code_graph, "learning": intelligence.learning}
     if intelligence.semantic_navigation is not None:
         spec = intelligence.semantic_navigation
         _, _, source = validate_navigation(spec, selection, cache)
@@ -143,11 +154,14 @@ async def serve_navigation(path):
         (Path(home) / "serena_config.yml").write_bytes((path.parent / "serena_config.yml").read_bytes())
         env = {k: os.environ[k] for k in ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE",
                                           "SSL_CERT_FILE", "SSL_CERT_DIR") if k in os.environ}
-        env.update(SERENA_HOME=home, UV_OFFLINE="1", PIP_NO_INDEX="1",
+        env.update(SERENA_HOME=home, UV_OFFLINE="1", PIP_NO_INDEX="1", PYTHONDONTWRITEBYTECODE="1",
                    PATH=str(Path(spec.installation) / "bin") + ":/usr/bin:/bin")
         params = StdioServerParameters(command=spec.executable,
                                        args=["start-mcp-server", "--project", str(selection.cwd),
-                                             "--context", "ide", "--mode", "read-only",
+                                             "--context", "ide", "--mode", "planning", "--mode", "no-memories",
+                                             "--mode", "no-onboarding", "--language-backend", "LSP",
+                                             "--agent-interface", "tools", "--transport", "stdio",
+                                             "--enable-web-dashboard", "false", "--enable-gui-log-window", "false",
                                              "--open-web-dashboard", "false"],
                                        cwd=str(selection.cwd), env=env)
         async with stdio_client(params) as (read, write):
@@ -210,13 +224,18 @@ def refresh_inside():
 
 def status(cfg, selection, cache):
     spec = cfg.intelligence.semantic_navigation
-    result = {"startup_index": cfg.intelligence.auto_index, "task_context": cfg.intelligence.task_context,
+    result = {"startup_index": cfg.intelligence.auto_index, "task_context": cfg.intelligence.task_context, "learning": cfg.intelligence.learning,
+              "refresh_interval_seconds": cfg.intelligence.refresh_interval_seconds,
+              "public_research": cfg.intelligence.public_research,
               "semantic_navigation": {"enabled": spec is not None},
               "release_gate": "actual worker nono/OpenCode acceptance required"}
     if spec is not None:
         validate_navigation(spec, selection, cache)
         result["semantic_navigation"].update(version=spec.version, pins="verified",
-                                            tools=sorted(NAVIGATION_TOOLS),
+                                            tools=sorted(NAVIGATION_TOOLS), dependency_pin=bool(spec.dependency_sha256),
                                             repository=selection.primary,
                                             runtime="not checked; run harness agent --check")
+    if cfg.intelligence.code_graph:
+        from .code_graph import Graph
+        result["code_graph"] = Graph(selection, cache).status()
     return result

@@ -22,27 +22,68 @@ def main():
     knowledge_cli.configure(sub.add_parser("knowledge", help="Inspect persistent knowledge"))
     bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
     worker_cli.configure(sub)
+    from . import research_cli
+    research_cli.configure(sub.add_parser("research", help="Operator-only public research"))
     intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
-    intelligence.add_argument("action", choices=["status", "benchmark-context"])
+    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn"])
     intelligence.add_argument("project", nargs="?")
     intelligence.add_argument("--workspace")
     intelligence.add_argument("--repository")
     intelligence.add_argument("--config")
     intelligence.add_argument("--cases", help="JSON gold cases for benchmark-context")
     intelligence.add_argument("--max-chars", type=int, default=12000)
+    intelligence.add_argument("--serena-version", default="2.1.0")
+    intelligence.add_argument("--clangd", default="clangd-18")
+    intelligence.add_argument("--python", default="/usr/bin/python3")
+    intelligence.add_argument("--prepare-project", action="store_true")
+    intelligence.add_argument("--install-only", action="store_true")
+    intelligence.add_argument("--query", help="Learning focus")
+    intelligence.add_argument("--idle-confirmed", action="store_true", help="Operator confirms model is idle")
+    intelligence.add_argument("--store", action="store_true", help="Store extracted candidates as pending")
+    intelligence.add_argument("--index", help="SCIP print --json output")
+    intelligence.add_argument("--snapshot", help="Snapshot JSON captured before indexing")
+    sub.add_parser("_code_graph", help=argparse.SUPPRESS)
     sub.add_parser("_semantic_navigation", help=argparse.SUPPRESS).add_argument("session")
     sub.add_parser("_agent_refresh", help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.cmd == "research":
+        research_cli.run(args)
+        return
     if args.cmd == "intelligence":
         from .intelligence import status
         from .worker_config import load_config
         from .worker_agent import managed_cache
         from .workspaces import resolve
         try:
-            cfg, _ = load_config(args.config)
+            cfg, config_path = load_config(args.config)
             selection = resolve(cfg, args.project, args.workspace, args.repository)
             if args.action == "status":
                 result = status(cfg, selection, managed_cache())
+            elif args.action.startswith("graph-"):
+                from .code_graph import Graph, snapshot, import_graph
+                if args.action == "graph-snapshot":
+                    result = snapshot(selection, cache=managed_cache())
+                elif args.action == "graph-status":
+                    result = Graph(selection, managed_cache()).status()
+                else:
+                    if not args.index or not args.snapshot:
+                        raise ValueError("graph-import requires --index and --snapshot")
+                    result = import_graph(selection, args.index, args.snapshot, cache=managed_cache())
+            elif args.action == "learn":
+                if not args.query:
+                    raise ValueError("learn requires --query")
+                from .credentials import load_key
+                from .learning_extract import extract
+                from .worker_mcp import WorkerKnowledge
+                load_key("HARNESS_API_KEY")
+                worker = WorkerKnowledge(selection.cwd, cfg.server.knowledge, os.environ["HARNESS_API_KEY"], selection=selection)
+                result = extract(worker, cfg.server.gateway, cfg.server.model, args.query,
+                                 store=args.store, idle_confirmed=args.idle_confirmed, cache=managed_cache())
+            elif args.action == "setup":
+                from .intelligence_setup import setup
+                result = setup(config_path, selection, managed_cache(), version=args.serena_version,
+                               clangd=args.clangd, python=args.python, enable=not args.install_only,
+                               prepare_project=args.prepare_project)
             else:
                 if not args.cases:
                     raise ValueError("benchmark-context requires --cases")
@@ -55,9 +96,12 @@ def main():
                                          selection=selection)
                 result = evaluate(worker, cases, args.max_chars)
             print(json.dumps(result, indent=2))
-        except (ValueError, RuntimeError, OSError, httpx.HTTPError) as exc:
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
         return
+    if args.cmd == "_code_graph":
+        from .code_graph import run
+        return run()
     if args.cmd == "_agent_refresh":
         from .worker_agent import check_ipc
         from .intelligence import refresh_inside

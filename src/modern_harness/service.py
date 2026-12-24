@@ -165,7 +165,19 @@ def list_candidates(repository_id: str | None = None, offset: int = Query(0, ge=
                     limit: int = Query(30, ge=1, le=50)):
     return learning.inventory(Knowledge(), repository_id, offset, limit)
 
-@app.post("/learning/candidates/{lesson_id}/review", dependencies=[Depends(authorize)])
+def authorize_review(x_harness_review_key: str = Header(default="")):
+    review_key = os.getenv("HARNESS_REVIEW_KEY", "")
+    if len(review_key) < 16 or hmac.compare_digest(review_key, key):
+        raise HTTPException(503, "Configure an independent operator review key on the server")
+    if not hmac.compare_digest(x_harness_review_key, review_key):
+        raise HTTPException(403, "Independent operator review key required")
+
+@app.get("/learning/approved", dependencies=[Depends(authorize)])
+def approved_lessons(repository_id: str = Query(..., pattern=r"^[a-f0-9-]{36}$"),
+                     query: str = Query("", max_length=512), limit: int = Query(10, ge=1, le=20)):
+    return learning.approved(Knowledge(), repository_id, query, limit)
+
+@app.post("/learning/candidates/{lesson_id}/review", dependencies=[Depends(authorize), Depends(authorize_review)])
 def review_candidate(lesson_id: int, body: learning.Review):
     item = learning.review(Knowledge(), lesson_id, body.decision)
     if item is None:

@@ -40,6 +40,7 @@ function reset() {
   for (const id of ["sources", "fragments", "notes", "lessons", "search-results", "provenance"]) $(id).replaceChildren();
   $("query").value = "";
   $("note-query").value = "";
+  $("review-key").value = "";
   $("search-meta").textContent = "";
   selectView("sources");
   clearDetail();
@@ -48,7 +49,7 @@ async function api(path, options = {}) {
   const generation = state.generation;
   const response = await fetch(path, {
     ...options, signal: state.request?.signal, cache: "no-store",
-    headers: {"Authorization": "Bearer " + state.key, "Content-Type": "application/json"},
+    headers: {"Authorization": "Bearer " + state.key, "Content-Type": "application/json", ...options.headers},
   });
   if (generation !== state.generation) throw new DOMException("Stale response", "AbortError");
   if (response.status === 401) {
@@ -151,6 +152,15 @@ async function fragments() {
     ["Indexed", date(data.items[0]?.indexed_at)], ["Content hash", data.items[0]?.digest || "Not recorded"]]) {
     provenance.append(el("dt", label), el("dd", value));
   }
+  const publicSource = data.items[0]?.public_source;
+  if (publicSource) {
+    for (const [label, value] of [["Public URL", publicSource.canonical_url],
+      ["Retrieved", date(publicSource.retrieved_at)], ["License review", publicSource.license_note],
+      ["Original bytes hash", publicSource.raw_sha256], ["Extracted text hash", publicSource.text_sha256],
+      ["Truncated", String(publicSource.truncated)]]) {
+      provenance.append(el("dt", label), el("dd", value));
+    }
+  }
   $("fragments").replaceChildren(...data.items.map(row => fragment(row)));
   if (!data.items.length) empty($("fragments"), "No stored fragments.");
   $("fragment-pagination").hidden = false;
@@ -205,8 +215,11 @@ async function lessons() {
       button.onclick = () => {
         if (!confirm("Mark this candidate " + decision + "?")) return;
         action(async () => {
+          const reviewKey = $("review-key").value;
+          $("review-key").value = "";
+          if (!reviewKey) throw new Error("Enter the independent operator review key.");
           await api("/learning/candidates/" + encodeURIComponent(lesson.id) + "/review",
-                    {method:"POST", body:JSON.stringify({decision})});
+                    {method:"POST", headers:{"X-Harness-Review-Key":reviewKey}, body:JSON.stringify({decision})});
           await lessons();
           notice("Candidate " + decision + ".");
         });

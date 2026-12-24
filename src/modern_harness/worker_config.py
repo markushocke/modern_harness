@@ -215,6 +215,7 @@ class SemanticNavigation(Strict):
     clangd_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     version: str = Field(min_length=1, max_length=100)
     config: str
+    dependency_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     require_compilation_database: bool = True
     timeout: int = Field(default=120, ge=10, le=300)
 
@@ -231,6 +232,10 @@ class Intelligence(Strict):
     # Explicit opt-in; disabled installations do not expose any new MCP.
     auto_index: bool = False
     task_context: bool = False
+    code_graph: bool = False
+    public_research: bool = False
+    learning: bool = False
+    refresh_interval_seconds: int = Field(default=0, ge=0, le=3600)
     semantic_navigation: SemanticNavigation | None = None
 
 

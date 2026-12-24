@@ -151,7 +151,7 @@ class Knowledge:
             self.ensure()
             sources = {}
             fields = ["source", "repository_id", "repository_name", "repository_root",
-                      "relative_path", "indexed_at", "digest"]
+                      "relative_path", "indexed_at", "digest", "public_source"]
             for point in self._scroll(self.source_filter(repository_id=repository_id), fields):
                 m = point.payload or {}
                 source = m.get("source")

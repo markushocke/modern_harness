@@ -1,5 +1,8 @@
 # Code intelligence pilot
 
+**Update:** see [second integration increment](intelligence-next.md) for the automated installer, SCIP import, refresh, research, model extraction and independent reviewer key. It supersedes the earlier pilot commands and remaining-work descriptions below where they differ.
+
+
 This is an opt-in implementation increment for K1, K3, K5 and K7. It is not a
 claim that Serena/clangd, a graph, or an external research service has passed
 the actual worker/NAS acceptance. The existing worker/NAS topology is unchanged.

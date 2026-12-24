@@ -116,3 +116,21 @@ def review(knowledge, lesson_id, decision):
         else:
             item["transitioned"] = False
         return item
+
+
+def approved(knowledge, repository_id, query="", limit=10):
+    """Only operator-approved, currently evidence-bound claims in this checkout."""
+    with KNOWLEDGE_LOCK, memory_db() as db:
+        table(db)
+        # Bound freshness checks; query text is a literal substring, not SQL syntax.
+        rows = db.execute("SELECT id,collection,record,status,created_at,reviewed_at FROM lessons "
+                          "WHERE repository_id=? AND status='approved' AND instr(lower(record),lower(?))>0 "
+                          "ORDER BY id DESC LIMIT 100", (repository_id, query)).fetchall()
+        items = []
+        for row in rows:
+            item = materialize(knowledge, db, row)
+            if item["status"] == "approved":
+                items.append(item)
+                if len(items) >= limit:
+                    break
+        return {"items": items, "scope": repository_id, "examined_at_most": 100}

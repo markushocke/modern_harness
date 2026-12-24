@@ -70,8 +70,12 @@ read = [] # add only required read-only runtime paths
 # [intelligence]
 # auto_index = true     # incremental sync at a fresh agent/server start, inside nono
 # task_context = true   # optional bounded cross-repository context tool
+# refresh_interval_seconds = 60 # coalesce incremental refresh on retrieval (0 disables)
+# code_graph = true      # imported SCIP, fail closed when stale
+# learning = true        # independently reviewed, current lessons
+# public_research = true # only already imported public documents
 
-# Optional K1 C++ pilot. Install/pin Serena and clangd on the host first.
+# Optional K1 C++ pilot. Prefer harness intelligence setup (docs/intelligence-next.md).
 # See docs/intelligence-pilot.md for preparation and actual acceptance.
 # [intelligence.semantic_navigation]
 # installation = "~/.local/share/modern-harness/tools/serena"

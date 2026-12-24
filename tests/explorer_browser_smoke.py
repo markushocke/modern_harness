@@ -1,6 +1,7 @@
 import os, tempfile, threading, time, socket, uuid
 from pathlib import Path
 os.environ["HARNESS_API_KEY"] = "synthetic-browser-test-key"
+os.environ["HARNESS_REVIEW_KEY"] = "synthetic-operator-review-key"
 os.environ["EMBED_DIM"] = "3"
 db_dir = tempfile.TemporaryDirectory(prefix="mh-browser-")
 os.environ["MEMORY_DB"] = str(Path(db_dir.name) / "memory.db")
@@ -63,6 +64,7 @@ with sync_playwright() as p:
     page.locator("#tab-lessons").click()
     expect(page.locator("#lessons pre").first).to_contain_text("Synthetic lesson")
     assert page.locator("#lessons svg").count() == 0
+    page.locator("#review-key").fill(os.environ["HARNESS_REVIEW_KEY"])
     page.get_by_role("button",name="Approve",exact=True).click()
     expect(page.locator("#lessons header").first).to_contain_text("APPROVED")
     page.locator("#tab-notes").click()

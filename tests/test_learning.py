@@ -15,6 +15,7 @@ CHANGED = "b" * 64
 
 def test_candidate_review_scope_and_invalidation(tmp_path, monkeypatch):
     monkeypatch.setenv("HARNESS_API_KEY", "synthetic-key-for-test-only")
+    monkeypatch.setenv("HARNESS_REVIEW_KEY", "separate-review-test-only")
     monkeypatch.setenv("MEMORY_DB", str(tmp_path / "memory.db"))
     monkeypatch.setenv("EMBED_DIM", "2")
     def embed(texts, query=False):
@@ -45,16 +46,20 @@ def test_candidate_review_scope_and_invalidation(tmp_path, monkeypatch):
         assert http.get(endpoint, headers=headers, params={"repository_id": RID}).json()["items"][0]["status"] == "pending"
         review_path = f"{endpoint}/{lesson_id}/review"
         assert http.post(review_path, json={"decision": "approved"}).status_code == 401
-        assert http.post(review_path, headers=headers, json={"decision": "approved"}).json()["status"] == "approved"
+        assert http.post(review_path, headers=headers, json={"decision": "approved"}).status_code == 403
+        reviewer = {**headers, "X-Harness-Review-Key": "separate-review-test-only"}
+        assert http.post(review_path, headers=reviewer, json={"decision": "approved"}).json()["status"] == "approved"
+        assert http.get("/learning/approved", headers=headers, params={"repository_id": RID}).json()["items"][0]["id"] == lesson_id
         replace(CHANGED, OTHER)
         assert http.get(endpoint, headers=headers).json()["items"][0]["status"] == "approved"
         replace(CHANGED)
         assert http.get(endpoint, headers=headers).json()["items"][0]["status"] == "stale"
-        assert http.post(review_path, headers=headers, json={"decision": "approved"}).status_code == 409
+        assert http.post(review_path, headers=reviewer, json={"decision": "approved"}).status_code == 409
+        assert http.get("/learning/approved", headers=headers, params={"repository_id": RID}).json()["items"] == []
         # A stale entry never silently becomes approved again.
         replace(GOOD)
         assert http.get(endpoint, headers=headers).json()["items"][0]["status"] == "stale"
         pending = http.post(endpoint, headers=headers, json=body).json()["id"]
         replace(GOOD, remove=True)
-        assert http.post(f"{endpoint}/{pending}/review", headers=headers, json={"decision": "approved"}).status_code == 409
+        assert http.post(f"{endpoint}/{pending}/review", headers=reviewer, json={"decision": "approved"}).status_code == 409
         assert http.get(endpoint, headers=headers).json()["items"][0]["status"] == "stale"

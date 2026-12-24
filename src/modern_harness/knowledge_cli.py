@@ -1,5 +1,7 @@
 """Human-readable inventory and exact source inspection through the authenticated REST API."""
 import json
+import os
+import getpass
 from pathlib import Path
 from .knowledge_client import client, request
 
@@ -41,7 +43,11 @@ def run(args):
                 raise ValueError("Candidate JSON too large")
             data = request(http, "POST", "/learning/candidates", json=json.loads(path.read_text()))
         elif cmd == "review":
-            data = request(http, "POST", f"/learning/candidates/{args.id}/review", json={"decision": args.decision})
+            review_key = os.getenv("HARNESS_REVIEW_KEY") or getpass.getpass("Independent operator review key: ")
+            if not review_key:
+                raise ValueError("Review key required")
+            data = request(http, "POST", f"/learning/candidates/{args.id}/review",
+                           json={"decision": args.decision}, headers={"X-Harness-Review-Key": review_key})
         elif cmd == "lessons":
             data = request(http, "GET", "/learning/candidates", params={
                 **params, "offset": args.offset, "limit": args.limit})
