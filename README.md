@@ -91,4 +91,4 @@ Initial implementation, not a production release. Hybrid dense/BM25 retrieval, l
 
 ## Code intelligence pilot
 
-Optional startup and query-triggered indexing, bounded task context, versioned Serena setup, filtered navigation, compiler-produced SCIP import, isolated operator-driven public research, and evidence-bound candidate extraction with independent review. See [setup and acceptance](docs/intelligence-next.md) and the [pilot](docs/intelligence-pilot.md). Unqualified capabilities stay disabled; full K1–K7 release gates remain open.
+Optional startup and query-triggered indexing, bounded task context, versioned Serena setup, filtered navigation, compiler-produced SCIP import, isolated operator-driven public research, and evidence-bound candidate extraction with independent review, plus an offline build/test evidence gate. See [setup and acceptance](docs/intelligence-next.md) and the [pilot](docs/intelligence-pilot.md). Unqualified capabilities stay disabled; full K1–K7 release gates remain open.

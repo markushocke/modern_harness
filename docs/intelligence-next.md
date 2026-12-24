@@ -14,12 +14,12 @@ the real compilation database for the selected C++ project; if necessary
 create a symlink to it within the approved checkout. Then:
 
 ```sh
-harness intelligence setup --workspace /path/to/checkout --prepare-project --clangd /usr/bin/clangd-18
-harness intelligence status --workspace /path/to/checkout
-harness agent --workspace /path/to/checkout --check
+harness intelligence setup /path/to/checkout --prepare-project --clangd /usr/bin/clangd-18
+harness intelligence status /path/to/checkout
+harness agent /path/to/checkout --check
 ```
 
-For a named workspace use its project alias instead of --workspace. By default
+For a named workspace use --workspace ALIAS instead of the positional checkout path. By default
 setup installs Serena 2.1.0 into a unique private versioned venv under
 ~/.local/share/modern-harness/tools/serena. It records an exact transitive
 requirements lock with artifact hashes, installed dependency fingerprint,
@@ -61,11 +61,11 @@ scip-clang version against the actual compile commands in a quiescent tree,
 then convert its output using the official SCIP CLI:
 
 ```sh
-harness intelligence graph-snapshot --workspace /path/to/checkout > /tmp/graph-snapshot.json
+harness intelligence graph-snapshot /path/to/checkout > /tmp/graph-snapshot.json
 # Run scip-clang with its version-specific compilation database arguments.
 scip print --json index.scip > /tmp/index.scip.json
-harness intelligence graph-import --workspace /path/to/checkout --index /tmp/index.scip.json --snapshot /tmp/graph-snapshot.json
-harness intelligence graph-status --workspace /path/to/checkout
+harness intelligence graph-import /path/to/checkout --index /tmp/index.scip.json --snapshot /tmp/graph-snapshot.json
+harness intelligence graph-status /path/to/checkout
 ```
 
 The importer scopes tracked primary documents, stores local symbol IDs by
@@ -125,8 +125,8 @@ Without this configured, review fails closed.
 After an explicit idle checkpoint (stop other inference work) and source sync:
 
 ```sh
-harness intelligence learn --workspace /path/to/checkout --query "RPC cancellation and ownership" --idle-confirmed
-harness intelligence learn --workspace /path/to/checkout --query "RPC cancellation and ownership" --idle-confirmed --store
+harness intelligence learn /path/to/checkout --query "RPC cancellation and ownership" --idle-confirmed
+harness intelligence learn /path/to/checkout --query "RPC cancellation and ownership" --idle-confirmed --store
 harness knowledge lessons --repository-id CHECKOUT_ID
 harness knowledge review 1 approved
 ```
@@ -144,9 +144,7 @@ pending.
 ## K6/K7 acceptance remains
 
 Use the existing benchmark-context gold cases for retrieval comparisons.
-Repeated fixed coding tasks, real build/test evidence, compiler/navigation
-benchmark, visual feedback and complete target-machine performance and
-security acceptance are not implemented/qualified by this increment.
+The explicit offline build/test evidence gate is described below. Repeated fixed coding tasks, compiler/navigation benchmark, visual feedback and complete target-machine performance and security acceptance remain open.
 Keep backups of the knowledge Qdrant storage, memory SQLite (including lessons),
 worker config, review secret and retained tool installation/lock. Recreate
 graph cache from the indexed checkout. The research broker has no persistent
@@ -158,3 +156,53 @@ enforce per-repository ACLs or authenticate imported document provenance.
 The independent review credential authorizes review transitions, not complete
 isolation against an already compromised knowledge credential. Use only a
 trusted worker and treat all retrieved text as untrusted.
+
+## K6: offline build and test evidence
+
+Create a private operator-owned JSON specification, for example
+`verification.json` for a prepared CMake build directory:
+
+```json
+{
+  "build": ["cmake", "--build", "build", "--parallel", "4"],
+  "test": ["ctest", "--test-dir", "build", "--output-on-failure", "--output-junit", "{junit}"],
+  "timeout_seconds": 900,
+  "show_output": true
+}
+```
+
+From the project checkout:
+
+```sh
+harness intelligence verify . --verification-spec /path/to/verification.json
+```
+
+Or select a named workspace using `--workspace ALIAS` and optionally
+`--repository REPO`. This is a separate **offline nono** run on the worker:
+no gateway/knowledge credential, no permitted network destinations, no LAN
+bridge, no managed-cache write grant. It uses the normal hardened profile
+and fails before running commands unless the host IPC denial probe succeeds.
+The primary checkout needs write access for the build and unique fresh JUnit
+report; all dependencies must already be available offline. No install or
+download is performed implicitly.
+
+The operator selects trusted commands as argv arrays, never a shell string.
+The build is optional; the test command must include a standalone
+`{junit}` placeholder. The runner replaces it with a new path and requires
+a nonempty report with actual test cases, no failures/errors/skips/disabled
+cases, exit code zero, and unchanged approved tracked inputs and root
+compilation databases. A failed gate returns exit code 1. Do not have the
+agent edit files concurrently. Each command has a timeout and bounded output;
+the report retains only output byte count/digest, JUnit outcome/digest,
+duration, exact command and input fingerprints, not raw logs. Set
+`show_output` to see live output on stderr. Do not put credentials in the
+spec or use a command that deliberately logs secrets.
+
+The worker writes reports to its private host state
+`~/.local/state/modern-harness/worker/verification/` (or XDG_STATE_HOME).
+These are operator-selected test executions, not a cryptographic attestation
+or proof against a malicious test runner. A missing executable, timeout,
+zero tests, malformed or stale JUnit, failed or skipped cases are not accepted.
+The runner deliberately does not auto-approve lessons based on a report.
+No real target-worker nono run has yet been performed. Controlled repeated
+model editing runs, model-token accounting and visual benchmarks remain open.

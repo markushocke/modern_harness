@@ -104,21 +104,20 @@ def privileged_ipc_paths():
             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
-    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket)) > 1:
+    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket, verification)) > 1:
         raise ValueError("Choose exactly one agent execution mode")
     cache = managed_cache()
     command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
                "--isolate", "net,loopback", "--read", str(config_dir)]
-    if attach_socket is None:
+    if attach_socket is None and not verification:
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         command.extend(["--allow", str(cache)])
     else:
-        # The attached terminal is only a client of the existing server.
-        # It gets neither a gateway route nor a knowledge credential.
+        # Attached terminals and offline verification need no gateway routes.
         command.append("--block-net")
     for root in selection.writable:
         command.extend(["--allow", str(root)])
@@ -127,7 +126,7 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     for p in (Path(sys.prefix), Path(__file__).parent, *map(Path, agent.read)):
         path = p.expanduser().resolve()
         command.extend(["--read-file" if path.is_file() else "--read", str(path)])
-    if attach_socket is None:
+    if attach_socket is None and not verification:
         spec = cfg.intelligence.semantic_navigation
         if spec is not None:
             from .intelligence import validate_navigation
@@ -145,7 +144,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         # Exactly one CONNECT-only Unix socket. Network namespace stays enabled.
         command.extend(["--allow-unix-socket", str(sock)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
-    tail = ["_agent_refresh"] if refresh else ["_agent_check"] if check else ["_agent_start", executable(agent.executable)]
+    tail = (["_verify", str(Path(config_dir) / "verification.json")] if verification else
+            ["_agent_refresh"] if refresh else ["_agent_check"] if check else ["_agent_start", executable(agent.executable)])
     if lan_socket is not None:
         tail = ["_agent_lan", executable(agent.executable), str(lan_socket)]
     if attach_socket is not None:
