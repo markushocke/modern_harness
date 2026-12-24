@@ -7,7 +7,7 @@ import warnings
 
 from .worker_config import default_config, load_config, server_urls
 
-FILES = {"HARNESS_API_KEY": "api.key", "INFERENCE_API_KEY": "inference.key"}
+FILES = {"HARNESS_API_KEY": "api.key", "INFERENCE_API_KEY": "inference.key", "HARNESS_RESEARCH_KEY": "research.key"}
 
 
 def key_path(name):
@@ -27,7 +27,7 @@ def load_key(name, *, required=True):
             key = file.read().strip()
     except FileNotFoundError:
         if required:
-            raise ValueError(f"Set {name} or run harness worker set-key" + (" --inference" if name == "INFERENCE_API_KEY" else "")) from None
+            raise ValueError(f"Set {name} or run harness worker set-key" + (" --inference" if name == "INFERENCE_API_KEY" else " --research" if name == "HARNESS_RESEARCH_KEY" else "")) from None
         return
     if not key or any(c.isspace() for c in key):
         raise ValueError(f"Invalid credential in {path}")

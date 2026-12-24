@@ -1,0 +1,380 @@
+"""One managed session, bounded preparation and post-session maintenance.
+
+The host owns the policy and report; an agent cannot choose host commands,
+credentials, public requests, or review decisions. The worker's nono launcher
+owns all code/build/compiler execution. A session is not a single model turn.
+"""
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+import uuid
+
+from filelock import FileLock, Timeout
+
+from .code_graph import MAX_BYTES, MAX_FILES, tracked, snapshot
+from .indexer import eligible_source
+from .workspaces import Selection
+from .worker_agent import launch, managed_cache, validate_launch
+from .worker_services import state_dir
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def selected_id(selection):
+    return hashlib.sha256(selection.encode().encode()).hexdigest()
+
+
+def atomic_json(path, value):
+    fd, filename = tempfile.mkstemp(prefix=".lifecycle-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(value, stream, indent=2)
+            stream.write("\n")
+        os.replace(filename, path)
+    finally:
+        Path(filename).unlink(missing_ok=True)
+
+
+class Report:
+    def __init__(self, selection, folder):
+        self.folder = folder
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.id = uuid.uuid4().hex
+        self.path = folder / (self.id + ".json")
+        self.latest = folder / ("latest-" + selected_id(selection) + ".json")
+        self.data = {"schema": 1, "id": self.id, "workspace": selection.primary,
+                     "started_at": now(), "state": "running", "stages": {}}
+        self.save()
+
+    def save(self):
+        atomic_json(self.path, self.data)
+        atomic_json(self.latest, {"id": self.id})
+
+    def stage(self, name, fn):
+        self.data["stages"][name] = {"status": "running", "started_at": now()}
+        self.save()
+        print(f"Harness lifecycle: {name}", file=sys.stderr)
+        try:
+            result = fn()
+        except Exception as exc:
+            # Do not persist exception bodies containing source text, request
+            # URLs, command output or credentials. Detailed logs remain local.
+            self.data["stages"][name].update(status="failed", error=type(exc).__name__, completed_at=now())
+            self.save()
+            print(f"Harness lifecycle: {name} failed ({type(exc).__name__})", file=sys.stderr)
+            return None
+        status = ("failed" if isinstance(result, dict) and result.get("verified") is False else
+                  "partial" if isinstance(result, dict) and result.get("failed", 0) else "ok")
+        self.data["stages"][name].update(status=status, result=result, completed_at=now())
+        self.save()
+        return result
+
+    def skip(self, name, reason):
+        self.data["stages"][name] = {"status": "skipped", "reason": reason}
+        self.save()
+
+    def finish(self, code, *, interrupted=False):
+        self.data.update(state="interrupted" if interrupted else "completed",
+                         completed_at=now(), exit_code=code)
+        self.save()
+        print(f"Harness lifecycle: report {self.path}", file=sys.stderr)
+
+
+def latest_report(selection, folder=None):
+    folder = Path(folder or state_dir() / "lifecycle")
+    pointer = folder / ("latest-" + selected_id(selection) + ".json")
+    if not pointer.exists():
+        return {"state": "not_run"}
+    value = json.loads(pointer.read_text())["id"]
+    if not isinstance(value, str) or uuid.UUID(hex=value).hex != value:
+        raise ValueError("Invalid lifecycle report id")
+    return json.loads((folder / (value + ".json")).read_text())
+
+
+def source_fingerprints(selection):
+    """Bounded raw-byte fingerprints, never run project code or a file parser on host.
+
+    Match the existing ingestion policy and independently detect changes even if
+    the agent already synced the index. Only eligible, tracked sources count.
+    """
+    sources = {}
+    count = total = 0
+    for checkout in selection.checkouts:
+        if checkout.access != "write":
+            continue
+        paths = {}
+        for relative in tracked(checkout.root):
+            path = checkout.root / relative
+            if not eligible_source(checkout.root, path):
+                continue
+            count += 1
+            if count > MAX_FILES:
+                raise ValueError("Lifecycle file budget exceeded")
+            with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 5_000_000:
+                    raise ValueError("Source changed during fingerprinting")
+                total += info.st_size
+                if total > MAX_BYTES:
+                    raise ValueError("Lifecycle byte budget exceeded")
+                paths[str(path)] = hashlib.file_digest(stream, "sha256").hexdigest()
+        sources[checkout.name] = paths
+    return sources
+
+
+def changed_sources(before, after):
+    return {name: {"changed": sorted(path for path, digest in paths.items()
+                                     if before.get(name, {}).get(path) != digest),
+                   "removed": len(set(before.get(name, {})) - set(paths))}
+            for name, paths in after.items()}
+
+
+def change_counts(changes):
+    return {name: {"changed": len(value["changed"]), "removed": value["removed"]}
+            for name, value in changes.items()}
+
+
+def prepare_navigation(cfg, selection):
+    from .intelligence import validate_navigation
+    spec = cfg.intelligence.semantic_navigation
+    project = selection.cwd / ".serena/project.yml"
+    if spec is None:
+        return {"enabled": False, "reason": "Install and pin Serena once"}
+    if cfg.intelligence.lifecycle.prepare_serena and not project.exists() and not project.is_symlink():
+        if selection.get().access != "write" or not (selection.cwd / "compile_commands.json").is_file():
+            raise ValueError("Serena project preparation needs a writable project and compilation database")
+        if project.parent.is_symlink() or not project.parent.resolve().is_relative_to(selection.cwd):
+            raise ValueError("Serena project directory leaves checkout")
+        project.parent.mkdir(exist_ok=True)
+        import yaml
+        with project.open("x") as stream:
+            yaml.safe_dump({"project_name": selection.primary, "language_servers": ["cpp"], "read_only": True}, stream)
+    validate_navigation(spec, selection, managed_cache())
+    return {"enabled": True}
+
+
+def learn_changed(cfg, selection, changes):
+    from .worker_mcp import WorkerKnowledge
+    from .learning_extract import extract
+    settings = cfg.intelligence.lifecycle
+    calls = 0
+    stored = []
+    failures = 0
+    remaining = sum(len(item["changed"]) for item in changes.values())
+    for checkout in selection.checkouts:
+        paths = changes.get(checkout.name, {}).get("changed", [])
+        scope = Selection(checkout.name, selection.checkouts)
+        for start in range(0, len(paths), settings.max_sources_per_call):
+            if calls >= settings.max_learning_calls:
+                return {"model_calls": calls, "stored": stored, "failed": failures, "unprocessed_sources": remaining}
+            batch = paths[start:start + settings.max_sources_per_call]
+            calls += 1
+            remaining -= len(batch)
+            worker = WorkerKnowledge(scope.cwd, cfg.server.knowledge, os.environ["HARNESS_API_KEY"],
+                                     selection=scope, state=managed_cache() / "index.json", trust_env=False)
+            try:
+                result = extract(worker, cfg.server.gateway, cfg.server.model,
+                    "Identify durable design rules, invariants, ownership, failure prevention, or procedures "
+                    "grounded only in current snippets from changed or explicitly checkpointed files in the finished session. "
+                    "Do not infer that a build or test passed or diagnose a test failure without source evidence.",
+                    store=True, idle_confirmed=True, cache=managed_cache(), sources=batch)
+                stored.extend({"repository": checkout.name, "id": item["id"], "status": item["status"],
+                               "duplicate": item.get("duplicate", False)} for item in result["stored"])
+            except Exception:
+                failures += 1
+    return {"model_calls": calls, "stored": stored, "failed": failures, "unprocessed_sources": remaining}
+
+
+@contextmanager
+def session_lock():
+    folder = state_dir() / "lifecycle"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    guard = FileLock(str(folder / "session.lock"), timeout=0)
+    try:
+        guard.acquire()
+    except Timeout as exc:
+        raise RuntimeError("Another managed lifecycle is active; attach or finish that session first") from exc
+    try:
+        yield folder
+    finally:
+        guard.release()
+
+
+def run(cfg, config_path, selection, *, lan=False, start_services=None):
+    """Trusted operator opt-in, one session at a time on this managed worker."""
+    with session_lock() as folder:
+        return run_locked(cfg, config_path, selection, folder, lan=lan, start_services=start_services)
+
+
+def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services=None):
+    # A config snapshot is selected once; optional component failures cannot
+    # broaden grants. The original host config remains unchanged.
+    cfg = cfg.model_copy(deep=True)
+    settings = cfg.intelligence.lifecycle
+    profile = settings.for_root(selection.cwd)
+    report = Report(selection, folder)
+    exit_code = 1
+    try:
+        validate_launch(cfg, config_path, selection, require_key=False)
+        if start_services is not None:
+            start_services()
+        if cfg.intelligence.semantic_navigation:
+            if report.stage("semantic_navigation", lambda: prepare_navigation(cfg, selection)) is None:
+                cfg.intelligence.semantic_navigation = None
+        if profile and profile.graph:
+            from .graph_build import ensure_graph
+            cfg.intelligence.code_graph = report.stage("graph_prepare",
+                lambda: ensure_graph(cfg, config_path, selection, profile.graph)) is not None
+        if settings.research:
+            from .lifecycle_research import refresh
+            report.stage("public_research", lambda: refresh(cfg, folder))
+        before = None
+        before_all = None
+        track_all = bool(profile and profile.graph) or any(
+            owner and owner.verification for owner in (settings.for_root(c.root) for c in selection.checkouts))
+        def fingerprint():
+            nonlocal before
+            before = source_fingerprints(selection)
+            return {"tracked_sources": sum(len(paths) for paths in before.values())}
+        report.stage("capture_inputs", fingerprint)
+        if track_all:
+            def capture_all():
+                nonlocal before_all
+                before_all = snapshot(selection, cache=managed_cache())
+                return {"files": before_all["files"], "snapshot": before_all["snapshot"]}
+            report.stage("capture_build_inputs", capture_all)
+        # Existing launch invokes the startup refresh (including LAN preflight).
+        report.data["stages"]["agent"] = {"status": "running", "started_at": now()}
+        report.save()
+        exit_code = launch(cfg, config_path, selection, lan=lan, checkpoint_id=report.id if (settings.learn_on_exit or (settings.research and settings.research.topics)) else None)
+        report.data["stages"]["agent"].update(status="ok" if exit_code == 0 else "exited",
+                                               exit_code=exit_code, completed_at=now())
+        report.save()
+        changes = None
+        def detect():
+            nonlocal changes
+            if before is None:
+                raise ValueError("No complete initial fingerprint")
+            changes = changed_sources(before, source_fingerprints(selection))
+            return change_counts(changes)
+        report.stage("detect_changes", detect)
+        changed = changes is None or any(x["changed"] or x["removed"] for x in changes.values())
+        build_inputs_changed = False
+        if track_all:
+            def detect_all():
+                return {"changed": before_all is None or snapshot(selection, cache=managed_cache()) != before_all}
+            check = report.stage("detect_build_inputs", detect_all)
+            build_inputs_changed = check is None or check["changed"]
+
+        hints = {}
+        if settings.learn_on_exit:
+            from .task_checkpoint import queue_path, validated_hints
+            path = queue_path(managed_cache(), report.id)
+            def consume():
+                nonlocal hints
+                try:
+                    hints = validated_hints(selection, path)
+                    return {name: len(paths) for name, paths in hints.items()}
+                finally:
+                    path.unlink(missing_ok=True)
+                    Path(str(path) + ".lock").unlink(missing_ok=True)
+            report.stage("task_checkpoints", consume)
+        if settings.research and settings.research.topics:
+            from .task_checkpoint import topic_path, load_topics
+            from .lifecycle_research import refresh as refresh_research
+            topics = topic_path(managed_cache(), report.id)
+            def process_topics():
+                try:
+                    requested = load_topics(topics, {t.id for t in settings.research.topics})
+                    return refresh_research(cfg, folder, requested_topics=requested)
+                finally:
+                    topics.unlink(missing_ok=True)
+                    Path(str(topics) + ".lock").unlink(missing_ok=True)
+            report.stage("requested_public_research", process_topics)
+        if not changed and not hints and not build_inputs_changed:
+            for name in ("verification", "final_index", "graph_refresh", "learning"):
+                report.skip(name, "No eligible tracked source changes or task checkpoints")
+            report.finish(exit_code)
+            return exit_code
+
+        # The primary profile is the integration gate; also verify changed
+        # writable siblings using their own explicitly enrolled owner profiles.
+        plans = []
+        for checkout in selection.checkouts:
+            owner = settings.for_root(checkout.root)
+            touched = build_inputs_changed or changes is None or any(changes.get(checkout.name, {}).values()) or bool(hints.get(checkout.name))
+            if checkout.access == "write" and owner and owner.verification and (checkout.name == selection.primary or touched):
+                plans.append((Selection(checkout.name, selection.checkouts), owner.verification))
+        validation = None
+        if plans:
+            from .verification import verify
+            def check():
+                nonlocal validation
+                reports = []
+                for scope, spec in plans:
+                    try:
+                        item = verify(cfg, config_path, scope, spec)
+                        reports.append({"repository": scope.primary, "verified": item["verified"],
+                            "report_file": item["report_file"], "junit": item["execution"]["junit"],
+                            "inputs_unchanged": item["inputs_unchanged"]})
+                    except Exception as exc:
+                        reports.append({"repository": scope.primary, "verified": False,
+                            "inputs_unchanged": False, "error": type(exc).__name__})
+                validation = {"verified": all(x["verified"] for x in reports),
+                              "inputs_unchanged": all(x["inputs_unchanged"] for x in reports),
+                              "reports": reports}
+                return validation
+            verified = report.stage("verification", check)
+            if verified is None or not verified["verified"]:
+                exit_code = exit_code or 1
+        else:
+            report.skip("verification", "No host-owned verification spec for selected or changed checkouts")
+
+        def refresh():
+            result = launch(cfg, config_path, selection, refresh_only=True)
+            if result:
+                raise RuntimeError("Final index refresh failed")
+            return {"synced": True}
+        synced = report.stage("final_index", refresh)
+        if synced is None:
+            exit_code = exit_code or 1
+        if profile and profile.graph:
+            from .graph_build import ensure_graph
+            report.stage("graph_refresh", lambda: ensure_graph(cfg, config_path, selection, profile.graph))
+        else:
+            report.skip("graph_refresh", "No pinned graph producer for selected primary")
+        if not settings.learn_on_exit:
+            report.skip("learning", "Disabled by operator")
+        elif synced is None or changes is None:
+            report.skip("learning", "Current scoped evidence unavailable")
+        elif plans and (validation is None or not validation["inputs_unchanged"]):
+            report.skip("learning", "Verification did not establish unchanged inputs")
+        else:
+            learning_sources = {name: {"changed": list(dict.fromkeys(value["changed"] + hints.get(name, []))),
+                                       "removed": value["removed"]} for name, value in changes.items()}
+            for name, paths in hints.items():
+                learning_sources.setdefault(name, {"changed": paths, "removed": 0})
+            report.stage("learning", lambda: learn_changed(cfg, selection, learning_sources))
+        report.finish(exit_code)
+        return exit_code
+    except KeyboardInterrupt:
+        for stage in report.data["stages"].values():
+            if stage["status"] == "running":
+                stage.update(status="interrupted", completed_at=now())
+        report.finish(130, interrupted=True)
+        return 130
+    except Exception as exc:
+        for stage in report.data["stages"].values():
+            if stage["status"] == "running":
+                stage.update(status="failed", error=type(exc).__name__, completed_at=now())
+        report.data["error"] = type(exc).__name__
+        report.finish(1)
+        raise

@@ -42,6 +42,8 @@ def test_candidate_review_scope_and_invalidation(tmp_path, monkeypatch):
         result = http.post(endpoint, headers=headers, json=body)
         assert result.status_code == 200 and result.json()["status"] == "pending"
         lesson_id = result.json()["id"]
+        duplicate = http.post(endpoint, headers=headers, json=body).json()
+        assert duplicate == {"id": lesson_id, "status": "pending", "duplicate": True}
         assert http.get(endpoint, headers=headers, params={"repository_id": OTHER}).json()["total"] == 0
         assert http.get(endpoint, headers=headers, params={"repository_id": RID}).json()["items"][0]["status"] == "pending"
         review_path = f"{endpoint}/{lesson_id}/review"

@@ -72,8 +72,16 @@ def propose(knowledge, candidate):
         if not evidence_current(knowledge, candidate):
             raise ValueError("Evidence not present in the current repository snapshot")
         table(db)
+        candidate = candidate.model_copy(update={"evidence": sorted(candidate.evidence,
+            key=lambda e: (e.source, e.line, e.offset, e.digest))})
+        record = candidate.model_dump_json()
+        duplicate = db.execute("SELECT id,status FROM lessons WHERE repository_id=? AND collection=? "
+                               "AND record=? AND status!='stale' ORDER BY id DESC LIMIT 1",
+                               (candidate.repository_id, knowledge.collection, record)).fetchone()
+        if duplicate:
+            return {"id": duplicate[0], "status": duplicate[1], "duplicate": True}
         row = db.execute("INSERT INTO lessons(repository_id,collection,record,status,created_at) VALUES (?,?,?,?,?)",
-                         (candidate.repository_id, knowledge.collection, candidate.model_dump_json(), "pending", now()))
+                         (candidate.repository_id, knowledge.collection, record, "pending", now()))
         return {"id": row.lastrowid, "status": "pending"}
 
 

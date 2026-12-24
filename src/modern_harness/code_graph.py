@@ -169,7 +169,7 @@ def metadata(db):
     return json.loads(row[0])
 
 
-def import_graph(selection, index_file, snapshot_file, *, cache=None):
+def import_graph(selection, index_file, snapshot_file, *, cache=None, build_pin=None):
     expected = read_json(snapshot_file, 64_000)
     actual = snapshot(selection, cache=cache)
     if expected != actual:
@@ -222,7 +222,7 @@ def import_graph(selection, index_file, snapshot_file, *, cache=None):
                 result = {"inputs": actual, "producer": {"name": str(producer["name"])[:200],
                           "version": str(producer.get("version", ""))[:200]}, "documents": len(seen),
                           "occurrences": count, "relationships": edges,
-                          "imported_at": datetime.now(timezone.utc).isoformat()}
+                          "imported_at": datetime.now(timezone.utc).isoformat(), "build_pin": build_pin}
                 db.execute("INSERT INTO metadata VALUES ('snapshot',?)", (json.dumps(result),))
             os.replace(temp, target)
             return result

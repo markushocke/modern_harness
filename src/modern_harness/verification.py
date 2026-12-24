@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import selectors
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -61,7 +60,7 @@ def kill_group(proc):
     proc.wait()
 
 
-def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False):
+def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False, output=None):
     """Run argv without shell, bound elapsed time and streamed output, reap owned group."""
     started = time.monotonic()
     digest = hashlib.sha256()
@@ -69,7 +68,7 @@ def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False):
     reason = None
     try:
         proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT if output is None else subprocess.DEVNULL,
                                 start_new_session=True, bufsize=0)
     except OSError as exc:
         return {"exit_code": None, "duration_seconds": time.monotonic() - started,
@@ -90,6 +89,8 @@ def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False):
                         break
                     digest.update(block)
                     size += len(block)
+                    if output is not None:
+                        output.write(block)
                     if show_output:
                         sys.stderr.buffer.write(block)
                         sys.stderr.buffer.flush()
@@ -191,38 +192,14 @@ def save_report(report, directory):
 
 def verify(cfg, config_path, selection, spec):
     """Host orchestrator. Never run the build/test command directly on the host."""
-    from .worker_agent import validate_launch, sandbox_command, runtime_env, managed_cache
+    from .worker_agent import managed_cache
     from .worker_services import state_dir
     from .code_graph import snapshot
+    from .offline import call
 
-    if selection.get().access != "write":
-        raise ValueError("Verification requires a writable primary checkout for build and JUnit output")
-    validate_launch(cfg, config_path, selection, require_key=False)
     before = snapshot(selection, cache=managed_cache())
-    # No credentials are needed in this offline execution mode.
-    env = runtime_env(with_key=False)
-    env["HARNESS_WORKSPACE"] = selection.encode()
+    result = json.loads(call(cfg, config_path, selection, spec, mode="verification", max_output=MAX_REPORT))
     folder = state_dir()
-    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="verify-", dir=folder) as temp, \
-         tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, \
-         socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary:
-        config_dir = Path(temp)
-        spec_file = config_dir / "verification.json"
-        spec_file.write_text(spec.model_dump_json())
-        spec_file.chmod(0o600)
-        path = str(Path(canary_dir) / "host.sock")
-        canary.bind(path)
-        canary.listen(1)
-        env["HARNESS_IPC_CANARY"] = path
-        command = sandbox_command(cfg, selection, config_dir, canary_path=path, verification=True)
-        proc = subprocess.run(command, cwd=selection.cwd, env=env, stdout=subprocess.PIPE,
-                              timeout=2 * spec.timeout_seconds + 120)
-        if proc.returncode != 0:
-            raise RuntimeError(f"Offline nono verification wrapper failed ({proc.returncode})")
-        if len(proc.stdout) > MAX_REPORT:
-            raise RuntimeError("Unexpected verification wrapper output")
-        result = json.loads(proc.stdout)
     after = snapshot(selection, cache=managed_cache())
     report = {"schema": 1, "spec_sha256": hashlib.sha256(spec.model_dump_json().encode()).hexdigest(),
               "spec": spec.model_dump(), "input_before": before, "input_after": after,

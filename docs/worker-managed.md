@@ -115,6 +115,10 @@ for a logged-in user, not automatic boot-time services. Use the same user for al
 commands. Apply `--config /absolute/path.toml` before a worker subcommand or to
 `agent/work`, or set `HARNESS_WORKER_CONFIG`.
 
+## Optional automatic knowledge lifecycle
+
+Set `[intelligence.lifecycle] enabled = true` in the same worker.toml for automatic bounded task context, source sync and session-end learning. Enroll exact project verification and graph profiles once, and optionally preapprove public broker topics. See [Managed knowledge lifecycle](knowledge-lifecycle.md). Normal use is still `harness work .`.
+
 ## Multi-repository workspaces
 
 Define an explicit group of sibling Git checkouts in the host-owned worker TOML:

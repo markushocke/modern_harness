@@ -18,8 +18,8 @@ from .worker_config import default_config
 from .worker_services import executable, state_dir
 
 
-def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False):
-    return {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
+def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=()):
+    result = {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
             "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
             "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}",
                             "HARNESS_WORKSPACE": "{env:HARNESS_WORKSPACE}",
@@ -27,9 +27,14 @@ def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0
                             "HARNESS_LEARNING": "1" if learning else "0",
                             "HARNESS_REFRESH_INTERVAL": str(refresh_interval),
                             "HARNESS_PUBLIC_RESEARCH": "1" if public_research else "0"}}
+    if checkpoint:
+        result["environment"]["HARNESS_CHECKPOINT_ID"] = "{env:HARNESS_CHECKPOINT_ID}"
+        result["environment"]["HARNESS_LEARN_CHECKPOINT"] = "1" if learn_checkpoint else "0"
+        result["environment"]["HARNESS_RESEARCH_TOPIC_IDS"] = json.dumps(list(topic_ids))
+    return result
 
 
-def merged_config(base, cfg, session=None):
+def merged_config(base, cfg, session=None, *, checkpoint=False):
     if not isinstance(base, dict):
         raise ValueError("OpenCode configuration must be an object")
     # OpenCode V2 provider is generated from the same gateway contract as doctor.
@@ -58,9 +63,11 @@ def merged_config(base, cfg, session=None):
         raise ValueError("Legacy OpenCode V1 MCP config; use V2 mcp.servers")
     for old in ("harness", "harness_worker"):
         servers.pop(old, None)
+    life = cfg.intelligence.lifecycle
+    topic_ids = [t.id for t in life.research.topics] if life.research else []
     servers["harness_knowledge"] = local_mcp(cfg.server.knowledge, cfg.intelligence.task_context,
                                            cfg.intelligence.learning, cfg.intelligence.refresh_interval_seconds,
-                                           cfg.intelligence.public_research)
+                                           cfg.intelligence.public_research, checkpoint, life.learn_on_exit, topic_ids)
     from .intelligence import MCP_NAME, navigation_config
     servers.pop(MCP_NAME, None)
     if cfg.intelligence.semantic_navigation is not None:
@@ -104,16 +111,18 @@ def privileged_ipc_paths():
             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=()):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
-    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket, verification)) > 1:
+    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket, verification, graph_build)) > 1:
         raise ValueError("Choose exactly one agent execution mode")
+    if graph_tools and not graph_build:
+        raise ValueError("Graph tool grants are restricted to offline graph generation")
     cache = managed_cache()
     command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
                "--isolate", "net,loopback", "--read", str(config_dir)]
-    if attach_socket is None and not verification:
+    if attach_socket is None and not (verification or graph_build):
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         command.extend(["--allow", str(cache)])
     else:
@@ -126,7 +135,7 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     for p in (Path(sys.prefix), Path(__file__).parent, *map(Path, agent.read)):
         path = p.expanduser().resolve()
         command.extend(["--read-file" if path.is_file() else "--read", str(path)])
-    if attach_socket is None and not verification:
+    if attach_socket is None and not (verification or graph_build):
         spec = cfg.intelligence.semantic_navigation
         if spec is not None:
             from .intelligence import validate_navigation
@@ -134,6 +143,9 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
             command.extend(["--read", str(installation), "--read-file", str(clangd)])
         for host in domains:
             command.extend(["--allow-domain", host])
+    if graph_build:
+        for path in graph_tools:
+            command.extend(["--read-file", str(path)])
     # These probes are intentionally denied. Suppress only their save-profile
     # suggestions, not the diagnostics or enforcement. The canary is unique to
     # this invocation, so never persist it (or grant a broader parent path).
@@ -145,6 +157,7 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         command.extend(["--allow-unix-socket", str(sock)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
     tail = (["_verify", str(Path(config_dir) / "verification.json")] if verification else
+            ["_graph_build", str(Path(config_dir) / "graph-build.json")] if graph_build else
             ["_agent_refresh"] if refresh else ["_agent_check"] if check else ["_agent_start", executable(agent.executable)])
     if lan_socket is not None:
         tail = ["_agent_lan", executable(agent.executable), str(lan_socket)]
@@ -223,7 +236,9 @@ def runtime_env(*, with_key=False):
     return {name: value for name, value in os.environ.items() if name in names}
 
 
-def launch(cfg, config_path, project, *, check=False, lan=False):
+def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=False, checkpoint_id=None):
+    if refresh_only and (check or lan):
+        raise ValueError("Refresh-only is a distinct launch mode")
     selection = validate_launch(cfg, config_path, project)
     root = selection.cwd
     key = os.environ.get("HARNESS_API_KEY")
@@ -241,7 +256,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
         config_dir = Path(temp)
         from .intelligence import prepare_session
         intelligence_path = prepare_session(cfg.intelligence, selection, config_dir, managed_cache())
-        generated = merged_config(base, cfg, config_dir)
+        generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None)
         file = config_dir / "opencode.json"
         file.write_text(json.dumps(generated, indent=2))
         file.chmod(0o600)
@@ -259,6 +274,11 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
                    HARNESS_LEARNING="1" if cfg.intelligence.learning else "0",
                    HARNESS_REFRESH_INTERVAL=str(cfg.intelligence.refresh_interval_seconds),
                    HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0")
+        if checkpoint_id is not None:
+            env["HARNESS_CHECKPOINT_ID"] = checkpoint_id
+            life = cfg.intelligence.lifecycle
+            env["HARNESS_LEARN_CHECKPOINT"] = "1" if life.learn_on_exit else "0"
+            env["HARNESS_RESEARCH_TOPIC_IDS"] = json.dumps([t.id for t in life.research.topics] if life.research else [])
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
         with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary:
@@ -266,6 +286,8 @@ def launch(cfg, config_path, project, *, check=False, lan=False):
             canary.bind(path)
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
+            if refresh_only:
+                return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, refresh=True), cwd=root, env=env)
             if lan:
                 from .opencode_lan import run_lan, run_owned
                 if check or cfg.agent.lan is None:
@@ -303,6 +325,12 @@ async def _mcp_check():
                 expected.add("approved_lessons")
             if os.getenv("HARNESS_PUBLIC_RESEARCH") == "1":
                 expected.add("search_public_research")
+            if os.getenv("HARNESS_CHECKPOINT_ID"):
+                topics = json.loads(os.getenv("HARNESS_RESEARCH_TOPIC_IDS", "[]"))
+                if os.getenv("HARNESS_LEARN_CHECKPOINT") == "1":
+                    expected |= {"prepare_task", "checkpoint_task"}
+                if topics:
+                    expected |= {"prepare_task", "list_public_research_topics", "request_public_topic"}
             if tools != expected:
                 raise RuntimeError(f"Unexpected MCP tool catalogue: {sorted(tools)}")
             selection = decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd())

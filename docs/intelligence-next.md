@@ -1,5 +1,7 @@
 # Code intelligence — second integration increment
 
+**Automation:** [Managed knowledge lifecycle](knowledge-lifecycle.md) connects these manual capabilities to the opt-in worker session; the commands below remain useful for diagnostics.
+
 All new capabilities remain opt-in. The worker's nono policy is unchanged:
 no public Internet grants, no agent-side dependency installation, and no
 privileged host IPC. The default agent can continue to use existing NAS

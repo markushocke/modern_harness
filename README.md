@@ -89,6 +89,6 @@ Initial implementation, not a production release. Hybrid dense/BM25 retrieval, l
 
 #LocalAI #MCP #RAG #SelfHosted #Observability
 
-## Code intelligence pilot
+## Managed knowledge lifecycle
 
-Optional startup and query-triggered indexing, bounded task context, versioned Serena setup, filtered navigation, compiler-produced SCIP import, isolated operator-driven public research, and evidence-bound candidate extraction with independent review, plus an offline build/test evidence gate. See [setup and acceptance](docs/intelligence-next.md) and the [pilot](docs/intelligence-pilot.md). Unqualified capabilities stay disabled; full K1–K7 release gates remain open.
+Optional startup and query-triggered indexing, bounded task context, versioned Serena setup, filtered navigation, compiler-produced SCIP import, isolated operator-driven public research, and evidence-bound candidate extraction with independent review, plus an offline build/test evidence gate. See [setup and acceptance](docs/intelligence-next.md) and the [pilot](docs/intelligence-pilot.md). For one-command operation set `[intelligence.lifecycle] enabled = true` in worker.toml. The [managed knowledge lifecycle](docs/knowledge-lifecycle.md) connects preparation, scoped task checkpoints, offline verification, graph maintenance, curated broker research and pending lesson extraction to `harness work .`. Full target-machine K1–K7 acceptance remains open.

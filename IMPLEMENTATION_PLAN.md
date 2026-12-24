@@ -68,13 +68,13 @@ Checked items denote implemented repository work unless an explicit validation r
 ## K — Code intelligence and autonomous knowledge
 
 Design and research: [Intelligence roadmap](docs/intelligence-roadmap.md).
-Implemented pilot and remaining release gates: [Intelligence pilot](docs/intelligence-pilot.md), [second integration increment](docs/intelligence-next.md).
+Implemented pilot and remaining release gates: [Intelligence pilot](docs/intelligence-pilot.md), [second integration increment](docs/intelligence-next.md), [managed knowledge lifecycle](docs/knowledge-lifecycle.md).
 
 - [x] Named multi-checkout workspaces, individual nono grants, global OpenCode base and workspace-scoped MCP tools (real sandbox acceptance pending).
 - [ ] K1: opt-in filtered Serena stdio integration, entrypoint pin checks and tool health implemented; explicit versioned upstream installation and hashed lock implemented; real C++/nono acceptance pending.
-- [ ] K2: scoped SCIP import, local graph MCP and stale snapshot refusal implemented; real compiler output and CGC/CBM comparison pending.
-- [ ] K3: opt-in startup sync, unchanged-file parse avoidance and bounded task context and retrieval benchmark implemented; query-triggered coalesced refresh and SCIP invalidation implemented; file watcher and real benchmark runs pending.
-- [ ] K4: isolated public research broker, public-address/redirect validation, explicit provenance ingestion and imported-source MCP search implemented; real broker/SearXNG deployment and document conversion pending.
-- [ ] K5: scoped candidate evidence, manual review, persisted-snapshot invalidation, CLI and Explorer implemented; explicit local model extraction and independent review token implemented; validated test evidence and real model acceptance pending.
-- [ ] K6: gold-location retrieval benchmark and explicit offline nono build/test verification with fresh JUnit, input fingerprints and private reports implemented; controlled repeated model runs, validated lesson linkage, visual feedback and target-worker verification pending.
-- [ ] K7: opt-in worker configuration, pin validation, status/agent --check and pilot instructions implemented; versioned installer and rollback/backup instructions implemented; real upgrade and hardware gates pending.
+- [ ] K2: scoped SCIP import, local graph MCP and stale snapshot refusal implemented; optional pinned offline generation on session start/end implemented; real compiler output and CGC/CBM comparison pending.
+- [ ] K3: opt-in startup sync, unchanged-file parse avoidance and bounded task context and retrieval benchmark implemented; query-triggered coalesced refresh and SCIP invalidation implemented; consolidated task retrieval and final session refresh implemented; file watcher and real benchmark runs pending.
+- [ ] K4: isolated public research broker, public-address/redirect validation, explicit provenance ingestion and imported-source MCP search implemented; fixed operator-source/topic refresh and agent topic-ID queue implemented; real broker/SearXNG deployment and document conversion pending.
+- [ ] K5: scoped candidate evidence, manual review, persisted-snapshot invalidation, CLI and Explorer implemented; explicit local model extraction and independent review token implemented; changed/checkpointed-source session-end extraction and exact active-candidate de-duplication implemented; validated test evidence linkage and real model acceptance pending.
+- [ ] K6: gold-location retrieval benchmark and explicit offline nono build/test verification with fresh JUnit, input fingerprints and private reports implemented; automatic enrolled primary/changed-owner gates and per-stage lifecycle reports implemented; controlled repeated model runs, validated lesson linkage, visual feedback and target-worker verification pending.
+- [ ] K7: opt-in worker configuration, pin validation, status/agent --check and pilot instructions implemented; versioned installer and rollback/backup instructions implemented; one-command opt-in lifecycle, diagnostic status and session lock implemented; real upgrade and hardware gates pending.

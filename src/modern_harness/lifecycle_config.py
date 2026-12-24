@@ -1,0 +1,132 @@
+"""Host-owned configuration for the opt-in knowledge lifecycle."""
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .verification import VerificationSpec
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class GraphBuildSpec(Strict):
+    producer: str
+    producer_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    converter: str
+    converter_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    producer_args: list[str] = Field(min_length=1, max_length=50)
+    timeout_seconds: int = Field(default=900, ge=1, le=3600)
+
+    @field_validator("producer", "converter")
+    @classmethod
+    def absolute_executable(cls, value):
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ValueError("Graph tools must have absolute executable paths")
+        return str(path)
+
+    @field_validator("producer_args")
+    @classmethod
+    def fixed_args(cls, values):
+        if any(not x or len(x) > 4096 or "\0" in x for x in values):
+            raise ValueError("Invalid graph producer argv")
+        if sum(x.count("{index}") for x in values) != 1:
+            raise ValueError("Graph producer_args must include one {index} output placeholder")
+        return values
+
+
+class ProjectLifecycle(Strict):
+    root: str
+    verification: VerificationSpec | None = None
+    graph: GraphBuildSpec | None = None
+
+    @field_validator("root")
+    @classmethod
+    def absolute_root(cls, value):
+        path = Path(value).expanduser()
+        if not path.is_absolute():
+            raise ValueError("Lifecycle project root must be absolute")
+        return str(path)
+
+
+class ResearchSource(Strict):
+    url: str = Field(max_length=2048)
+    license: str = Field(min_length=1, max_length=500)
+
+    @field_validator("url")
+    @classmethod
+    def public_only(cls, value):
+        from .research import public_url
+        public_url(value)
+        # A fixed URL must not carry a user/model search query or private data.
+        if urlsplit(value).query:
+            raise ValueError("Automated research requires a fixed URL without query parameters")
+        return value
+
+    @field_validator("license")
+    @classmethod
+    def license_review(cls, value):
+        if not value.strip():
+            raise ValueError("Operator-reviewed storage permission required")
+        return value
+
+
+class ResearchTopic(Strict):
+    id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+    query: str = Field(min_length=1, max_length=200)
+    allowed: list[ResearchSource] = Field(min_length=1, max_length=8)
+    max_documents: int = Field(default=2, ge=1, le=5)
+    prefetch: bool = False
+
+    @field_validator("query")
+    @classmethod
+    def fixed_public_query(cls, value):
+        from .research import public_query
+        return public_query(value)
+
+
+class ResearchLifecycle(Strict):
+    broker: str = "http://127.0.0.1:8002"
+    refresh_seconds: int = Field(default=86400, ge=3600, le=2592000)
+    sources: list[ResearchSource] = Field(default_factory=list, max_length=12)
+    topics: list[ResearchTopic] = Field(default_factory=list, max_length=8)
+
+    @field_validator("broker")
+    @classmethod
+    def trusted_broker(cls, value):
+        u = urlsplit(value)
+        if u.scheme not in ("http", "https") or not u.hostname or u.username or u.password or u.query or u.fragment:
+            raise ValueError("Expected trusted research broker URL")
+        return value.rstrip("/")
+
+    @model_validator(mode="after")
+    def unique_sources(self):
+        if not (self.sources or self.topics):
+            raise ValueError("Configure at least one approved document or topic")
+        if len({t.id for t in self.topics}) != len(self.topics):
+            raise ValueError("Duplicate curated research topic")
+        if len({s.url for s in self.sources}) != len(self.sources):
+            raise ValueError("Duplicate curated research URL")
+        return self
+
+
+class Lifecycle(Strict):
+    enabled: bool = False
+    learn_on_exit: bool = True
+    prepare_serena: bool = True
+    max_learning_calls: int = Field(default=2, ge=1, le=6)
+    max_sources_per_call: int = Field(default=6, ge=1, le=12)
+    projects: list[ProjectLifecycle] = Field(default_factory=list, max_length=50)
+    research: ResearchLifecycle | None = None
+
+    @model_validator(mode="after")
+    def unique_roots(self):
+        roots = [Path(p.root).resolve() for p in self.projects]
+        if len(set(roots)) != len(roots):
+            raise ValueError("Duplicate lifecycle project root")
+        return self
+
+    def for_root(self, root):
+        return next((p for p in self.projects if Path(p.root).resolve() == root), None)

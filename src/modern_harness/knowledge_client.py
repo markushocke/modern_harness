@@ -3,13 +3,13 @@ import os
 import httpx
 
 
-def client(url=None, key=None, transport=None):
+def client(url=None, key=None, transport=None, *, trust_env=True):
     key = key or os.environ.get("HARNESS_API_KEY")
     if not key:
         raise ValueError("HARNESS_API_KEY must be configured")
     return httpx.Client(base_url=(url or os.getenv("HARNESS_URL", "http://127.0.0.1:8001")).rstrip("/"),
                         headers={"Authorization": "Bearer " + key}, timeout=600, transport=transport,
-                        trust_env=True)
+                        trust_env=trust_env)
 
 
 def request(http, method, path, **kwargs):

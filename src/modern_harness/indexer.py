@@ -45,6 +45,16 @@ def chunks(source, text, lines=60, syntax_rows=None, max_chars=1800):
                 yield Fragment(source=source, text=part, line=i + 1 + block[:offset].count("\n"), offset=offset)
         i = end
 
+def eligible_source(root, path):
+    if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+        return False
+    if any(p.startswith(".") or p.lower() in {"build", "node_modules", "data", "secrets", "credentials"} for p in path.relative_to(root).parts):
+        return False
+    if path.name.lower() in {"opencode.json", "opencode.jsonc"}:
+        return False
+    return path.suffix.lower() in SUFFIXES and path.stat().st_size <= 5_000_000
+
+
 def snapshots(root):
     root = Path(root).resolve()
     if (root / ".git").exists():
@@ -52,14 +62,7 @@ def snapshots(root):
     else:
         paths = root.rglob("*")
     for path in paths:
-        if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
-            continue
-        if any(p.startswith(".") or p.lower() in {"build", "node_modules", "data", "secrets", "credentials"} for p in path.relative_to(root).parts):
-            continue
-        # Local agent configuration may contain inline API credentials.
-        if path.name.lower() in {"opencode.json", "opencode.jsonc"}:
-            continue
-        if path.suffix.lower() not in SUFFIXES or path.stat().st_size > 5_000_000:
+        if not eligible_source(root, path):
             continue
         if path.suffix.lower() == ".pdf":
             import pymupdf

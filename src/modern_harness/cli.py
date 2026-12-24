@@ -25,7 +25,7 @@ def main():
     from . import research_cli
     research_cli.configure(sub.add_parser("research", help="Operator-only public research"))
     intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
-    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify"])
+    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status"])
     intelligence.add_argument("project", nargs="?")
     intelligence.add_argument("--workspace")
     intelligence.add_argument("--repository")
@@ -44,6 +44,7 @@ def main():
     intelligence.add_argument("--snapshot", help="Snapshot JSON captured before indexing")
     intelligence.add_argument("--verification-spec", help="Operator JSON build/test argv with a fresh JUnit path")
     sub.add_parser("_verify", help=argparse.SUPPRESS).add_argument("spec")
+    sub.add_parser("_graph_build", help=argparse.SUPPRESS).add_argument("spec")
     sub.add_parser("_code_graph", help=argparse.SUPPRESS)
     sub.add_parser("_semantic_navigation", help=argparse.SUPPRESS).add_argument("session")
     sub.add_parser("_agent_refresh", help=argparse.SUPPRESS)
@@ -59,7 +60,10 @@ def main():
         try:
             cfg, config_path = load_config(args.config)
             selection = resolve(cfg, args.project, args.workspace, args.repository)
-            if args.action == "status":
+            if args.action == "lifecycle-status":
+                from .lifecycle import latest_report
+                result = latest_report(selection)
+            elif args.action == "status":
                 result = status(cfg, selection, managed_cache())
             elif args.action.startswith("graph-"):
                 from .code_graph import Graph, snapshot, import_graph
@@ -109,6 +113,9 @@ def main():
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
         return
+    if args.cmd == "_graph_build":
+        from .graph_build import run_inside
+        return run_inside(args.spec)
     if args.cmd == "_verify":
         from .verification import run_inside
         return run_inside(args.spec)

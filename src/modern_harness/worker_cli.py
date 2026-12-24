@@ -14,7 +14,9 @@ def configure(sub):
     worker.add_argument("--config")
     commands = worker.add_subparsers(dest="worker_cmd", required=True)
     key = commands.add_parser("set-key", help="Save a private credential for subsequent starts")
-    key.add_argument("--inference", action="store_true", help="Backend key for doctor, not passed to OpenCode")
+    keys = key.add_mutually_exclusive_group()
+    keys.add_argument("--inference", action="store_true", help="Backend key for doctor, not passed to OpenCode")
+    keys.add_argument("--research", action="store_true", help="Independent broker key, never passed to OpenCode")
     for name in ("up", "down", "status", "logs", "doctor"):
         commands.add_parser(name)
     for name in ("agent", "work"):
@@ -23,6 +25,7 @@ def configure(sub):
         agent.add_argument("--workspace", help="Named checkout group from worker.toml")
         agent.add_argument("--repository", help="Start in this approved checkout instead of the workspace primary")
         agent.add_argument("--config")
+        agent.add_argument("--no-lifecycle", action="store_true", help="Skip automatic lifecycle stages for this invocation")
         mode = agent.add_mutually_exclusive_group()
         mode.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
         mode.add_argument("--lan", action="store_true", help="OpenCode foreground server with explicitly configured LAN ingress")
@@ -76,7 +79,7 @@ def doctor(cfg):
 def run(args):
     if args.cmd == "worker":
         if args.worker_cmd == "set-key":
-            save_key("INFERENCE_API_KEY" if args.inference else "HARNESS_API_KEY")
+            save_key("INFERENCE_API_KEY" if args.inference else "HARNESS_RESEARCH_KEY" if args.research else "HARNESS_API_KEY")
             return 0
         services = Services()
         if args.worker_cmd == "down":
@@ -106,8 +109,25 @@ def run(args):
         raise ValueError("Configure [agent.lan] in worker.toml before enabling --lan")
     load_key("HARNESS_API_KEY")
     selection = resolve(cfg, args.project, args.workspace, args.repository)
-    if args.cmd == "work":
-        validate_launch(cfg, path, selection)
+    def start_services():
         print(json.dumps(Services().up(plan(cfg)), indent=2))
         doctor(cfg)
-    return launch(cfg, path, selection, check=args.check, lan=args.lan)
+    if cfg.intelligence.lifecycle.enabled and not args.check and not args.no_lifecycle:
+        from .lifecycle import run as run_lifecycle
+        return run_lifecycle(cfg, path, selection, lan=args.lan,
+                             start_services=start_services if args.cmd == "work" else None)
+    def ordinary_launch():
+        if args.cmd == "work":
+            validate_launch(cfg, path, selection)
+            start_services()
+        if args.check and cfg.intelligence.lifecycle.enabled:
+            import uuid
+            return launch(cfg, path, selection, check=True, checkpoint_id=uuid.uuid4().hex)
+        return launch(cfg, path, selection, check=args.check, lan=args.lan)
+    if cfg.intelligence.lifecycle.enabled and not args.check:
+        # --no-lifecycle suppresses the maintenance stages, not the exclusion
+        # of a concurrent agent during another session's local model learning.
+        from .lifecycle import session_lock
+        with session_lock():
+            return ordinary_launch()
+    return ordinary_launch()

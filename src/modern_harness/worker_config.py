@@ -7,6 +7,7 @@ from pathlib import Path
 import tomllib
 from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from .lifecycle_config import Lifecycle
 
 
 def default_config() -> Path:
@@ -237,6 +238,19 @@ class Intelligence(Strict):
     learning: bool = False
     refresh_interval_seconds: int = Field(default=0, ge=0, le=3600)
     semantic_navigation: SemanticNavigation | None = None
+    lifecycle: Lifecycle = Field(default_factory=Lifecycle)
+
+    @model_validator(mode="after")
+    def lifecycle_capabilities(self):
+        if self.lifecycle.enabled:
+            self.auto_index = True
+            self.task_context = True
+            self.refresh_interval_seconds = self.refresh_interval_seconds or 60
+            if self.lifecycle.learn_on_exit:
+                self.learning = True
+            if self.lifecycle.research:
+                self.public_research = True
+        return self
 
 
 class WorkerConfig(Strict):

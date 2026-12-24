@@ -23,9 +23,22 @@ class Drafts(BaseModel):
     candidates: list[Draft] = Field(max_length=5)
 
 
-def evidence_pool(worker, query, max_chars=12000):
+def evidence_pool(worker, query, max_chars=12000, sources=None):
     rid = worker.scope()
-    hits = worker.read("POST", "/knowledge/search", json={"query": query, "repository_id": rid, "limit": 12})
+    if sources is None:
+        hits = worker.read("POST", "/knowledge/search", json={"query": query, "repository_id": rid, "limit": 12})
+    else:
+        if not 1 <= len(sources) <= 12 or len(set(sources)) != len(sources):
+            raise ValueError("Use 1..12 distinct explicit evidence sources")
+        hits = []
+        # Interleave the per-file results so one long file cannot consume all evidence.
+        groups = [worker.read("POST", "/knowledge/search", json={"query": query,
+                   "repository_id": rid, "source": source, "limit": 3}) for source in sources]
+        for source, group in zip(sources, groups, strict=True):
+            if any(row.get("source") != source or row.get("repository_id") != rid for row in group):
+                raise ValueError("Knowledge returned evidence outside explicit source scope")
+        for i in range(3):
+            hits.extend(group[i] for group in groups if i < len(group))
     pool = []
     used = 0
     for hit in hits:
@@ -49,7 +62,7 @@ def evidence_pool(worker, query, max_chars=12000):
 
 
 def extract(worker, gateway: str, model: str, query: str, *, store=False, idle_confirmed=False,
-            transport=None, cache=None):
+            transport=None, cache=None, sources=None):
     if not idle_confirmed:
         raise ValueError("Learning requires an explicit idle checkpoint (--idle-confirmed)")
     if not query.strip() or len(query) > 2000:
@@ -57,7 +70,7 @@ def extract(worker, gateway: str, model: str, query: str, *, store=False, idle_c
     folder = Path(cache or cache_dir())
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     with FileLock(str(folder / "learning.lock"), timeout=0):
-        rid, pool = evidence_pool(worker, query)
+        rid, pool = evidence_pool(worker, query, sources=sources)
         if not pool:
             return {"candidates": [], "stored": [], "reason": "No scoped indexed evidence"}
         # The model receives only bounded indexed fragments and opaque evidence

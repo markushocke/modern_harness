@@ -227,6 +227,8 @@ def status(cfg, selection, cache):
     result = {"startup_index": cfg.intelligence.auto_index, "task_context": cfg.intelligence.task_context, "learning": cfg.intelligence.learning,
               "refresh_interval_seconds": cfg.intelligence.refresh_interval_seconds,
               "public_research": cfg.intelligence.public_research,
+              "lifecycle": {"enabled": cfg.intelligence.lifecycle.enabled, "learn_on_exit": cfg.intelligence.lifecycle.learn_on_exit,
+                            "project_profile": cfg.intelligence.lifecycle.for_root(selection.cwd) is not None},
               "semantic_navigation": {"enabled": spec is not None},
               "release_gate": "actual worker nono/OpenCode acceptance required"}
     if spec is not None:

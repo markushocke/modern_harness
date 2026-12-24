@@ -85,3 +85,13 @@ read = [] # add only required read-only runtime paths
 # clangd_sha256 = "<64 lowercase hex characters from sha256sum>"
 # version = "<qualified exact Serena version or git revision>"
 # config = "~/.config/modern-harness/serena.yml"
+
+# One-command knowledge lifecycle (explicitly opt in for approved checkouts):
+# [intelligence.lifecycle]
+# enabled = true
+# learn_on_exit = true
+# prepare_serena = true
+# max_learning_calls = 2
+# max_sources_per_call = 6
+# See docs/knowledge-lifecycle.md for optional exact project verification/SCIP
+# profiles and preapproved public research sources/topics. No agent egress.
