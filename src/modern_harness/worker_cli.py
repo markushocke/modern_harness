@@ -10,7 +10,7 @@ from .workspaces import resolve
 
 
 def configure(sub):
-    worker = sub.add_parser("worker", help="Manage worker host services via systemd")
+    worker = sub.add_parser("worker", help="Legacy credential command; use deploy for service management")
     worker.add_argument("--config")
     commands = worker.add_subparsers(dest="worker_cmd", required=True)
     key = commands.add_parser("set-key", help="Save a private credential for subsequent starts")
@@ -23,7 +23,7 @@ def configure(sub):
     for name in ("agent", "work"):
         agent = sub.add_parser(name, help="Start OpenCode inside nono" if name == "agent" else "Prepare worker and start sandboxed OpenCode")
         agent.add_argument("project", nargs="?", help="Single checkout (default: current directory)")
-        agent.add_argument("--workspace", help="Named checkout group from worker.toml")
+        agent.add_argument("--workspace", help="Named checkout group from harness.toml")
         agent.add_argument("--repository", help="Start in this approved checkout instead of the workspace primary")
         agent.add_argument("--config")
         agent.add_argument("--no-lifecycle", action="store_true", help="Skip automatic lifecycle stages for this invocation")
@@ -61,12 +61,14 @@ def doctor(cfg):
         if cfg.server.model not in {m["id"] for m in gateway["data"]}:
             raise RuntimeError(f"Gateway model not available: {cfg.server.model}")
         worker_headers = {"Authorization": "Bearer " + os.environ["INFERENCE_API_KEY"]} if os.getenv("INFERENCE_API_KEY") else None
-        backend = get(cfg.inference.url + "/v1/models", worker_headers)
-        if cfg.inference.model_id not in {m["id"] for m in backend["data"]}:
-            raise RuntimeError(f"Strata model not available: {cfg.inference.model_id}")
+        if cfg.manages("strata"):
+            backend = get(cfg.inference.url + "/v1/models", worker_headers)
+            if cfg.inference.model_id not in {m["id"] for m in backend["data"]}:
+                raise RuntimeError(f"Strata model not available: {cfg.inference.model_id}")
         if cfg.embedding.enabled:
             if info["dimension"] != cfg.embedding.dimension or info["model"] != cfg.embedding.model:
                 raise RuntimeError("Embedding model/dimension differs from server configuration")
+        if cfg.embedding.enabled and cfg.manages("embedding"):
             response = http.post(cfg.embedding.url + "/v1/hybrid-embeddings",
                                  json={"model": cfg.embedding.model, "input": "health check", "query": True})
             response.raise_for_status()
@@ -82,20 +84,7 @@ def run(args):
         if args.worker_cmd == "set-key":
             save_key("INFERENCE_API_KEY" if args.inference else "HARNESS_RESEARCH_KEY" if args.research else "HARNESS_GATEWAY_ADMIN_KEY" if args.gateway else "HARNESS_API_KEY")
             return 0
-        services = Services()
-        if args.worker_cmd == "down":
-            services.down()
-        elif args.worker_cmd == "status":
-            print(json.dumps(services.status(), indent=2))
-        elif args.worker_cmd == "logs":
-            return services.logs()
-        else:
-            cfg, _ = load_config(args.config)
-            if args.worker_cmd == "up":
-                print(json.dumps(services.up(plan(cfg)), indent=2))
-            else:
-                doctor(cfg)
-        return 0
+        raise ValueError("Use harness deploy " + ("apply" if args.worker_cmd == "up" else args.worker_cmd) + " (canonical topology)")
     if args.cmd == "pair":
         from .opencode_lan import pair
         return pair()
@@ -107,11 +96,14 @@ def run(args):
         return lan_check(args.ca_file)
     cfg, path = load_config(args.config)
     if args.lan and cfg.agent.lan is None:
-        raise ValueError("Configure [agent.lan] in worker.toml before enabling --lan")
+        raise ValueError("Configure [agent.lan] in harness.toml before enabling --lan")
     load_key("HARNESS_API_KEY")
     selection = resolve(cfg, args.project, args.workspace, args.repository)
     def start_services():
-        print(json.dumps(Services().up(plan(cfg)), indent=2))
+        from .deployment_model import load_topology
+        from .deployment_runtime import Controller
+        topology, _ = load_topology(path)
+        print(json.dumps(Controller(topology, cfg.deployment_host).apply(daily=True), indent=2))
         doctor(cfg)
     if cfg.intelligence.lifecycle.enabled and not args.check and not args.no_lifecycle:
         from .lifecycle import run as run_lifecycle

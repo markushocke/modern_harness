@@ -1,0 +1,20 @@
+[deployment]
+default_host = "local"
+private_network = true
+
+[hosts.local]
+address = "local.example.internal"
+bind = "192.168.10.10"
+
+[inference]
+profile = "coding-fast"
+model_id = "strata"
+metrics_path = "/metrics/prometheus"
+
+[gateway]
+model = "coding"
+intelligence = true
+
+[agent]
+context = 65536
+output = 8192

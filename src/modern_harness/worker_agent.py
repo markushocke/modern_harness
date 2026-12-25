@@ -152,6 +152,13 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     # this invocation, so never persist it (or grant a broader parent path).
     for path in (Path(canary_path), *privileged_ipc_paths()):
         command.extend(["--suppress-save-prompt", str(path)])
+    if cfg.deployment_host:
+        from .credentials import FILES, key_path
+        for name in FILES:
+            if name != "HARNESS_API_KEY":
+                command.extend(["--suppress-save-prompt", str(key_path(name))])
+        if cfg.privileged_socket:
+            command.extend(["--suppress-save-prompt", cfg.privileged_socket])
     if cfg.server.intelligence and not (verification or graph_build or refresh or attach_socket):
         from .credentials import key_path
         command.extend(["--suppress-save-prompt", str(key_path("HARNESS_GATEWAY_ADMIN_KEY"))])
@@ -193,7 +200,19 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
                (executable(cfg.agent.nono), "nono executable"),
                (executable(cfg.agent.executable), "OpenCode executable"),
                (state_dir(), "Worker service state")]
-    trusted.append((executable(cfg.inference.executable), "Strata executable"))
+    if cfg.manages("strata"):
+        trusted.append((executable(cfg.inference.executable), "Strata executable"))
+    if cfg.deployment_host:
+        from .credentials import FILES, key_path
+        privileged = [key_path(n).resolve() for n in FILES if n != "HARNESS_API_KEY"]
+        deployment_state = state_dir().parent / "deploy"
+        privileged.append(deployment_state.resolve())
+        if cfg.privileged_socket:
+            privileged.append(Path(cfg.privileged_socket).resolve())
+        for path in privileged:
+            trusted.append((path, "Privileged deployment state/credential"))
+            if any(path.is_relative_to(Path(p).expanduser().resolve()) for p in cfg.agent.read):
+                raise ValueError("Agent read grants must not expose privileged deployment state or credentials")
     if cfg.server.intelligence:
         from .credentials import key_path
         admin_file = key_path("HARNESS_GATEWAY_ADMIN_KEY").resolve()
@@ -204,14 +223,14 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
         for path in (cfg.agent.lan.tls_cert, cfg.agent.lan.tls_key):
             if path:
                 trusted.append((path, "LAN TLS material"))
-    for exporter in (cfg.monitoring.node, cfg.monitoring.gpu):
-        if exporter.enabled:
+    for name, exporter in (("node-exporter", cfg.monitoring.node), ("gpu-exporter", cfg.monitoring.gpu)):
+        if exporter.enabled and cfg.manages(name):
             trusted.append((executable(exporter.executable), "Exporter executable"))
     base = global_config(cfg)
     if base is not None:
         if any(base.is_relative_to(c.root) for c in selection.checkouts):
             raise ValueError("Global OpenCode config must be outside every checkout; copy it to "
-                             "~/.config/modern-harness and remove it from worker.toml or update agent.config")
+                             "~/.config/modern-harness and remove it from harness.toml or update agent.config")
         if not base.is_file():
             raise ValueError(f"Global OpenCode config not found: {base}")
         trusted.append((base, "Base OpenCode config"))
@@ -287,6 +306,12 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                    HARNESS_LEARNING="1" if cfg.intelligence.learning else "0",
                    HARNESS_REFRESH_INTERVAL=str(cfg.intelligence.refresh_interval_seconds),
                    HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0")
+        if cfg.deployment_host:
+            from .credentials import FILES, key_path
+            env["HARNESS_PRIVATE_FILE_PROBES"] = json.dumps([str(key_path(n)) for n in FILES
+                if n != "HARNESS_API_KEY" and key_path(n).exists()])
+            if cfg.privileged_socket:
+                env["HARNESS_EXTRA_IPC_PROBE"] = cfg.privileged_socket
         if cfg.server.intelligence and not refresh_only:
             from .credentials import key_path
             env["HARNESS_MODEL_KEY"] = model_key
@@ -381,6 +406,15 @@ def check_admin_file():
 def check_ipc():
     """Never send data to privileged daemons. A successful connect itself is a failure."""
     check_admin_file()
+    for path in json.loads(os.getenv("HARNESS_PRIVATE_FILE_PROBES", "[]")):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except OSError as exc:
+            if exc.errno not in (errno.ENOENT, errno.EPERM, errno.EACCES):
+                raise RuntimeError("Cannot establish credential isolation") from None
+        else:
+            os.close(fd)
+            raise RuntimeError("Sandbox can open a privileged deployment credential")
     canary = os.environ.get("HARNESS_IPC_CANARY")
     if not canary:
         raise RuntimeError("Host IPC canary missing; start via harness agent/work")
@@ -393,7 +427,8 @@ def check_ipc():
                 raise RuntimeError("Cannot establish that nono denied host Unix IPC") from exc
         else:
             raise RuntimeError("Sandbox connected to host IPC canary; refusing to run OpenCode")
-    for path in privileged_ipc_paths():
+    extra = os.getenv("HARNESS_EXTRA_IPC_PROBE")
+    for path in (*privileged_ipc_paths(), *([Path(extra)] if extra else [])):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
             conn.settimeout(1)
             try:

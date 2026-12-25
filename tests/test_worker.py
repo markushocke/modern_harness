@@ -17,7 +17,7 @@ def config():
 
 
 def test_config_and_generated_provider():
-    cfg, _ = load_config(Path(__file__).parents[1] / "deployments/worker/worker.example.toml")
+    cfg, _ = load_config(Path(__file__).parents[1] / "deployments/harness.single.example.toml")
     assert cfg.agent.profile == "harness-opencode"
     base = {"mcp": {"servers": {"harness": {"type": "remote"}, "harness_worker": {}, "other": {"type": "local"}}}}
     merged = merged_config(base, cfg)
@@ -26,7 +26,7 @@ def test_config_and_generated_provider():
     assert merged["model"] == "harness/coding"
     provider = merged["providers"]["harness"]
     assert provider["settings"]["baseURL"] == cfg.server.gateway
-    assert provider["settings"]["apiKey"] == "{env:HARNESS_API_KEY}"
+    assert provider["settings"]["apiKey"] == "{env:HARNESS_MODEL_KEY}"
     assert provider["models"]["coding"]["limit"]["context"] == 65536
     with pytest.raises(ValueError):
         merged_config({"provider": {}}, cfg)
@@ -172,7 +172,7 @@ def test_project_config_is_not_a_host_owned_base(monkeypatch, tmp_path):
                                    "security": {"capability_elevation": False}}))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setattr(worker_agent, "executable", lambda name: "/usr/bin/" + name)
-    with pytest.raises(ValueError, match="remove it from worker.toml"):
+    with pytest.raises(ValueError, match="remove it from harness.toml"):
         worker_agent.validate_launch(cfg, tmp_path / "worker.toml", Selection("repo", (Checkout("repo", root, "write"),)))
 
 

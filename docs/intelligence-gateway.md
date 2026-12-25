@@ -39,52 +39,21 @@ data volumes, local Prometheus configuration and Strata preset. The exposed
 port remains **4000** and the same general API key still works. LiteLLM is no
 longer published directly; the new service owns that port.
 
-On the server, pull the feature branch containing these changes. Edit the
-existing private `.env` and add a new independent random secret:
-
-```dotenv
-HARNESS_GATEWAY_ADMIN_KEY=<new-random-secret>
-```
-
-Generate e.g. with `openssl rand -hex 32`; do not commit or paste into the
-agent configuration. Fresh deployments can use the existing init-env.sh,
-which now creates this secret automatically. When left empty, the new API
-still forwards ordinary model requests but workspace registration is disabled.
-
-Rebuild the relevant services; this does not need to start another Grafana:
+Migrate the existing deployment following the [central topology guide](deployment.md).
+Set `gateway.intelligence = true` in harness.toml and save the same independent
+gateway administrator key on the gateway host and agent host:
 
 ```sh
-docker compose config --quiet
-docker compose up -d --build gateway knowledge intelligence_gateway
-docker compose ps
+harness key set gateway
 ```
 
-If using the bundled Prometheus, recreate it to load the new scrape target
-(`docker compose up -d prometheus`). If you already host Prometheus/Grafana
-elsewhere, add a target for the gateway's accessible host and port 4000,
-scraping /metrics/; import dashboards/intelligence.json into the existing
-Grafana and select its Prometheus datasource. Keep the existing private bind
-address and network controls. For TLS/VPN deployments use those same URLs.
-
-On the worker, upgrade the **non-editable** harness package in the venv that
-provides the harness command. Save the new server-side secret once:
-
-```sh
-python -m pip install --upgrade .
-harness worker set-key --gateway
-```
-
-Paste the independent gateway administrator key at the hidden prompt. It is
-stored in ~/.config/modern-harness/gateway-admin.key with mode 0600, separate
-from api.key. In the existing [server] section of worker.toml add:
-
-```toml
-[server]
-# Keep the existing host/gateway/knowledge/model values.
-intelligence = true
-```
-
-Do not create a second [server] section. This turns on startup indexing of the
+Generate a strong independent secret e.g. with `openssl rand -hex 32`.
+Apply the server topology with `harness deploy apply --install`. For an
+existing Prometheus/Grafana instance outside the topology, add the gateway's
+accessible host and port 4000, scraping /metrics/; import dashboards/intelligence.json.
+Do not start a duplicate Grafana. Upgrade the trusted non-editable package
+on the agent host. The administrator key is saved in gateway-admin.key (0600).
+Do not duplicate the [gateway] section. This turns on startup indexing of the
 selected checkouts as well. If the managed lifecycle is already enabled, keep
 it enabled; otherwise opt in separately for the full session-level
 maintenance described in [managed lifecycle](knowledge-lifecycle.md):
@@ -236,7 +205,7 @@ be run.
 
 ## Rollback
 
-For context-only rollback set server.intelligence = false before the next
+For context-only rollback set gateway.intelligence = false before the next
 worker launch. The normal key is used and the gateway stays a raw local
 chat/embedding proxy. If the independent secret is removed, recreate only
 the intelligence gateway. For an API-topology rollback stop the

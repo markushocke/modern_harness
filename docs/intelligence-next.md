@@ -33,14 +33,14 @@ onboarding or memory mode. Setup preserves TOML comments, updates the
 worker configuration only after validation, and never overwrites an existing
 project config. --install-only leaves the worker config unchanged.
 Use real C++ definitions/references and bad-pin/IPC/offline checks for
-acceptance, not just a successful setup. Keep the prior venv and worker.toml
+acceptance, not just a successful setup. Keep the prior venv and harness.toml
 backup for rollback; remove old venvs only after they are no longer selected.
 The package itself was installed in a scratch executor; real C++ navigation
 inside the target worker remains unqualified.
 
 ## K2/K3: compiler-produced SCIP, refresh and retrieval
 
-In worker.toml:
+In harness.toml:
 
 ```toml
 [intelligence]
@@ -84,7 +84,7 @@ are still pending.
 
 ## K4: public research
 
-Deploy deployments/research/compose.yaml **separately**, with dedicated
+Place the research service in its **separate** generated Compose project ([deployment](deployment.md)), with dedicated
 network/firewall rules, independent HARNESS_RESEARCH_KEY (at least 16 characters)
 and trusted SEARXNG_URL. SearXNG must be installed/configured separately with
 JSON search enabled. Bind broker to loopback by default; if remote, secure
@@ -119,7 +119,7 @@ require deployment/egress acceptance. No automatic public search from agents.
 
 Rebuild the NAS knowledge service from this branch. Configure an independent
 HARNESS_REVIEW_KEY (at least 16 characters, different from HARNESS_API_KEY)
-on the server in its existing .env; use docker compose up -d --build knowledge to rebuild only the knowledge service. Do not copy the review key
+on the knowledge host using `harness key set review`; use `harness deploy apply --install` to update its deployment. Do not copy the review key
 into the worker agent environment. Explorer asks for the review key on
 approval/rejection; the CLI prompts unless set by the human operator.
 Without this configured, review fails closed.

@@ -28,8 +28,8 @@ def test_server_host_defaults_and_explicit_override(monkeypatch):
 
 
 def test_private_key_file_and_client_defaults(monkeypatch, tmp_path):
-    path = tmp_path / "worker.toml"
-    path.write_text('[server]\nhost="nas.local"\n[agent]\n')
+    path = tmp_path / "harness.toml"
+    path.write_text('[hosts.nas]\naddress="nas.local"\n[placement.gateway]\nhost="nas"\nruntime="external"\nurl="http://nas.local:4000"\n[placement.knowledge]\nhost="nas"\nruntime="external"\nurl="http://nas.local:8001"\n')
     monkeypatch.setattr(credentials, "default_config", lambda: path)
     for name in ("HARNESS_API_KEY", "HARNESS_URL", "HARNESS_GATEWAY_URL", "HARNESS_WORKER_CONFIG", "HARNESS_SERVER_HOST"):
         monkeypatch.delenv(name, raising=False)
@@ -54,48 +54,3 @@ def test_private_key_file_and_client_defaults(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="private regular file"):
         credentials.load_key("HARNESS_API_KEY")
 
-
-def test_init_env_does_not_overwrite(tmp_path):
-    script = Path(__file__).parents[1] / "deployments/server/init-env.sh"
-    target = tmp_path / "deployments/server/init-env.sh"
-    target.parent.mkdir(parents=True)
-    shutil.copy(script, target)
-    run = ["sh", str(target), "compute.local", "model-id", "192.168.1.25"]
-    env = dict(os.environ, INFERENCE_API_KEY="existing-backend-key")
-    subprocess.run(run, check=True, env=env)
-    output = tmp_path / ".env"
-    value = output.read_text()
-    settings = dict(line.split("=", 1) for line in value.splitlines())
-    assert stat.S_IMODE(output.stat().st_mode) == 0o600
-    assert settings["HARNESS_WORKER_HOST"] == "compute.local"
-    assert settings["HARNESS_SERVER_HOST"] == "host.docker.internal"
-    assert settings["INFERENCE_MODEL"] == "model-id"
-    assert settings["INFERENCE_API_KEY"] == "existing-backend-key"
-    assert settings["GATEWAY_CONFIG"] == "./config/litellm.single.yaml"
-    assert len(settings["HARNESS_API_KEY"]) == 64
-    assert len(settings["HARNESS_GATEWAY_ADMIN_KEY"]) == 64
-    assert len({settings["HARNESS_API_KEY"], settings["GRAFANA_PASSWORD"],
-                settings["HARNESS_GATEWAY_ADMIN_KEY"]}) == 3
-    assert subprocess.run(run, env=env).returncode != 0
-    assert output.read_text() == value
-
-
-def test_render_custom_monitoring_config():
-    script = Path(__file__).parents[1] / "config/render-prometheus.sh"
-    template = (
-        'targets: ["__HARNESS_WORKER_HOST__:9100", "__HARNESS_SERVER_HOST__:9100"]\n'
-        'replacement: "__HARNESS_SERVER_HOST__:9116"\n'
-        'metrics_path: __HARNESS_INFERENCE_METRICS_PATH__\n'
-    )
-    env = dict(os.environ, HARNESS_WORKER_HOST="compute.local",
-               HARNESS_SERVER_HOST="nas.local",
-               HARNESS_INFERENCE_METRICS_PATH="/metrics/prometheus")
-    run = ["sh", str(script), "--render-only"]
-    result = subprocess.run(run, input=template, text=True, capture_output=True, check=True, env=env)
-    assert result.stdout == (
-        'targets: ["compute.local:9100", "nas.local:9100"]\n'
-        'replacement: "nas.local:9116"\n'
-        'metrics_path: /metrics/prometheus\n'
-    )
-    env["HARNESS_SERVER_HOST"] = "nas:9116"
-    assert subprocess.run(run, input=template, text=True, capture_output=True, env=env).returncode != 0

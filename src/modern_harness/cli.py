@@ -6,13 +6,21 @@ from pathlib import Path
 import httpx
 from .sync import sync_repository
 from . import knowledge_cli
-from . import worker_cli
+from . import worker_cli, deployment_cli
 
 def main():
     parser=argparse.ArgumentParser(prog="harness")
     sub=parser.add_subparsers(dest="cmd",required=True)
     for name in ("up","down","status","logs","doctor"):
-        sub.add_parser(name)
+        p = sub.add_parser(name)
+        p.add_argument("--config")
+        p.add_argument("--host")
+        if name == "logs":
+            p.add_argument("service")
+        if name == "up":
+            p.add_argument("--source")
+            p.add_argument("--install", action="store_true")
+    deployment_cli.configure(sub)
     idx=sub.add_parser("index"); idx.add_argument("path"); idx.add_argument("--force",action="store_true")
     search=sub.add_parser("search"); search.add_argument("query"); search.add_argument("--source")
     symbol=sub.add_parser("symbol"); symbol.add_argument("symbol"); symbol.add_argument("--source")
@@ -49,6 +57,11 @@ def main():
     sub.add_parser("_semantic_navigation", help=argparse.SUPPRESS).add_argument("session")
     sub.add_parser("_agent_refresh", help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.cmd in {"deploy", "key", "up", "down", "status", "logs", "doctor"}:
+        try:
+            raise SystemExit(deployment_cli.run(args) or 0)
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
     if args.cmd == "research":
         research_cli.run(args)
         return
@@ -179,9 +192,6 @@ def main():
             result=list_models(client) if args.cmd=="models" else benchmark(client,args.models,args.repetitions,args.prompt or PROMPT,args.max_tokens,args.tools)
             print(json.dumps(result,indent=2))
         return
-    compose={"up":["up","-d"],"down":["down"],"status":["ps"],"logs":["logs","--tail","100"],"doctor":["config","--quiet"]}
-    if args.cmd in compose:
-        raise SystemExit(subprocess.call(["docker","compose",*compose[args.cmd]]))
     url=os.getenv("HARNESS_URL","http://127.0.0.1:8001").rstrip("/")
     headers={"Authorization":"Bearer "+os.environ["HARNESS_API_KEY"]}
     with httpx.Client(base_url=url,headers=headers,timeout=600) as client:

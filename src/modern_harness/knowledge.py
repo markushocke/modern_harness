@@ -16,7 +16,14 @@ LATENCY = Histogram("harness_knowledge_duration_seconds", "Knowledge operation d
 
 class Knowledge:
     def __init__(self, db=None, embedder=None):
-        self.db = db if db is not None else QdrantClient(url=os.getenv("QDRANT_URL", "http://localhost:6333"), timeout=60)
+        connection = {"url": os.getenv("QDRANT_URL", "http://localhost:6333"), "timeout": 60}
+        if os.getenv("QDRANT_API_KEY"):
+            if not connection["url"].startswith("https://"):
+                raise ValueError("Qdrant API key requires HTTPS")
+            connection["api_key"] = os.environ["QDRANT_API_KEY"]
+        if os.getenv("QDRANT_CA_CERT"):
+            connection["verify"] = os.environ["QDRANT_CA_CERT"]
+        self.db = db if db is not None else QdrantClient(**connection)
         self.dimension = int(os.getenv("EMBED_DIM", "1024"))
         self.model = os.getenv("EMBED_MODEL", "intfloat/multilingual-e5-large")
         fingerprint = hashlib.sha256(f"{self.model}:{self.dimension}".encode()).hexdigest()[:12]

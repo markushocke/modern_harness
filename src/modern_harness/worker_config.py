@@ -11,7 +11,7 @@ from .lifecycle_config import Lifecycle
 
 
 def default_config() -> Path:
-    return Path.home() / ".config/modern-harness/worker.toml"
+    return Path.home() / ".config/modern-harness/harness.toml"
 
 
 class Strict(BaseModel):
@@ -38,7 +38,7 @@ class Server(Strict):
             return value
         value = dict(value)
         host = os.getenv("HARNESS_SERVER_HOST") or value.get("host")
-        if host:
+        if host and ("gateway" not in value or "knowledge" not in value):
             gateway, knowledge = server_urls(host)
             value.setdefault("gateway", gateway)
             value.setdefault("knowledge", knowledge)
@@ -70,8 +70,8 @@ class Inference(Strict):
     @field_validator("backend")
     @classmethod
     def only_strata(cls, value):
-        if value != "strata":
-            raise ValueError("Managed worker currently supports direct Strata; existing llama-swap setup stays separate")
+        if value not in ("strata", "openai"):
+            raise ValueError("Use Strata or an externally managed OpenAI-compatible inference API")
         return value
 
     @field_validator("url")
@@ -88,9 +88,17 @@ class Embedding(Strict):
     dimension: int = Field(default=1024, ge=1, le=65536)
     threads: int = Field(default=2, ge=1, le=128)
     startup_timeout: int = Field(default=60, ge=1, le=1800)
+    endpoint: str | None = None  # derived remote endpoint in runtime projection
+
+    @field_validator("endpoint")
+    @classmethod
+    def clean_endpoint(cls, value):
+        return Server.clean_url(value) if value is not None else None
 
     @property
     def url(self):
+        if self.endpoint:
+            return self.endpoint
         host = "127.0.0.1" if self.bind == "0.0.0.0" else self.bind
         if ":" in host:
             host = "[" + ("::1" if host == "::" else host) + "]"
@@ -268,6 +276,13 @@ class WorkerConfig(Strict):
     agent: Agent
     workspaces: dict[str, WorkspaceConfig] = Field(default_factory=dict)
     intelligence: Intelligence = Field(default_factory=Intelligence)
+    # Internal deployment projection. None is the legacy migration/test shape.
+    local_services: list[str] | None = None
+    deployment_host: str | None = None
+    privileged_socket: str | None = None
+
+    def manages(self, name):
+        return self.local_services is None or name in self.local_services
 
     @model_validator(mode="after")
     def validate_ports(self):
@@ -277,10 +292,11 @@ class WorkerConfig(Strict):
             self.intelligence.auto_index = True
         if self.agent.output >= self.agent.context:
             raise ValueError("Agent output limit must be smaller than context limit")
-        urls = [self.inference.url]
-        if self.embedding.enabled:
+        urls = [self.inference.url] if self.manages("strata") else []
+        if self.embedding.enabled and self.manages("embedding"):
             urls.append(self.embedding.url)
-        urls.extend(e.url for e in (self.monitoring.node, self.monitoring.gpu) if e.enabled)
+        urls.extend(e.url for name, e in (("node-exporter", self.monitoring.node), ("gpu-exporter", self.monitoring.gpu))
+                    if e.enabled and self.manages(name))
         ports = [urlsplit(u).port or (443 if u.startswith("https:") else 80) for u in urls]
         if len(ports) != len(set(ports)):
             raise ValueError("Worker service ports must be distinct")
@@ -288,6 +304,15 @@ class WorkerConfig(Strict):
 
 
 def load_config(path=None):
-    path = Path(path or os.getenv("HARNESS_WORKER_CONFIG", str(default_config()))).expanduser().resolve()
+    from .deployment_model import load_topology, local_host
+    topology, path = load_topology(path or os.getenv("HARNESS_CONFIG") or default_config())
+    host = local_host(topology)
+    if "agent" not in topology.placement or topology.placement["agent"].host != host:
+        raise ValueError("Run agent/intelligence commands on the placed agent host")
+    return topology.worker_config(host), path
+
+
+def load_legacy_config(path):
+    path = Path(path).expanduser().resolve()
     with path.open("rb") as file:
-        return WorkerConfig.model_validate(tomllib.load(file)), path
+        return WorkerConfig.model_validate(tomllib.load(file))

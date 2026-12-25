@@ -69,7 +69,12 @@ def atomic_config(config_path, spec, original):
         doc["intelligence"] = tomlkit.table()
     doc["intelligence"]["semantic_navigation"] = spec.model_dump(mode="json", exclude_none=True)
     data = tomlkit.dumps(doc)
-    WorkerConfig.model_validate(tomlkit.parse(data).unwrap())
+    parsed = tomlkit.parse(data).unwrap()
+    if "hosts" in parsed:
+        from .deployment_model import Topology
+        Topology.model_validate(parsed)
+    else:
+        WorkerConfig.model_validate(parsed)  # legacy migration fixture only
     fd, filename = tempfile.mkstemp(prefix=".worker-", dir=config_path.parent)
     try:
         with os.fdopen(fd, "w") as stream:

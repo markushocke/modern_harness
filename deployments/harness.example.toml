@@ -1,0 +1,66 @@
+# The same file on each host. Values are examples, not real machines.
+# For all-in-one use the single-host example instead.
+[deployment]
+project = "modern_harness"
+default_host = "storage"
+private_network = true # operator-enforced private network/firewall
+
+[hosts.compute]
+address = "compute.example.internal"
+bind = "192.168.10.10"
+
+[hosts.storage]
+address = "storage.example.internal"
+bind = "192.168.10.20"
+# source = "~/src/modern_harness"
+
+[placement]
+inference = "compute"
+embedding = "compute"
+agent = "compute"
+node = "compute"
+gpu = "compute"
+prometheus = "storage"
+# grafana = "storage" # omit if already managed elsewhere
+# webui = "storage"
+# phoenix = "storage"
+
+[inference]
+profile = "coding-fast" # existing saved Strata profile; no model download
+model_id = "strata" # actual model ID from /v1/models
+metrics_path = "/metrics/prometheus"
+# allow_wildcard_listener = true # only if existing profile uses 0.0.0.0 and firewall is enforced
+
+[gateway]
+model = "coding"
+intelligence = true
+
+[embedding]
+model = "intfloat/multilingual-e5-large"
+dimension = 1024
+threads = 2
+
+[agent]
+context = 65536
+output = 8192
+# Global OpenCode defaults: ~/.config/modern-harness/opencode.json(c)
+
+# Existing data? Set the exact existing project/volume names, e.g.
+# [placement.qdrant]
+# host = "storage"
+# existing_volume = true
+# [placement.knowledge]
+# host = "storage"
+# existing_volume = true
+
+# [agent.lan]
+# bind = "192.168.10.10"
+# port = 4096
+# allow_from = "192.168.10.0/24"
+# allow_http = true
+
+# [workspaces.example]
+# root = "~/work/repos"
+# primary = "app"
+# write = ["app", "library"]
+# read = ["dependency"]

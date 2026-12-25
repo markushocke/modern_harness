@@ -9,7 +9,7 @@ enrichment layer, see [Intelligence Gateway](intelligence-gateway.md). It does n
 
 After upgrading the NAS knowledge container and the **non-editable** worker
 package from this branch (preserve the existing configuration and credentials),
-add to the host-owned `~/.config/modern-harness/worker.toml`:
+add to the host-owned `~/.config/modern-harness/harness.toml`:
 
 ```toml
 [intelligence.lifecycle]
@@ -145,12 +145,16 @@ imported graphs remain supported without an automated producer.
 This requires the existing separately deployed broker/SearXNG; its firewall
 must deny internal/private egress and protect credentials, as described in
 [intelligence-next](intelligence-next.md). Save its independent key once on the
-worker via `harness worker set-key --research`; the key never enters the
+worker via `harness key set research`; the key never enters the
 OpenCode environment. Example host config:
 
 ```toml
+[placement.research]
+host = "storage"
+runtime = "external"
+url = "https://research.example.internal"
+
 [intelligence.lifecycle.research]
-broker = "http://127.0.0.1:8002"
 refresh_seconds = 86400
 
 [[intelligence.lifecycle.research.sources]]

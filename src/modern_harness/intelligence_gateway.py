@@ -359,4 +359,6 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
 
 def from_env():
     return create_app(key=os.environ["HARNESS_API_KEY"], admin_key=os.getenv("HARNESS_GATEWAY_ADMIN_KEY", ""),
-                      models=os.getenv("HARNESS_INTELLIGENCE_MODELS", DEFAULT_MODELS))
+                      models=os.getenv("HARNESS_INTELLIGENCE_MODELS", DEFAULT_MODELS),
+                      upstream=os.getenv("HARNESS_UPSTREAM_URL", "http://gateway:4000"),
+                      knowledge=os.getenv("HARNESS_KNOWLEDGE_URL", "http://knowledge:8001"))

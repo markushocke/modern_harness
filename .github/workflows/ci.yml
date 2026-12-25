@@ -10,36 +10,16 @@ jobs:
           python-version: "3.12"
       - run: pip install '.[test]'
       - run: pytest -q
-      - run: cp .env.example .env && docker compose config --quiet
-      - run: GATEWAY_CONFIG=./config/litellm.single.yaml docker compose config --quiet
-      - name: Check distributed Compose endpoints
+      - name: Validate generated Compose and Prometheus topology
         run: |
-          HARNESS_WORKER_HOST=compute.example.internal HARNESS_SERVER_HOST=server.example.internal HARNESS_INFERENCE_METRICS_PATH=/metrics/prometheus docker compose config --format json > /tmp/compose-config.json
-          python - <<'PY'
-          import json
-          s = json.load(open("/tmp/compose-config.json"))["services"]
-          assert not s["gateway"].get("ports")
-          assert str(s["intelligence_gateway"]["ports"][0]["published"]) == "4000"
-          assert s["intelligence_gateway"]["ports"][0]["target"] == 4000
-          assert s["gateway"]["environment"]["HARNESS_GATEWAY_ADMIN_KEY"] == ""
-          assert s["knowledge"]["environment"]["HARNESS_GATEWAY_ADMIN_KEY"] == ""
-          assert s["gateway"]["environment"]["INFERENCE_URL"] == "http://compute.example.internal:8080/v1"
-          assert s["gateway"]["environment"]["EMBED_URL"] == "http://compute.example.internal:8081/v1"
-          assert s["knowledge"]["environment"]["EMBED_URL"] == "http://compute.example.internal:8081/v1"
-          assert s["prometheus"]["environment"]["HARNESS_WORKER_HOST"] == "compute.example.internal"
-          assert s["prometheus"]["environment"]["HARNESS_SERVER_HOST"] == "server.example.internal"
-          PY
-      - name: Render and validate Prometheus config in its real image
-        run: |
-          HARNESS_WORKER_HOST=compute.example.internal HARNESS_SERVER_HOST=server.example.internal HARNESS_INFERENCE_METRICS_PATH=/metrics/prometheus docker compose run --rm --no-deps --entrypoint /bin/sh prometheus -ec '
-            /bin/sh /etc/prometheus/render.sh --version
-            /bin/promtool check config /tmp/modern-harness-prometheus.yml
-            grep -q compute.example.internal:8080 /tmp/modern-harness-prometheus.yml
-            grep -q compute.example.internal:9100 /tmp/modern-harness-prometheus.yml
-            grep -q compute.example.internal:9835 /tmp/modern-harness-prometheus.yml
-            grep -q intelligence_gateway:4000 /tmp/modern-harness-prometheus.yml
-            grep -q "metrics_path: /metrics/prometheus" /tmp/modern-harness-prometheus.yml
-          '
+          harness deploy render --config deployments/harness.example.toml --host storage --source . --output /tmp/harness-split
+          harness deploy render --config deployments/harness.single.example.toml --host local --source . --output /tmp/harness-single
+          docker compose --env-file /dev/null -f /tmp/harness-split/compose.core.yaml config --quiet
+          docker compose --env-file /dev/null -f /tmp/harness-single/compose.core.yaml config --quiet
+          # Prometheus check needs the referenced credentials file to exist.
+          mkdir -p /tmp/harness-prom-secrets
+          printf 'test-only-ci-key' > /tmp/harness-prom-secrets/inference_metrics_key
+          docker run --rm --entrypoint /bin/promtool             -v /tmp/harness-split/prometheus.yaml:/etc/prometheus/prometheus.yml:ro             -v /tmp/harness-prom-secrets:/run/secrets:ro             prom/prometheus:v3.4.0 check config /etc/prometheus/prometheus.yml
       - run: python -m compileall -q src tests
   explorer-browser:
     runs-on: ubuntu-latest

@@ -10,7 +10,7 @@ the actual worker/NAS acceptance. The existing worker/NAS topology is unchanged.
 ## Configure and run
 
 The easiest useful improvement requires no third-party tool installation. In
-your existing private worker.toml add:
+your existing private harness.toml add:
 
 ```toml
 [intelligence]
@@ -73,7 +73,7 @@ language servers are required or authorized by Harness at agent runtime.
        ls_path: /usr/bin/clangd-18
    ```
 
-   The exact ls_path must match the clangd field in worker.toml. Other
+   The exact ls_path must match the clangd field in harness.toml. Other
    prerequisites of the installed upstream tool must already exist locally.
    Review the version-specific configuration and project settings before use.
 4. Fill in the `[intelligence.semantic_navigation]` block from the worker example.

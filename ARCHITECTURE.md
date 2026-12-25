@@ -38,27 +38,14 @@ clients remain unaugmented. It never grants access from prompts/headers or
 executes client tools. LiteLLM stays on the private Compose network. See the
 linked architecture and acceptance gates for the exact API surface and limits.
 
-## Engine switching
-
-```mermaid
-flowchart LR
-  C[Client] --> I[Intelligence Gateway :4000]
-  I --> G[Private LiteLLM]
-  G --> S[llama-swap :8080]
-  S -->|coding-dense| D[llama.cpp :8082]
-  S -->|coding-fast| F[Strata :8083]
-  D --> R[Shared compute resources]
-  F --> R
-```
-
-Only one engine runs at a time under the default exclusive policy. Model-specific child ports remain loopback-only. The gateway exposes stable aliases, while llama-swap owns process startup, readiness, shutdown and idle unloading. The embedding service is independent. A direct single-engine configuration remains available.
-
 ## Deployment
 
-- **Standalone:** server containers and worker processes on one host.
-- **Distributed:** a persistent server and a separate compute host connected over a private network.
-
-[Server setup](deployments/server/README.md) · [Worker setup](deployments/worker/README.md)
+The canonical topology expands logical service placement into a validated
+dependency graph, native systemd units and one or two host-local Compose
+projects. See [deployment guide](docs/deployment.md). Inference is managed
+Strata or an externally provided OpenAI-compatible endpoint; additional
+aliases map to the selected backend, not implicit engine switching.
+Private LAN routes replace container DNS only when services are separated.
 
 ## Design boundaries
 

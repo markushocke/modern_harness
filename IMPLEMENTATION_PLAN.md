@@ -93,3 +93,18 @@ This is a generic API layer, not an OpenCode-only task orchestrator.
 - [ ] A5: context and transport counters implemented; trustworthy agent task/verification events and structured result analysis pending.
 - [ ] A6: reuse existing changed/evidence-bound pending learning, not completion-based auto approval; link reviewed lessons to verified outcomes and reuse evidence.
 - [ ] A7: scoped reference report/gateway-check, Prometheus and Grafana dashboard implemented; repeated comparative real task benchmarks, historical Explorer quality metrics and release review pending.
+
+## D — Canonical distributed deployment
+
+- D1 inventory: logical service registry, stable owners and dependency graph.
+- D2 canonical configuration: one strict TOML, host placement, derived URLs,
+  explicit private network acknowledgement and separate credential files.
+- D3 local planner/lifecycle: plan/render/apply/status/doctor/logs/down; native
+  systemd and generated Compose; explicit installation, local ownership manifest.
+- D4 migration: non-overwriting legacy worker import and selected literal
+  credential import; stable container/project/volume identities, existing
+  data volume requirement by default; no automatic data movement.
+- D5 remove active legacy Compose/.env templates and redundant setup scripts;
+  retain legacy input parser only for migration. Guide and examples in docs/deployment.md.
+- D6 configuration/security/migration/lifecycle tests and generated Compose CI.
+  Actual Docker/Strata/nono/LAN acceptance remains a target-host gate.

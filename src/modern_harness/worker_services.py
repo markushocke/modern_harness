@@ -41,14 +41,14 @@ class Service:
 
 def plan(config):
     result = [Service("strata", (executable(config.inference.executable), "serve", "--profile", config.inference.profile),
-                      config.inference.url + "/health", config.inference.startup_timeout)]
-    if config.embedding.enabled:
+                      config.inference.url + "/health", config.inference.startup_timeout)] if config.manages("strata") else []
+    if config.embedding.enabled and config.manages("embedding"):
         e = config.embedding
         result.append(Service("embedding", (sys.executable, "-m", "uvicorn", "modern_harness.embedding:app",
                               "--host", e.bind, "--port", str(e.port)), e.url + "/health", e.startup_timeout,
                               {"EMBED_MODEL": e.model, "EMBED_THREADS": str(e.threads)}))
     for name, cfg in (("node-exporter", config.monitoring.node), ("gpu-exporter", config.monitoring.gpu)):
-        if cfg.enabled:
+        if cfg.enabled and config.manages(name):
             result.append(Service(name, (executable(cfg.executable), *cfg.args), cfg.url + "/metrics", 30))
     return result
 
@@ -82,7 +82,7 @@ class Services:
         deadline = time.monotonic() + service.timeout
         while True:
             if not self.active(service.unit):
-                raise RuntimeError(f"{service.unit} exited; inspect harness worker logs")
+                raise RuntimeError(f"{service.unit} exited; inspect harness deploy logs")
             try:
                 if self.probe(service.health):
                     return
@@ -127,10 +127,10 @@ class Services:
                 raise
             return [{"unit": s.unit, "health": s.health, "active": True} for s in services]
 
-    def down(self):
+    def down(self, names=NAMES):
         failures = []
         with FileLock(str(self.state / "lock"), timeout=60):
-            for name in reversed(NAMES):
+            for name in reversed(names):
                 marker = self._marker(name)
                 if marker.exists():
                     unit = PREFIX + name + ".service"
@@ -141,10 +141,10 @@ class Services:
         if failures:
             raise RuntimeError("Unable to stop: " + ", ".join(failures))
 
-    def status(self):
+    def status(self, names=NAMES):
         return [{"unit": PREFIX + n + ".service", "managed": self._marker(n).exists(),
-                 "active": self.active(PREFIX + n + ".service")} for n in NAMES]
+                 "active": self.active(PREFIX + n + ".service")} for n in names]
 
-    def logs(self):
+    def logs(self, names=NAMES):
         return self._run(["journalctl", "--user", "-n", "100", "--no-pager",
-                          *[arg for n in NAMES for arg in ("-u", PREFIX + n + ".service")]]).returncode
+                          *[arg for n in names for arg in ("-u", PREFIX + n + ".service")]]).returncode

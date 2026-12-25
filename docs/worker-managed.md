@@ -9,115 +9,22 @@ do not run them concurrently on the same compute resource.
 
 ## Setup
 
-On the NAS, use the direct single-engine gateway mode. For a fresh install,
-generate a private server `.env` once from the repository root:
+Follow [deployment setup](deployment.md): install the trusted package,
+configure the canonical topology, save keys and apply the local deployment.
+On the agent host install the hardened profile once:
 
 ```bash
-sh deployments/server/init-env.sh worker.example.internal <actual-model-id> <NAS-LAN-IPv4>
-docker compose up -d --build
-```
-
-Replace the placeholders before running. The helper generates separate random
-gateway, Grafana and inference keys and refuses to overwrite an existing `.env`.
-If the inference backend already requires a key, set `INFERENCE_API_KEY` securely
-before initialization or edit the resulting file to match. It does not configure
-Strata authentication or start/install anything itself.
-
-For existing deployments, set these values in the existing `.env` (preserve
-secrets, volumes and other deployment settings):
-
-```dotenv
-HARNESS_WORKER_HOST=worker.example.internal
-GATEWAY_CONFIG=./config/litellm.single.yaml
-INFERENCE_MODEL=<actual Strata model ID>
-HARNESS_INFERENCE_METRICS_PATH=/metrics/prometheus
-EMBED_MODEL=intfloat/multilingual-e5-large
-EMBED_DIM=1024
-```
-
-Remove old explicit `INFERENCE_URL` and `EMBED_URL` entries if you want them
-derived from `HARNESS_WORKER_HOST`. Prometheus renders the worker scrape addresses
-from that same host at container start. For custom server-side monitoring set
-`HARNESS_SERVER_HOST` on the NAS and use `__HARNESS_SERVER_HOST__` in the template. Verify the actual Strata metrics endpoint
-and adjust the path if needed; custom Prometheus configurations can retain
-explicit targets. Set `BIND_IP` to a trusted server interface (or use TLS/VPN).
-Restrict worker ports to the NAS with your firewall. Upgrade NAS and worker together.
-
-On the Linux worker, install the current supported nono release and matching
-OpenCode V2 pack, Strata, the already downloaded model profile, and any exporters
-you enable. Set the Strata profile's actual bind interface and port 8080; verify
-direct foreground serving and its model ID first, then stop the unmanaged instance.
-Install Modern Harness into an isolated, **non-editable** trusted environment:
-
-```bash
-pipx install '.[worker]'
-nono pull nolabs-ai/opencode
-mkdir -p ~/.config/modern-harness ~/.config/nono/profiles
-cp deployments/worker/worker.example.toml ~/.config/modern-harness/worker.toml
-cp deployments/worker/nono-harness-opencode.json ~/.config/nono/profiles/harness-opencode.json
-chmod 600 ~/.config/modern-harness/worker.toml
-```
-
-Edit the TOML to set `server.host` to the NAS hostname (e.g. `nas.example.internal`),
-the actual saved Strata profile and model ID,
-binding, context/output limits, optional exporter binaries and arguments. Only the
-TOML is required for generating the OpenCode V2 provider and MCP configuration.
-A host-owned V2 `~/.config/modern-harness/opencode.json` or `opencode.jsonc`
-is discovered automatically. Specify `agent.config` to select an alternative absolute
-path (or resolve ambiguity if both files exist). These supply host-wide defaults; the Harness provider/model and legacy Harness MCP entries in that file
-are replaced. Keep that optional file outside all approved repositories.
-Project-specific `opencode.json` (or `opencode.jsonc`) and `AGENTS.md` stay in the
-selected checkout and are discovered by OpenCode from its working directory. Do
-not set `agent.config` to a project file or copy project instructions into a global
-directory. The launcher generates only session defaults in a temporary config
-directory (`OPENCODE_CONFIG_DIR`); native project settings can override those defaults.
-For Harness inference and knowledge, use the same `harness/<server.model>` and
-avoid redefining the generated `harness` provider or `harness_knowledge` MCP server
-in the project. OpenCode V2 configuration must use the V2 schema.
-FastEmbed may download weights on the first
-explicit use; prewarm with `harness worker doctor` before agent sessions.
-
-From a shell on the worker, save the NAS's `HARNESS_API_KEY` once (hidden prompt):
-
-```bash
-harness worker set-key
-# Only if Strata requires a backend key for health/model checks:
-harness worker set-key --inference
-```
-
-The keys are stored in owner-only files at `~/.config/modern-harness/api.key` and
-`inference.key`, respectively; environment variables of the same name take precedence.
-The inference key only serves the doctor's model check, not OpenCode. Configure
-Strata's own backend authentication separately. The API key is inherited into nono
-without requiring access to the key file. No manual exports are needed for routine use.
-
-Then start from the worker:
-
-```bash
-harness worker up
-harness worker status
-harness worker doctor
-cd /path/to/approved/git/project
-harness agent --check
-harness agent
-# one-command alternative:
+install -Dm600 deployments/worker/nono-harness-opencode.json ~/.config/nono/profiles/harness-opencode.json
 harness work .
-# logs and explicit shutdown of managed services:
-harness worker logs
-harness worker down
 ```
 
-`worker up` refuses to adopt existing unmanaged endpoints or different active
-configurations; roll back newly started services when readiness fails. To change
-settings, stop managed services first, edit TOML, then start again. Worker services
-persist after agent exit; use the explicit down command. These are transient units
-for a logged-in user, not automatic boot-time services. Use the same user for all
-commands. Apply `--config /absolute/path.toml` before a worker subcommand or to
-`agent/work`, or set `HARNESS_WORKER_CONFIG`.
+Global OpenCode V2 defaults live in `~/.config/modern-harness/opencode.json(c)`.
+The selected checkout keeps project-specific instructions/overrides.
+Use `harness agent . --check` for the actual sandboxed gateway and MCP check.
 
 ## Optional automatic knowledge lifecycle
 
-Set `[intelligence.lifecycle] enabled = true` in the same worker.toml for automatic bounded task context, source sync and session-end learning. Enroll exact project verification and graph profiles once, and optionally preapprove public broker topics. See [Managed knowledge lifecycle](knowledge-lifecycle.md). Normal use is still `harness work .`.
+Set `[intelligence.lifecycle] enabled = true` in the same harness.toml for automatic bounded task context, source sync and session-end learning. Enroll exact project verification and graph profiles once, and optionally preapprove public broker topics. See [Managed knowledge lifecycle](knowledge-lifecycle.md). Normal use is still `harness work .`.
 
 ## Multi-repository workspaces
 
@@ -272,27 +179,8 @@ This does not replace the real nono/OpenCode/mobile acceptance above.
 
 ## Configuration reference
 
-| Variable | Role | Required / default |
-| --- | --- | --- |
-| `HARNESS_WORKER_HOST` | NAS: worker DNS name / IPv4 | `host.docker.internal` for local Compose; set for distributed |
-| `BIND_IP` | NAS: server listen IP | `127.0.0.1`; configure trusted LAN IP for remote worker |
-| `HARNESS_API_KEY` | NAS + worker: same gateway/knowledge key | Required; init generates, worker set-key saves |
-| `GRAFANA_PASSWORD` | NAS: Grafana admin password | Required; init generates |
-| `INFERENCE_API_KEY` | NAS and optional worker doctor | Required on NAS; match backend if authenticated |
-| `INFERENCE_MODEL` | NAS: actual Strata model ID | Required; match worker `inference.model_id` |
-| `GATEWAY_CONFIG` | NAS: gateway mode | Direct: `./config/litellm.single.yaml` (init sets it) |
-| `HARNESS_INFERENCE_METRICS_PATH` | NAS: metrics endpoint | `/metrics` default; direct init sets `/metrics/prometheus` |
-| `EMBED_MODEL`, `EMBED_DIM` | NAS: embeddings | Example/initializer supplies multilingual-e5-large and 1024 |
-| `HARNESS_SERVER_HOST` | NAS: custom monitoring targets; worker: NAS DNS name / IPv4 | Default `host.docker.internal` in Compose; optional environment override of worker `server.host` |
-| `HARNESS_WORKER_CONFIG` | Worker: alternative TOML file | Optional, defaults to `~/.config/modern-harness/worker.toml` |
-| `INFERENCE_URL`, `EMBED_URL` | NAS: explicit endpoint overrides | Optional; otherwise derived from worker host |
-| `HARNESS_GATEWAY_URL`, `HARNESS_URL` | Standalone CLI endpoints | Optional; otherwise derived from worker TOML or server host |
-
-Explicit `server.gateway` and `server.knowledge` in the TOML override derived URLs
-(for custom ports, TLS or reverse proxies). Managed OpenCode uses the same resolved
-TOML URLs for its provider, MCP and nono domain allowlist. The native CLI reads the
-same TOML and key by default; explicitly set CLI endpoint variables take precedence
-for standalone calls. Host names and normal operational settings are not secrets.
+See [canonical topology and credentials](deployment.md) and the
+[example TOML](../deployments/harness.example.toml).
 
 ## Security and acceptance
 
@@ -327,5 +215,5 @@ inside nono, the Unix IPC canary and gateway/knowledge HTTP access. It does not
 prove OpenCode's own provider transport or tool-calling; run OpenCode afterwards
 and verify generation, tool calls, index/read and absence of unexpected network or
 filesystem grants. Check that worker logs and device memory show only one inference
-process, and confirm all services stop after `harness worker down`. Full real hardware
+process, and confirm all services stop after `harness down`. Full real hardware
 acceptance remains operator work.

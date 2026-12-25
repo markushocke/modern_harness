@@ -19,7 +19,7 @@ def configure(parser):
     for name in ("search", "fetch"):
         p = sub.add_parser(name)
         p.add_argument("value")
-        p.add_argument("--broker", default=os.getenv("HARNESS_RESEARCH_URL", "http://127.0.0.1:8002"))
+        p.add_argument("--broker", default=os.getenv("HARNESS_RESEARCH_URL"))
     p = sub.add_parser("ingest")
     p.add_argument("file")
     p.add_argument("--license", required=True, help="Operator-reviewed storage permission or license note")
@@ -52,6 +52,14 @@ def run(args):
         with client() as http:
             result = ingest(doc, args.license, http)
     else:
+        from .credentials import load_key
+        if not args.broker:
+            from .deployment_model import load_topology
+            topology, _ = load_topology()
+            if "research" not in topology.placement:
+                raise ValueError("Place research in harness.toml or specify --broker")
+            args.broker = topology.url("research")
+        load_key("HARNESS_RESEARCH_KEY", required=False)
         broker = urlsplit(args.broker)
         if broker.scheme not in ("http", "https") or not broker.hostname or broker.username or broker.password or broker.query or broker.fragment:
             raise ValueError("Expected trusted research broker URL")

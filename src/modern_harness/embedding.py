@@ -10,11 +10,11 @@ MODEL = os.getenv("EMBED_MODEL", "intfloat/multilingual-e5-large")
 
 @lru_cache(maxsize=1)
 def model():
-    return TextEmbedding(model_name=MODEL, threads=int(os.getenv("EMBED_THREADS", "2")))
+    return TextEmbedding(model_name=MODEL, threads=int(os.getenv("EMBED_THREADS", "2")), local_files_only=True)
 
 @lru_cache(maxsize=1)
 def bm25():
-    return SparseTextEmbedding(model_name="Qdrant/bm25")
+    return SparseTextEmbedding(model_name="Qdrant/bm25", local_files_only=True)
 
 class Request(BaseModel):
     model: str
@@ -54,3 +54,14 @@ def hybrid(request: Request):
         {"index": i, "embedding": d.tolist(), "sparse": {"indices": s.indices.tolist(), "values": s.values.tolist()}}
         for i, (d, s) in enumerate(zip(dense, sparse, strict=True))
     ]}
+
+
+def prepare(model_name, threads):
+    """Explicit operator installation; runtime handlers stay offline."""
+    dense = TextEmbedding(model_name=model_name, threads=threads, local_files_only=False)
+    sparse = SparseTextEmbedding(model_name="Qdrant/bm25", local_files_only=False)
+    dimension = len(next(iter(dense.query_embed(["model preparation"]))))
+    item = next(iter(sparse.query_embed(["model preparation"])))
+    if dimension < 1 or len(item.indices) != len(item.values):
+        raise RuntimeError("Embedding preparation produced invalid vectors")
+    return dimension
