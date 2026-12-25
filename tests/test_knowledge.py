@@ -55,3 +55,39 @@ def test_scoped_context_search_embeds_query_once(monkeypatch):
     assert query_calls == [["RPC"]]
     assert [g["repository_id"] for g in result["groups"]] == ids[:2]
     assert [[r["text"] for r in g["results"]] for g in result["groups"]] == [["RPC 0"], ["RPC 1"]]
+
+
+def test_explicit_symbol_policy():
+    from modern_harness.context_policy import explicit_symbols
+    assert explicit_symbols("Explain A::b, then `find_foo`; ordinary prose A::b") == ["A::b", "find_foo"]
+    assert explicit_symbols("How does this work?") == []
+
+
+def test_reconciliation_catalogue_detects_partial_fragment_loss_and_symbol_lane(monkeypatch):
+    from uuid import uuid4
+    from modern_harness.contracts import SourceMetadata
+    from qdrant_client import models
+    monkeypatch.setenv("EMBED_DIM", "3")
+    query_calls = []
+    def embed(texts, query=False):
+        if query:
+            query_calls.append(texts)
+        return fake_embeddings(texts, query)
+    k = Knowledge(db=QdrantClient(":memory:"), embedder=embed)
+    scope = str(uuid4())
+    metadata = SourceMetadata(repository_id=scope, repository_name="repo", repository_root="/fixture",
+                              relative_path="target.cpp", digest="a"*64)
+    k.replace("target.cpp", [Fragment(source="target.cpp", text="A::b", line=1),
+                             Fragment(source="target.cpp", text="other text", line=2)], metadata)
+    for i in range(8):
+        name = f"noise{i}.cpp"
+        k.replace(name, [Fragment(source=name, text="RPC distractor")],
+                  metadata.model_copy(update={"relative_path": name}))
+    result = k.search_context("RPC A::b", [scope], limit=2)
+    assert query_calls == [["RPC A::b"]]
+    assert result["groups"][0]["results"][0]["text"] == "A::b"
+    points, _ = k.db.scroll(k.collection, scroll_filter=k.source_filter("target.cpp", scope), limit=10)
+    k.db.delete(k.collection, models.PointIdsList(points=[points[0].id]), wait=True)
+    records = {row["source"]: row for row in k.sync_state(scope)["sources"]}
+    assert records["target.cpp"]["fragments"] == 1 and not records["target.cpp"]["consistent"]
+    assert records["noise0.cpp"]["consistent"]

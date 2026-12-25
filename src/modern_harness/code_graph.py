@@ -253,6 +253,52 @@ class Graph:
                 raise ValueError("SCIP graph is stale; rebuild and reimport")
             return [dict(row) for row in db.execute(sql, (*params, limit)).fetchall()]
 
+    def context(self, query, max_chars=3000):
+        """Bounded compiler-index hints for explicit identifiers, one freshness gate.
+
+        SCIP encodings differ across producers; a matching identifier segment
+        is a candidate, not an asserted identity or a call edge.
+        """
+        from .context_policy import explicit_symbols
+        identifiers = explicit_symbols(query)
+        result = {"status": "not_requested", "items": [], "truncated": False}
+        if not identifiers:
+            return result
+        if not self.path.exists():
+            return {**result, "status": "missing"}
+        with open_read(self.path) as db:
+            meta = metadata(db)
+            before = snapshot(self.selection, cache=self.cache)
+            if before != meta["inputs"]:
+                return {**result, "status": "stale"}
+            result["status"] = "current"
+            seen = set()
+            for identifier in identifiers:
+                leaf = identifier.split("::")[-1]
+                matches = db.execute("SELECT DISTINCT symbol,scope FROM occurrence "
+                    "WHERE instr(symbol,?)>0 ORDER BY symbol,scope LIMIT 3", (leaf,)).fetchall()
+                for match in matches:
+                    sym, scope = match["symbol"], match["scope"]
+                    if (sym, scope) in seen:
+                        continue
+                    seen.add((sym, scope))
+                    locations = [dict(row) for row in db.execute(
+                        "SELECT path,line,col,roles FROM occurrence WHERE symbol=? AND scope=? "
+                        "ORDER BY (roles & 1) DESC,path,line,col LIMIT 3", (sym, scope))]
+                    relations = [dict(row) for row in db.execute(
+                        "SELECT DISTINCT * FROM relationship WHERE (symbol=? AND scope=?) OR (target=? AND target_scope=?) "
+                        "ORDER BY symbol,target LIMIT 2", (sym, scope, sym, scope))]
+                    item = {"identifier": identifier, "symbol": sym, "scope": scope,
+                            "locations": locations, "relationships": relations,
+                            "match": "candidate SCIP symbol spelling; verify live"}
+                    if len(json.dumps({**result, "items": [*result["items"], item]}, ensure_ascii=False)) > max_chars - 20:
+                        result["truncated"] = True
+                    else:
+                        result["items"].append(item)
+            if snapshot(self.selection, cache=self.cache) != before:
+                return {"status": "stale", "items": [], "truncated": False}
+        return result
+
     def find(self, query, limit=20):
         if not query.strip() or len(query) > 512:
             raise ValueError("Invalid symbol query")

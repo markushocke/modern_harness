@@ -12,7 +12,8 @@ The Explorer shows actual persisted snapshots, not live files and not chat logs.
 - Source path, stored content hash, indexing time and checkout identity.
 - Hybrid search (RRF score is not confidence), or exact lexical symbol lookup.
 - Explicit note listing and deletion; source removal with confirmation (original
-  files are untouched). Force a reindex to restore an administratively removed source.
+  files are untouched). The next enrolled checkout sync restores eligible tracked sources automatically.
+- Candidate review and session outcomes, including observed verification and injected references; see [consolidation](consolidation.md).
 
 CLI equivalents:
 
@@ -24,6 +25,7 @@ harness knowledge inspect /absolute/source.cpp --repository-id <checkout-id>
 harness knowledge search "RPC transport" --repository-id <checkout-id>
 harness knowledge symbol RuntimeDatabase --repository-id <checkout-id>
 harness knowledge notes --repository-id <checkout-id>
+harness knowledge outcomes --repository-id <checkout-id>
 ```
 
 Omit checkout ID for shared inventory/search/notes; use `legacy` for pre-upgrade
@@ -42,5 +44,4 @@ Current inventory aggregates metadata by scanning the active collection in bound
 Qdrant pages (no embeddings/text loaded for inventory), and paginates results in the API.
 For very large installations a durable source catalogue is a future optimization.
 Knowledge still uses one shared trust domain; scoped search is convenience, not ACL.
-Research ingestion, source evaluation and autonomous knowledge acquisition are not part
-of this milestone.
+Curated research and bounded lifecycle learning are opt-in; see [consolidation](consolidation.md).

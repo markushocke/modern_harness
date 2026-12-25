@@ -128,6 +128,7 @@ class Lifecycle(Strict):
     enabled: bool = False
     learn_on_exit: bool = True
     prepare_serena: bool = True
+    publish_outcomes: bool = False  # independent review credential on trusted host only
     max_learning_calls: int = Field(default=2, ge=1, le=6)
     max_sources_per_call: int = Field(default=6, ge=1, le=12)
     projects: list[ProjectLifecycle] = Field(default_factory=list, max_length=50)

@@ -10,6 +10,8 @@ from modern_harness.knowledge import Knowledge
 from modern_harness.contracts import Fragment, SourceMetadata
 from modern_harness.memory import save_note
 from modern_harness.learning import Candidate, propose
+from modern_harness.outcomes import Outcome, record
+from datetime import datetime, timezone
 from qdrant_client import QdrantClient
 from playwright.sync_api import sync_playwright, expect
 import uvicorn
@@ -23,8 +25,13 @@ for n in ("src/runtime.cpp", "docs/architecture.md", "src/rpc/dispatcher.cpp"):
                     Fragment(source=path,text="struct RuntimeDatabase { int publications; };",line=22)],
               SourceMetadata(repository_id=rid,repository_name="modern_runtime",repository_root="/projects/modern_runtime",relative_path=n,digest="a"*64))
 save_note(rid,"Synthetic project checkpoint")
-propose(k, Candidate(repository_id=rid, kind="fact", claim="<svg onload='alert(1)'> Synthetic lesson",
+candidate = propose(k, Candidate(repository_id=rid, kind="fact", claim="<svg onload='alert(1)'> Synthetic lesson",
     model="manual", evidence=[{"source":"/projects/modern_runtime/src/runtime.cpp","line":1,"digest":"a"*64}]))
+record(Outcome(session_id=uuid.uuid4(), primary=rid, repositories=[rid],
+              completed_at=datetime.now(timezone.utc), state="completed", exit_code=0,
+              changed_sources=1, removed_sources=0, verification="not_run",
+              gateway={"decisions": {"enriched": 2}, "injected_items": 3},
+              candidates=[{"repository_id": rid, "lesson_id": candidate["id"]}]))
 service.Knowledge=lambda:k
 sock=socket.socket()
 sock.bind(("127.0.0.1",0))
@@ -67,6 +74,11 @@ with sync_playwright() as p:
     page.locator("#review-key").fill(os.environ["HARNESS_REVIEW_KEY"])
     page.get_by_role("button",name="Approve",exact=True).click()
     expect(page.locator("#lessons header").first).to_contain_text("APPROVED")
+    page.locator("#tab-outcomes").click()
+    expect(page.locator("#outcomes header").first).to_contain_text("verification: not_run")
+    expect(page.locator("#outcomes-meta")).to_contain_text("2 enriched requests")
+    page.get_by_role("button", name="Inspect lesson").click()
+    expect(page.locator("#outcomes pre").first).to_contain_text("Synthetic lesson")
     page.locator("#tab-notes").click()
     page.get_by_role("button",name="Delete note").click()
     expect(page.locator("#note-count")).to_have_text("0")

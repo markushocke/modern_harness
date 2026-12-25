@@ -18,7 +18,7 @@ from .worker_config import default_config
 from .worker_services import executable, state_dir
 
 
-def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=()):
+def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=(), graph_enabled=False, navigation_enabled=False):
     result = {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
             "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
             "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}",
@@ -26,7 +26,9 @@ def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0
                             "HARNESS_TASK_CONTEXT": "1" if task_context else "0",
                             "HARNESS_LEARNING": "1" if learning else "0",
                             "HARNESS_REFRESH_INTERVAL": str(refresh_interval),
-                            "HARNESS_PUBLIC_RESEARCH": "1" if public_research else "0"}}
+                            "HARNESS_PUBLIC_RESEARCH": "1" if public_research else "0",
+                            "HARNESS_CODE_GRAPH": "1" if graph_enabled else "0",
+                            "HARNESS_NAVIGATION": "1" if navigation_enabled else "0"}}
     if checkpoint:
         result["environment"]["HARNESS_CHECKPOINT_ID"] = "{env:HARNESS_CHECKPOINT_ID}"
         result["environment"]["HARNESS_LEARN_CHECKPOINT"] = "1" if learn_checkpoint else "0"
@@ -68,7 +70,9 @@ def merged_config(base, cfg, session=None, *, checkpoint=False):
     topic_ids = [t.id for t in life.research.topics] if life.research else []
     servers["harness_knowledge"] = local_mcp(cfg.server.knowledge, cfg.intelligence.task_context,
                                            cfg.intelligence.learning, cfg.intelligence.refresh_interval_seconds,
-                                           cfg.intelligence.public_research, checkpoint, life.learn_on_exit, topic_ids)
+                                           cfg.intelligence.public_research, checkpoint, life.learn_on_exit, topic_ids,
+                                           graph_enabled=cfg.intelligence.code_graph,
+                                           navigation_enabled=cfg.intelligence.semantic_navigation is not None)
     from .intelligence import MCP_NAME, navigation_config
     servers.pop(MCP_NAME, None)
     if cfg.intelligence.semantic_navigation is not None:
@@ -265,7 +269,7 @@ def runtime_env(*, with_key=False):
     return {name: value for name, value in os.environ.items() if name in names}
 
 
-def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=False, checkpoint_id=None):
+def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=False, checkpoint_id=None, audit_callback=None):
     if refresh_only and (check or lan):
         raise ValueError("Refresh-only is a distinct launch mode")
     selection = validate_launch(cfg, config_path, project)
@@ -284,7 +288,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
     from .gateway_session import model_session
     with (tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp,
           model_session(cfg, selection, managed_cache(), enabled=not refresh_only,
-                        checkpoint_id=checkpoint_id if not check else None) as model_key):
+                        checkpoint_id=checkpoint_id if not check else None, audit_callback=audit_callback) as model_key):
         config_dir = Path(temp)
         from .intelligence import prepare_session
         intelligence_path = prepare_session(cfg.intelligence, selection, config_dir, managed_cache())
@@ -305,7 +309,9 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                    HARNESS_TASK_CONTEXT="1" if cfg.intelligence.task_context else "0",
                    HARNESS_LEARNING="1" if cfg.intelligence.learning else "0",
                    HARNESS_REFRESH_INTERVAL=str(cfg.intelligence.refresh_interval_seconds),
-                   HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0")
+                   HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0",
+                   HARNESS_CODE_GRAPH="1" if cfg.intelligence.code_graph else "0",
+                   HARNESS_NAVIGATION="1" if cfg.intelligence.semantic_navigation is not None else "0")
         if cfg.deployment_host:
             from .credentials import FILES, key_path
             env["HARNESS_PRIVATE_FILE_PROBES"] = json.dumps([str(key_path(n)) for n in FILES

@@ -41,6 +41,7 @@ def test_scip_import_scopes_and_invalidation(tmp_path):
     assert len(graph.find("local")) == 2
     assert graph.locations("local 0", "b.cpp")[0]["path"] == "b.cpp"
     assert graph.relationships("scip-cpp pkg foo.")[0]["flags"] == "implementation"
+    assert graph.context("Inspect `foo`")["items"][0]["locations"]
     data["documents"][1]["relativePath"] = "../outside.cpp"
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError):
@@ -48,6 +49,7 @@ def test_scip_import_scopes_and_invalidation(tmp_path):
     assert graph.status()["status"] == "current"
     (root / "a.cpp").write_text("int changed;")
     assert graph.status()["status"] == "stale"
+    assert graph.context("Inspect `foo`") == {"status": "stale", "items": [], "truncated": False}
     with pytest.raises(ValueError, match="stale"):
         graph.find("foo")
 

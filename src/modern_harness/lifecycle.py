@@ -51,7 +51,7 @@ class Report:
         self.path = folder / (self.id + ".json")
         self.latest = folder / ("latest-" + selected_id(selection) + ".json")
         self.data = {"schema": 1, "id": self.id, "workspace": selection.primary,
-                     "started_at": now(), "state": "running", "stages": {}}
+                     "started_at": now(), "state": "running", "selection_id": selected_id(selection), "stages": {}}
         self.save()
 
     def save(self):
@@ -97,6 +97,69 @@ def latest_report(selection, folder=None):
     if not isinstance(value, str) or uuid.UUID(hex=value).hex != value:
         raise ValueError("Invalid lifecycle report id")
     return json.loads((folder / (value + ".json")).read_text())
+
+
+def history(selection, folder=None, limit=25):
+    from .outcomes import Outcome, summarize
+    if not 1 <= limit <= 100:
+        raise ValueError("History limit must be 1..100")
+    folder = Path(folder or state_dir() / "lifecycle")
+    entries = []
+    # Reports are in host-owned service state, not the agent cache.
+    paths = sorted(folder.glob("[0-9a-f]" * 32 + ".json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in paths[:1000]:
+        if path.is_symlink() or path.stat().st_size > 512_000:
+            continue
+        data = json.loads(path.read_text())
+        if data.get("selection_id") != selected_id(selection) or "outcome" not in data:
+            continue
+        entries.append(Outcome.model_validate(data["outcome"]))
+        if len(entries) >= limit:
+            break
+    return {"summary": summarize(entries), "items": [x.model_dump(mode="json") for x in entries],
+            "note": "Up to 1000 recent local reports examined; verified tests apply to the observed snapshot only."}
+
+
+def publish_outcome(cfg, outcome):
+    import httpx
+    from .credentials import load_key
+    load_key("HARNESS_REVIEW_KEY")
+    review = os.environ["HARNESS_REVIEW_KEY"]
+    api = os.environ["HARNESS_API_KEY"]
+    if review == api:
+        raise ValueError("Independent review key required for outcome publication")
+    with httpx.Client(timeout=15, trust_env=False, follow_redirects=False) as http:
+        r = http.post(cfg.server.knowledge + "/intelligence/outcomes", headers={
+            "Authorization": "Bearer " + api, "X-Harness-Review-Key": review}, json=outcome.model_dump(mode="json"))
+        r.raise_for_status()
+        return r.json()
+
+
+def retry_outcomes(cfg, selection, folder, *, limit=3):
+    """Retry only previously opted-in failed/interrupted publication attempts."""
+    from .outcomes import Outcome
+    attempts = failed = 0
+    paths = sorted(folder.glob("[0-9a-f]" * 32 + ".json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    for path in paths[:1000]:
+        if attempts >= limit:
+            break
+        if path.is_symlink() or path.stat().st_size > 512_000:
+            continue
+        data = json.loads(path.read_text())
+        previous = data.get("stages", {}).get("publish_outcome", {})
+        if (data.get("selection_id") != selected_id(selection) or "outcome" not in data
+                or previous.get("status") not in ("failed", "running")):
+            continue
+        attempts += 1
+        try:
+            result = publish_outcome(cfg, Outcome.model_validate(data["outcome"]))
+            previous.update(status="ok", result=result, completed_at=now())
+            previous.pop("error", None)
+        except Exception as exc:
+            failed += 1
+            previous.update(status="failed", error=type(exc).__name__, completed_at=now())
+        atomic_json(path, data)
+    return {"attempted": attempts, "failed": failed}
 
 
 def source_fingerprints(selection):
@@ -222,10 +285,46 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
     profile = settings.for_root(selection.cwd)
     report = Report(selection, folder)
     exit_code = 1
+    repositories = {}
+    def repository_ids():
+        from .repository import identity
+        return {c.name: identity(c.root, managed_cache() / "index.json")["repository_id"] for c in selection.checkouts}
+
+    def audit_callback(audit):
+        report.data["gateway_audit"] = audit
+        report.save()
+
+    def finish(code, *, interrupted=False, failed=False):
+        report.finish(code, interrupted=interrupted)
+        if failed:
+            report.data["state"] = "failed"
+            report.save()
+        # A report is already durable even when aggregation/publication fails.
+        def summarize_session():
+            from .outcomes import from_lifecycle
+            if not repositories or repository_ids() != repositories:
+                raise ValueError("Workspace identities changed during session; no outcome attribution")
+            snapshot_hash = None
+            if report.data["stages"].get("verification", {}).get("result", {}).get("verified"):
+                try:
+                    snapshot_hash = snapshot(selection, cache=managed_cache())["snapshot"]
+                except (ValueError, OSError):
+                    pass  # retain the observed outcome, but do not claim verification
+            outcome = from_lifecycle(report.data, repositories, final_snapshot=snapshot_hash)
+            report.data["outcome"] = outcome.model_dump(mode="json")
+            report.save()
+            return {"verification": outcome.verification, "candidate_references": len(outcome.candidates)}
+        recorded = report.stage("outcome", summarize_session)
+        if settings.publish_outcomes and recorded is not None and not interrupted and not failed:
+            from .outcomes import Outcome
+            report.stage("publish_outcome", lambda: publish_outcome(cfg, Outcome.model_validate(report.data["outcome"])))
     try:
         validate_launch(cfg, config_path, selection, require_key=False)
         if start_services is not None:
             start_services()
+        repositories = repository_ids()
+        if settings.publish_outcomes:
+            report.stage("retry_outcomes", lambda: retry_outcomes(cfg, selection, folder))
         if cfg.intelligence.semantic_navigation:
             if report.stage("semantic_navigation", lambda: prepare_navigation(cfg, selection)) is None:
                 cfg.intelligence.semantic_navigation = None
@@ -254,7 +353,9 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         # Existing launch invokes the startup refresh (including LAN preflight).
         report.data["stages"]["agent"] = {"status": "running", "started_at": now()}
         report.save()
-        exit_code = launch(cfg, config_path, selection, lan=lan, checkpoint_id=report.id if (settings.learn_on_exit or (settings.research and settings.research.topics)) else None)
+        exit_code = launch(cfg, config_path, selection, lan=lan,
+                           checkpoint_id=report.id if (settings.learn_on_exit or (settings.research and settings.research.topics)) else None,
+                           audit_callback=audit_callback)
         report.data["stages"]["agent"].update(status="ok" if exit_code == 0 else "exited",
                                                exit_code=exit_code, completed_at=now())
         report.save()
@@ -302,7 +403,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         if not changed and not hints and not build_inputs_changed:
             for name in ("verification", "final_index", "graph_refresh", "learning"):
                 report.skip(name, "No eligible tracked source changes or task checkpoints")
-            report.finish(exit_code)
+            finish(exit_code)
             return exit_code
 
         # The primary profile is the integration gate; also verify changed
@@ -324,7 +425,9 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
                         item = verify(cfg, config_path, scope, spec)
                         reports.append({"repository": scope.primary, "verified": item["verified"],
                             "report_file": item["report_file"], "junit": item["execution"]["junit"],
-                            "inputs_unchanged": item["inputs_unchanged"]})
+                            "inputs_unchanged": item["inputs_unchanged"],
+                            "snapshot": item.get("input_after", {}).get("snapshot"),
+                            "spec_sha256": item.get("spec_sha256")})
                     except Exception as exc:
                         reports.append({"repository": scope.primary, "verified": False,
                             "inputs_unchanged": False, "error": type(exc).__name__})
@@ -363,18 +466,18 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
             for name, paths in hints.items():
                 learning_sources.setdefault(name, {"changed": paths, "removed": 0})
             report.stage("learning", lambda: learn_changed(cfg, selection, learning_sources))
-        report.finish(exit_code)
+        finish(exit_code)
         return exit_code
     except KeyboardInterrupt:
         for stage in report.data["stages"].values():
             if stage["status"] == "running":
                 stage.update(status="interrupted", completed_at=now())
-        report.finish(130, interrupted=True)
+        finish(130, interrupted=True)
         return 130
     except Exception as exc:
         for stage in report.data["stages"].values():
             if stage["status"] == "running":
                 stage.update(status="failed", error=type(exc).__name__, completed_at=now())
         report.data["error"] = type(exc).__name__
-        report.finish(1)
+        finish(1, failed=True)
         raise

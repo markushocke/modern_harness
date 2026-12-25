@@ -64,3 +64,8 @@ output = 8192
 # primary = "app"
 # write = ["app", "library"]
 # read = ["dependency"]
+
+# Optional existing one-command knowledge lifecycle (approved checkouts only):
+# [intelligence.lifecycle]
+# enabled = true
+# publish_outcomes = true # requires independent review key on the trusted host

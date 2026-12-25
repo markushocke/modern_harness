@@ -11,6 +11,7 @@ import os
 import secrets
 import time
 from dataclasses import dataclass, field
+from collections import Counter as Counts
 
 import anyio
 import httpx
@@ -19,6 +20,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from prometheus_client import CollectorRegistry, Counter, Histogram, make_asgi_app
 from starlette.requests import ClientDisconnect
 
+from .outcomes import GatewayAudit, LessonRef
 from .gateway_context import CHAT_FIELDS, LOCAL_EXTENSIONS, EMBED_FIELDS, Scope, TurnCache, enrich
 
 SESSION_TTL = 24 * 3600
@@ -30,13 +32,40 @@ SESSION_PATH = "/internal/intelligence/session"
 DEFAULT_MODELS = "coding,coding-dense,coding-fast"
 
 
-@dataclass(frozen=True)
+@dataclass
 class Session:
     scope: Scope
     expires: float
     cache: TurnCache = field(default_factory=TurnCache)
     last_context: dict = field(default_factory=dict)
     research_requests: list[str] = field(default_factory=list)
+    decisions: Counts = field(default_factory=Counts)
+    injected_items: int = 0
+    completed_2xx: int = 0
+    transport_failures: int = 0
+    lessons: set = field(default_factory=set)
+    lessons_truncated: bool = False
+
+    def observe(self, outcome, references):
+        self.decisions[outcome] += 1
+        self.injected_items += len(references)
+        for ref in references:
+            if ref.get("kind") == "approved_lesson":
+                pair = (ref["repository_id"], ref["lesson_id"])
+                if pair in self.lessons:
+                    continue
+                if len(self.lessons) >= 128:
+                    self.lessons_truncated = True
+                    continue
+                self.lessons.add(pair)
+
+    def audit(self):
+        return GatewayAudit(decisions=dict(self.decisions), injected_items=self.injected_items,
+                            completed_2xx=self.completed_2xx, transport_failures=self.transport_failures,
+                            lesson_references=tuple(LessonRef(repository_id=rid, lesson_id=i)
+                                                    for rid, i in sorted(self.lessons)),
+                            lesson_references_truncated=self.lessons_truncated)
+
 
 
 def _hash(value):
@@ -260,6 +289,13 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             return error(403, "Scoped session credential required", "forbidden")
         return JSONResponse({"topics": session.research_requests}, headers={"Cache-Control": "no-store"})
 
+    @app.get(SESSION_PATH + "/audit")
+    async def session_audit(request: Request):
+        ok, session = authorized(request)
+        if not ok or session is None:
+            return error(403, "Scoped session credential required", "forbidden")
+        return JSONResponse(session.audit().model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
     async def forward(request, path):
         ok, session = authorized(request)
         scope = session.scope if session else None
@@ -299,6 +335,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                                                             session.cache, session.research_requests)
                 count = len(references)
                 session.last_context.update(outcome=outcome, items=count, references=references)
+                session.observe(outcome, references)
             # Ordinary key is deliberately raw: internal learning/model
             # benchmarks and unregistered clients cannot recursively augment.
             decisions.labels(outcome).inc()
@@ -310,14 +347,20 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 return (upstream_response, outcome, count)
             except httpx.TimeoutException:
                 responses.labels("timeout").inc()
+                if session:
+                    session.transport_failures += 1
                 return error(504, "Inference gateway timed out", "upstream_timeout")
             except httpx.HTTPError:
                 responses.labels("unavailable").inc()
+                if session:
+                    session.transport_failures += 1
                 return error(502, "Inference gateway unavailable", "upstream_unavailable")
 
         prepared = await prepare_until_disconnect(request, prepare)
         if prepared is None:
             responses.labels("client_disconnected").inc()
+            if session:
+                session.transport_failures += 1
             return Response(status_code=499)
         if isinstance(prepared, Response):
             return prepared
@@ -337,6 +380,11 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 completed = True
             finally:
                 responses.labels(f"http_{upstream_response.status_code // 100}xx" if completed else "stream_interrupted").inc()
+                if session and request.method == "POST":
+                    if completed and 200 <= upstream_response.status_code < 300:
+                        session.completed_2xx += 1
+                    else:
+                        session.transport_failures += 1
                 await close_upstream(upstream_response)
 
         return OwnedStream(upstream_response, chunks(), status_code=upstream_response.status_code,

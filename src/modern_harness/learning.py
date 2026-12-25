@@ -108,6 +108,14 @@ def inventory(knowledge, repository_id=None, offset=0, limit=30):
         return {"total": total, "offset": offset, "items": [materialize(knowledge, db, row) for row in rows]}
 
 
+def get(knowledge, lesson_id):
+    with KNOWLEDGE_LOCK, memory_db() as db:
+        table(db)
+        row = db.execute("SELECT id,collection,record,status,created_at,reviewed_at FROM lessons WHERE id=?",
+                         (lesson_id,)).fetchone()
+        return materialize(knowledge, db, row) if row else None
+
+
 def review(knowledge, lesson_id, decision):
     # Return explicit transition results; a stale transition must commit even when approval is refused.
     with KNOWLEDGE_LOCK, memory_db() as db:
@@ -126,14 +134,26 @@ def review(knowledge, lesson_id, decision):
         return item
 
 
-def approved(knowledge, repository_id, query="", limit=10):
+def approved(knowledge, repository_id, query="", limit=10, *, ranked=False):
     """Only operator-approved, currently evidence-bound claims in this checkout."""
     with KNOWLEDGE_LOCK, memory_db() as db:
         table(db)
-        # Bound freshness checks; query text is a literal substring, not SQL syntax.
-        rows = db.execute("SELECT id,collection,record,status,created_at,reviewed_at FROM lessons "
-                          "WHERE repository_id=? AND status='approved' AND instr(lower(record),lower(?))>0 "
-                          "ORDER BY id DESC LIMIT 100", (repository_id, query)).fetchall()
+        # Retrieval uses literal claim terms, not SQL syntax. Search historical
+        # candidates before the bounded freshness check, not just the latest N.
+        if ranked:
+            from .context_policy import terms
+            words = sorted(terms(query), key=lambda word: (-len(word), word))[:16]
+            if not words:
+                return {"items": [], "scope": repository_id, "examined_at_most": 100}
+            score = " + ".join("CASE WHEN instr(lower(json_extract(record,'$.claim')),?)>0 THEN 1 ELSE 0 END" for _ in words)
+            rows = db.execute("SELECT id,collection,record,status,created_at,reviewed_at FROM lessons "
+                "WHERE repository_id=? AND status='approved' AND (" + score + ")>0 "
+                "ORDER BY (" + score + ") DESC,id DESC LIMIT 100",
+                (repository_id, *words, *words)).fetchall()
+        else:
+            rows = db.execute("SELECT id,collection,record,status,created_at,reviewed_at FROM lessons "
+                              "WHERE repository_id=? AND status='approved' AND instr(lower(record),lower(?))>0 "
+                              "ORDER BY id DESC LIMIT 100", (repository_id, query)).fetchall()
         items = []
         for row in rows:
             item = materialize(knowledge, db, row)

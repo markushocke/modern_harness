@@ -32,6 +32,7 @@
         <button id="tab-search" aria-pressed="false">Search</button>
         <button id="tab-notes" aria-pressed="false">Notes</button>
         <button id="tab-lessons" aria-pressed="false">Lessons</button>
+        <button id="tab-outcomes" aria-pressed="false">Session outcomes</button>
       </nav>
       <section id="sources-view" class="columns">
         <article class="panel list-panel">
@@ -63,6 +64,13 @@
         <div class="toolbar"><label for="review-key">Operator review key</label><input id="review-key" type="password" autocomplete="off" placeholder="Required for approval or rejection"></div>
         <p id="lessons-meta"></p><div id="lessons"></div>
         <div class="pagination"><button id="lessons-prev">Previous</button><span id="lessons-page"></span><button id="lessons-next">Next</button></div>
+      </section>
+      <section id="outcomes-view" class="panel" hidden>
+        <h2>Session outcomes</h2>
+        <p>Host-recorded events, not model self-reports. Injected lessons are not proof of model use or correctness. Verification covers only enrolled checks and the observed snapshot.</p>
+        <p id="outcomes-meta"></p>
+        <div id="outcomes"></div>
+        <div class="pagination"><button id="outcomes-prev">Previous</button><span id="outcomes-page"></span><button id="outcomes-next">Next</button></div>
       </section>
     </section>
   </main>

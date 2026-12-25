@@ -122,6 +122,13 @@ def sources(repository_id: str | None = None, offset: int = Query(0, ge=0),
     return {"total": len(rows), "offset": offset, "items": rows[offset:offset+limit]}
 
 
+@app.get("/knowledge/sync-state", dependencies=[Depends(authorize)])
+def sync_state(repository_id: str = Query(..., pattern=r"^[a-f0-9-]{36}$")):
+    try:
+        return Knowledge().sync_state(repository_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
 @app.get("/knowledge/statistics", dependencies=[Depends(authorize)])
 def statistics(repository_id: str | None = None):
     knowledge = Knowledge()
@@ -176,10 +183,31 @@ def authorize_review(x_harness_review_key: str = Header(default="")):
     if not hmac.compare_digest(x_harness_review_key, review_key):
         raise HTTPException(403, "Independent operator review key required")
 
+from . import outcomes
+
+@app.post("/intelligence/outcomes", dependencies=[Depends(authorize), Depends(authorize_review)])
+def record_outcome(body: outcomes.Outcome):
+    try:
+        return outcomes.record(body)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+@app.get("/intelligence/outcomes", dependencies=[Depends(authorize)])
+def session_outcomes(repository_id: str | None = None, offset: int = Query(0, ge=0),
+                     limit: int = Query(25, ge=1, le=50)):
+    return outcomes.inventory(repository_id, offset, limit)
+
 @app.get("/learning/approved", dependencies=[Depends(authorize)])
 def approved_lessons(repository_id: str = Query(..., pattern=r"^[a-f0-9-]{36}$"),
-                     query: str = Query("", max_length=512), limit: int = Query(10, ge=1, le=20)):
-    return learning.approved(Knowledge(), repository_id, query, limit)
+                     query: str = Query("", max_length=8000), limit: int = Query(10, ge=1, le=20), ranked: bool = False):
+    return learning.approved(Knowledge(), repository_id, query, limit, ranked=ranked)
+
+@app.get("/learning/candidates/{lesson_id}", dependencies=[Depends(authorize)])
+def get_candidate(lesson_id: int):
+    result = learning.get(Knowledge(), lesson_id)
+    if result is None:
+        raise HTTPException(404, "Candidate not found")
+    return result
 
 @app.post("/learning/candidates/{lesson_id}/review", dependencies=[Depends(authorize), Depends(authorize_review)])
 def review_candidate(lesson_id: int, body: learning.Review):

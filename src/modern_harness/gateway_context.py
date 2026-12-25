@@ -16,6 +16,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contracts import PUBLIC_RESEARCH_ID
+from .context_policy import validate_groups, interleave, ranked_lessons
 
 # Provider routing overrides and unknown top-level extensions are not a
 # generic reverse proxy API. Known local inference options pass unchanged;
@@ -194,27 +195,10 @@ def _hit(row, rid, public=False):
             "digest": digest, "text": text}
 
 
-def _terms(text):
-    return set(re.findall(r"[^\W\d_][\w:]{3,}", text.casefold()))
-
-
 def _lessons(data, rid, query):
-    if not isinstance(data, dict) or data.get("scope") != rid or not isinstance(data.get("items"), list):
-        raise ValueError("Invalid lesson scope")
-    terms = _terms(query)
-    matches = []
-    for row in data["items"][:10]:
-        if not isinstance(row, dict) or row.get("repository_id") != rid:
-            raise ValueError("Lesson outside registered scope")
-        claim, lesson_id = row.get("claim"), row.get("id")
-        if row.get("status") != "approved" or type(lesson_id) is not int or not isinstance(claim, str):
-            continue
-        overlap = len(terms & _terms(claim))
-        if overlap:
-            matches.append((overlap, {"kind": "approved_lesson", "repository_id": rid,
-                                      "lesson_id": lesson_id, "text": claim}))
-    matches.sort(key=lambda result: -result[0])
-    return [row for _, row in matches[:2]]
+    return [{"kind": "approved_lesson", "repository_id": rid,
+             "lesson_id": row["id"], "text": row["claim"]}
+            for row in ranked_lessons(data, rid, query)]
 
 
 async def retrieve(http, scope, query):
@@ -224,20 +208,14 @@ async def retrieve(http, scope, query):
         response = await http.post("/knowledge/context-search", json={
             "repository_ids": requested, "query": query, "limit": 3})
         response.raise_for_status()
-        data = response.json()
-        if not isinstance(data, dict) or not isinstance(data.get("groups"), list) or len(data["groups"]) != len(requested):
-            raise ValueError("Invalid knowledge groups")
-        groups = []
-        for rid, group in zip(requested, data["groups"], strict=True):
-            if (not isinstance(group, dict) or group.get("repository_id") != rid
-                    or not isinstance(group.get("results"), list) or len(group["results"]) > 3):
-                raise ValueError("Invalid knowledge group scope or size")
-            groups.append([hit for row in group["results"]
-                           if (hit := _hit(row, rid, rid == PUBLIC_RESEARCH_ID)) is not None])
-        return groups
+        groups = validate_groups(response.json(), requested, 3)
+        return [[hit for row in rows
+                 if (hit := _hit(row, rid, rid == PUBLIC_RESEARCH_ID)) is not None]
+                for rid, rows in zip(requested, groups, strict=True)]
+
 
     async def lessons(rid):
-        response = await http.get("/learning/approved", params={"repository_id": rid, "limit": 10})
+        response = await http.get("/learning/approved", params={"repository_id": rid, "query": query, "ranked": True, "limit": 20})
         response.raise_for_status()
         return _lessons(response.json(), rid, query)
 
@@ -249,7 +227,7 @@ async def retrieve(http, scope, query):
             for rid in ids:
                 groups.append(await lessons(rid))
     # Primary first, then round-robin within independent rankings.
-    return [group[rank] for rank in range(3) for group in groups if rank < len(group)]
+    return list(interleave(groups))
 
 
 def _inject(body, raw, pos, block, budget):

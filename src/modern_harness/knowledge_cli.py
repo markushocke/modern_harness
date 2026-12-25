@@ -17,6 +17,10 @@ def configure(parser):
     lessons.add_argument("--repository-id")
     lessons.add_argument("--offset", type=int, default=0)
     lessons.add_argument("--limit", type=int, default=30)
+    outcomes = sub.add_parser("outcomes", help="Inspect trusted host-observed session reports")
+    outcomes.add_argument("--repository-id")
+    outcomes.add_argument("--offset", type=int, default=0)
+    outcomes.add_argument("--limit", type=int, default=25)
     for name in ("stats", "repositories", "sources", "notes", "inspect", "search", "symbol"):
         p = sub.add_parser(name)
         p.add_argument("--repository-id", help="Checkout ID from repositories; 'legacy' for unscoped sources")
@@ -48,6 +52,8 @@ def run(args):
                 raise ValueError("Review key required")
             data = request(http, "POST", f"/learning/candidates/{args.id}/review",
                            json={"decision": args.decision}, headers={"X-Harness-Review-Key": review_key})
+        elif cmd == "outcomes":
+            data = request(http, "GET", "/intelligence/outcomes", params={**params, "offset": args.offset, "limit": args.limit})
         elif cmd == "lessons":
             data = request(http, "GET", "/learning/candidates", params={
                 **params, "offset": args.offset, "limit": args.limit})

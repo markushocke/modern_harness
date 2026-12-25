@@ -9,6 +9,8 @@ from qdrant_client import QdrantClient, models
 from prometheus_client import Counter, Histogram
 from .contracts import Fragment, SourceMetadata
 from .lexical import symbols
+from .context_policy import explicit_symbols
+from .contracts import PUBLIC_RESEARCH_ID
 
 LOCK = threading.RLock()
 OPERATIONS = Counter("harness_knowledge_operations_total", "Knowledge operations", ["operation", "outcome"])
@@ -43,7 +45,7 @@ class Knowledge:
 
     def _embed(self, texts, query=False):
         url = os.environ["EMBED_URL"].rstrip("/") + "/hybrid-embeddings"
-        with httpx.Client(timeout=180) as client:
+        with httpx.Client(timeout=180, trust_env=False, follow_redirects=False) as client:
             response = client.post(url, json={"model": self.model, "input": texts, "query": query})
             response.raise_for_status()
             return response.json()["data"]
@@ -84,7 +86,7 @@ class Knowledge:
                     for f, vector in zip(group, self.vectors([f.text for f in group]), strict=True):
                         if f.source != source:
                             raise ValueError("Source mismatch")
-                        payload = {**f.model_dump(), **stored}
+                        payload = {**f.model_dump(), **stored, "expected_fragments": len(fragments)}
                         payload["symbols"] = symbols(f.text)
                         location = f"{source}:{f.line}:{f.offset}"
                         point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{repo}:{location}" if metadata else location))
@@ -138,8 +140,28 @@ class Knowledge:
             try:
                 self.ensure()
                 vector = self.vectors([query], query=True)[0]
-                groups = [{"repository_id": str(rid), "results": self._search_vector(vector, limit, repository_id=str(rid))}
-                          for rid in scope.repository_ids]
+                exact = explicit_symbols(query)
+                groups = []
+                for rid in map(str, scope.repository_ids):
+                    hits = self._search_vector(vector, limit, repository_id=rid)
+                    # Explicit C++ qualified/backtick identifiers get a bounded
+                    # lexical retrieval lane. Not semantic compiler resolution.
+                    if exact and rid != PUBLIC_RESEARCH_ID:
+                        lexical = []
+                        for symbol in exact:
+                            lexical.extend(self.search_symbol(symbol, limit=2, repository_id=rid))
+                        seen = set()
+                        ordered = []
+                        # Reserve room for hybrid evidence; a symbol mention
+                        # alone is not proof of relevance or a definition.
+                        for row in lexical[:max(1, limit // 2)] + hits + lexical:
+                            key = (row.get("source"), row.get("line"), row.get("offset", 0))
+                            if key not in seen:
+                                seen.add(key)
+                                ordered.append(row)
+                        hits = ordered[:limit]
+                    groups.append({"repository_id": rid, "results": hits})
+
             except Exception:
                 OPERATIONS.labels("context_search", "error").inc()
                 raise
@@ -190,6 +212,28 @@ class Knowledge:
                 })
                 item["fragments"] += 1
             return sorted(sources.values(), key=lambda s: (s["repository_name"], s["relative_path"], s["repository_id"]))
+
+    def sync_state(self, repository_id):
+        """Compact scoped fingerprints, without loading source content or embedding."""
+        with LOCK:
+            self.ensure()
+            sources = {}
+            for point in self._scroll(self.source_filter(repository_id=repository_id),
+                                      ["source", "digest", "expected_fragments"]):
+                payload = point.payload or {}
+                source = payload.get("source")
+                if not source:
+                    continue
+                count = payload.get("expected_fragments")
+                row = sources.setdefault(source, {"source": source, "digest": payload.get("digest"),
+                                                   "fragments": 0, "expected": count, "consistent": True})
+                row["fragments"] += 1
+                row["consistent"] &= row["digest"] == payload.get("digest") and row["expected"] == count
+                if len(sources) > 50_000:
+                    raise ValueError("Scope exceeds synchronization catalogue limit")
+            for row in sources.values():
+                row["consistent"] &= row["expected"] is None or row["expected"] == row["fragments"]
+            return {"collection": self.collection, "repository_id": repository_id, "sources": list(sources.values())}
 
     def inspect_source(self, source, repository_id, offset=0, limit=100):
         """Return persisted fragments in source order (not a live filesystem read)."""

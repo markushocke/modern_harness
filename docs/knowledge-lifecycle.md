@@ -57,7 +57,7 @@ the existing opt-in indexing at agent startup.
 5. Capture bounded raw hashes of eligible tracked writable sources. OpenCode
    launches in nono as before; initial indexing stays inside nono. Its
    `harness_knowledge.prepare_task` tool combines bounded cross-checkout code
-   context, recent current reviewed lessons and already imported public
+   context, relevant current reviewed lessons and already imported public
    documents. OpenCode can also use Serena/SCIP, lexical or hybrid lookup.
 6. `checkpoint_task` queues only repository-relative eligible tracked file
    paths, including for analysis-only tasks. No chat history, execution
@@ -77,7 +77,7 @@ the existing opt-in indexing at agent startup.
    yield source-grounded pending lessons, but ambiguous/changed verification
    inputs block extraction. Exact duplicate active/rejected candidates are
    not repeatedly inserted; stale records are never silently re-approved.
-9. Review candidates in Knowledge Explorer using your independent review key.
+9. The host records an observed session outcome locally; optionally publish it to Explorer using the independent review key (see [consolidation](consolidation.md)). Review candidates in Knowledge Explorer using your independent review key.
    Only currently evidence-bound **approved** lessons are returned to later tasks.
 
 If no eligible changes or checkpoints exist, skip the expensive end-of-session

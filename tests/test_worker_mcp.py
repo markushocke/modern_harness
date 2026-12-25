@@ -17,6 +17,30 @@ def git_repo(path):
     return path
 
 
+def sync_fixture(requests):
+    stored = {}
+    def handler(request):
+        assert request.headers["Authorization"] == "Bearer test-key"
+        if request.url.path == "/knowledge/info":
+            return httpx.Response(200, json={"collection": "test"})
+        if request.url.path == "/knowledge/sync-state":
+            rid = request.url.params["repository_id"]
+            return httpx.Response(200, json={"collection": "test", "repository_id": rid,
+                                             "sources": list(stored.get(rid, {}).values())})
+        body = json.loads(request.content)
+        requests.append((request.url.path, body))
+        if request.url.path == "/knowledge/source":
+            rid = body["metadata"]["repository_id"]
+            scope = stored.setdefault(rid, {})
+            if body["fragments"]:
+                scope[body["source"]] = {"source": body["source"], "digest": body["metadata"]["digest"],
+                                         "fragments": len(body["fragments"]), "consistent": True}
+            else:
+                scope.pop(body["source"], None)
+        return httpx.Response(200, json={"id": 7})
+    return handler, stored
+
+
 def test_worker_incremental_and_separate_repositories(tmp_path):
     a = git_repo(tmp_path / "a")
     b = git_repo(tmp_path / "b")
@@ -24,14 +48,7 @@ def test_worker_incremental_and_separate_repositories(tmp_path):
     sub.mkdir()
     requests = []
 
-    def handler(request):
-        assert request.headers["Authorization"] == "Bearer test-key"
-        if request.url.path == "/knowledge/info":
-            return httpx.Response(200, json={"collection": "test"})
-        body = json.loads(request.content)
-        requests.append((request.url.path, body))
-        return httpx.Response(200, json={"id": 7})
-
+    handler, stored = sync_fixture(requests)
     transport = httpx.MockTransport(handler)
     state = tmp_path / "state.json"
     worker = WorkerKnowledge(sub, "http://nas:8001", "test-key", state=state, transport=transport)
@@ -81,11 +98,7 @@ def test_worker_requires_git_repository(tmp_path):
 def test_unchanged_sources_do_not_reparse_and_renamed_sources_removed(tmp_path, monkeypatch):
     root = git_repo(tmp_path / "repo")
     requests = []
-    def handler(request):
-        if request.url.path == "/knowledge/info":
-            return httpx.Response(200, json={"collection": "test"})
-        requests.append(json.loads(request.content))
-        return httpx.Response(200, json={})
+    handler, stored = sync_fixture(requests)
     worker = WorkerKnowledge(root, "http://nas:8001", "test-key", state=tmp_path / "state.json",
                              transport=httpx.MockTransport(handler))
     worker.index()
@@ -97,15 +110,17 @@ def test_unchanged_sources_do_not_reparse_and_renamed_sources_removed(tmp_path, 
     subprocess.run(["git", "-C", str(root), "mv", "status.md", "renamed.md"], check=True)
     result = worker.index()
     assert result["changed"] == 1 and result["removed"] == 1
-    assert requests[-1]["source"].endswith("status.md") and requests[-1]["fragments"] == []
+    assert requests[-1][1]["source"].endswith("status.md") and requests[-1][1]["fragments"] == []
 
 
 def test_task_context_opt_in_and_budget(tmp_path):
     root = git_repo(tmp_path / "repo")
     def handler(request):
-        return httpx.Response(200, json=[
-            {"source": f"/repo/{i}.cpp", "line": 1, "digest": "a" * 64, "text": "x" * 1400}
-            for i in range(3)])
+        assert request.url.path == "/knowledge/context-search"
+        rid = json.loads(request.content)["repository_ids"][0]
+        return httpx.Response(200, json={"groups": [{"repository_id": rid, "results": [
+            {"repository_id": rid, "source": f"/repo/{i}.cpp", "line": 1, "digest": "a" * 64, "text": "x" * 1400}
+            for i in range(3)]}]})
     worker = WorkerKnowledge(root, "http://nas:8001", "test-key", state=tmp_path / "state.json",
                              transport=httpx.MockTransport(handler))
     context = worker.task_context("example", 2000)
@@ -114,3 +129,63 @@ def test_task_context_opt_in_and_budget(tmp_path):
     assert context["items"][0]["repository_id"] == worker.scope()
     assert {t.name for t in asyncio.run(build_mcp(worker).list_tools())} == TOOLS
     assert {t.name for t in asyncio.run(build_mcp(worker, task_context=True).list_tools())} == TOOLS | {"context_for_task"}
+
+
+def test_repair_missing_or_partial_server_state(tmp_path):
+    root = git_repo(tmp_path / "repo")
+    requests = []
+    handler, stored = sync_fixture(requests)
+    worker = WorkerKnowledge(root, "http://nas:8001", "test-key", state=tmp_path / "state.json",
+                             transport=httpx.MockTransport(handler))
+    worker.index()
+    rid = worker.scope()
+    stored[rid].clear()
+    assert worker.index()["repaired"] == 1
+    stored[rid][str(root / "status.md")]["consistent"] = False
+    assert worker.index()["repaired"] == 1
+    assert worker.index()["unchanged"] == 1
+
+
+def test_prepare_task_one_query_with_public_and_reviewed_lessons(tmp_path):
+    from modern_harness.contracts import PUBLIC_RESEARCH_ID
+    from modern_harness.workspaces import Selection, Checkout
+    a = git_repo(tmp_path / "a")
+    b = git_repo(tmp_path / "b")
+    selection = Selection("a", (Checkout("a", a, "write"), Checkout("b", b, "read")))
+    calls = []
+    def handler(req):
+        calls.append(req.url.path)
+        if req.url.path == "/knowledge/context-search":
+            ids = json.loads(req.content)["repository_ids"]
+            assert len(ids) == 3 and ids[-1] == PUBLIC_RESEARCH_ID
+            return httpx.Response(200, json={"groups": [{"repository_id": rid, "results": [
+                {"repository_id": rid, "source": "a.cpp", "line": 1, "digest": "a"*64, "text": "Cancellation"}]}
+                for rid in ids]})
+        assert req.url.path == "/learning/approved" and req.url.params["ranked"] == "true"
+        rid = req.url.params["repository_id"]
+        return httpx.Response(200, json={"scope": rid, "items": [
+            {"repository_id": rid, "id": 1, "claim": "Cancellation rule", "status": "approved"}]})
+    worker = WorkerKnowledge(a, "http://nas:8001", "test-key", state=tmp_path / "state.json",
+                             transport=httpx.MockTransport(handler), selection=selection)
+    result = worker.prepare_context("Cancellation", 12000, learning=True, public_research=True)
+    assert calls.count("/knowledge/context-search") == 1
+    assert len(result["code"]["items"]) == 2 and len(result["lessons"]) == 2
+    assert len(result["public_documents"]) == 1
+
+
+def test_digest_only_manifest_upgrade_avoids_reembedding(tmp_path):
+    root = git_repo(tmp_path / "repo")
+    requests = []
+    handler, stored = sync_fixture(requests)
+    state = tmp_path / "state.json"
+    worker = WorkerKnowledge(root, "http://nas:8001", "test-key", state=state,
+                             transport=httpx.MockTransport(handler))
+    worker.index()
+    data = json.loads(state.read_text())
+    for scope in data.values():
+        for path, entry in scope.items():
+            scope[path] = entry["digest"]
+    state.write_text(json.dumps(data))
+    assert worker.index()["unchanged"] == 1
+    assert len(requests) == 1
+    assert next(iter(next(iter(json.loads(state.read_text()).values())).values()))["fragments"] == 1

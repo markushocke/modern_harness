@@ -18,3 +18,8 @@ intelligence = true
 [agent]
 context = 65536
 output = 8192
+
+# Optional existing one-command knowledge lifecycle (approved checkouts only):
+# [intelligence.lifecycle]
+# enabled = true
+# publish_outcomes = true # requires independent review key on the trusted host

@@ -108,3 +108,21 @@ This is a generic API layer, not an OpenCode-only task orchestrator.
   retain legacy input parser only for migration. Guide and examples in docs/deployment.md.
 - D6 configuration/security/migration/lifecycle tests and generated Compose CI.
   Actual Docker/Strata/nono/LAN acceptance remains a target-host gate.
+
+## E — Consolidation and completion of existing K/A capabilities
+
+- E1 repair-aware incremental synchronization and authoritative scoped catalogue;
+  startup/query/end refresh. Transactional crash isolation and watcher remain open.
+- E2/E3 shared batched hybrid retrieval, explicit lexical lane, relevant historical
+  reviewed lessons, optional current SCIP candidate hints and Serena guidance;
+  local execution boundary preserved. Real producer/model acceptance pending.
+- E4/E5 host-observed outcome links existing candidate IDs, injected references
+  and actual unchanged-snapshot verification results; opt-in independent-key
+  publication and bounded retry. No automatic approval or task-success inference.
+- E6 freshness denial and recovery retain historical observations; no arbitrary
+  public egress or autonomous weight training.
+- E7 exact-answer same-model paired benchmark, privacy-preserving saved reports;
+  actual user gold cases and repeated coding/build-success comparison pending.
+- E8 Explorer and CLI session history, scoped counts and linked lesson inspection.
+  See [consolidation](docs/consolidation.md) for activation and limits.
+- D7 and real K/A release gates still require target-host acceptance.

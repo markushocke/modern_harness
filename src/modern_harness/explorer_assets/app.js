@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const pageSize = 25;
-const state = { key: "", scope: "", view: "sources", sourceOffset: 0, fragmentOffset: 0, noteOffset: 0, lessonOffset: 0,
+const state = { key: "", scope: "", view: "sources", sourceOffset: 0, fragmentOffset: 0, noteOffset: 0, lessonOffset: 0, outcomeOffset: 0,
   selected: null, request: null, generation: 0 };
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -28,7 +28,7 @@ function reset() {
   state.key = "";
   state.scope = "";
   state.selected = null;
-  state.sourceOffset = state.fragmentOffset = state.noteOffset = state.lessonOffset = 0;
+  state.sourceOffset = state.fragmentOffset = state.noteOffset = state.lessonOffset = state.outcomeOffset = 0;
   state.view = "sources";
   $("key").value = "";
   $("workspace").hidden = true;
@@ -37,7 +37,7 @@ function reset() {
   $("connection").textContent = "Not connected";
   $("scope").replaceChildren(new Option("All checkouts", ""));
   $("scope").value = "";
-  for (const id of ["sources", "fragments", "notes", "lessons", "search-results", "provenance"]) $(id).replaceChildren();
+  for (const id of ["sources", "fragments", "notes", "lessons", "outcomes", "search-results", "provenance"]) $(id).replaceChildren();
   $("query").value = "";
   $("note-query").value = "";
   $("review-key").value = "";
@@ -250,9 +250,54 @@ async function lessons() {
   if (!items.length) empty($("lessons"), "No candidate lessons for this selection.");
   pagination("lessons", data.total, state.lessonOffset);
 }
+async function outcomes() {
+  const data = await api("/intelligence/outcomes?" + params({...scoped(), offset: state.outcomeOffset, limit: pageSize}));
+  const summary = data.recent_summary;
+  $("outcomes-meta").textContent = format(data.total) + " stored sessions · latest " + format(summary.sessions) +
+    ": " + format(summary.verified_sessions) + " verified, " + format(summary.failed_verifications) + " failed/stale, " +
+    format(summary.unknown_verifications) + " not verified · " + format(summary.enriched_requests) +
+    " enriched requests · " + format(summary.distinct_injected_lessons) + " distinct injected lessons";
+  const items = data.items.map(item => {
+    const box = el("article", undefined, "note");
+    const gateway = item.gateway;
+    box.append(el("header", date(item.completed_at) + " · " + item.state + " · verification: " + item.verification),
+      el("p", "Session " + item.session_id + " · primary " + item.primary),
+      el("p", "Exit " + item.exit_code + (item.changes_observed ? " · changed sources " + item.changed_sources + " · removed " + item.removed_sources : " · source changes unavailable")),
+      el("p", gateway ? "Gateway: " + (gateway.decisions.enriched || 0) + " enriched / " +
+        (gateway.decisions.cached || 0) + " cached / " + gateway.transport_failures +
+        " transport failures; " + gateway.injected_items + " reference injections" : "No scoped gateway audit captured"));
+    const proof = el("ul");
+    for (const evidence of item.test_evidence) {
+      proof.append(el("li", "Checkout " + evidence.repository_id + " · " + evidence.tests + " tests · snapshot " +
+        evidence.snapshot + " · JUnit SHA-256 " + evidence.junit_sha256));
+    }
+    function lessonLink(ref, label) {
+      const row = el("li", label + " #" + ref.lesson_id + " · " + ref.repository_id + " ");
+      const button = el("button", "Inspect lesson");
+      const details = el("div");
+      button.onclick = () => action(async () => {
+        const lesson = await api("/learning/candidates/" + encodeURIComponent(ref.lesson_id));
+        if (lesson.repository_id !== ref.repository_id) throw new Error("Lesson scope mismatch.");
+        details.replaceChildren(el("p", "Current review status: " + lesson.status), el("pre", lesson.claim));
+        const citations = el("ul");
+        for (const entry of lesson.evidence) citations.append(el("li", entry.source + ":" + entry.line + " · " + entry.digest));
+        details.append(citations);
+      });
+      row.append(button, details);
+      proof.append(row);
+    }
+    for (const ref of item.candidates) lessonLink(ref, "Candidate lesson");
+    if (gateway) for (const ref of gateway.lesson_references) lessonLink(ref, "Injected lesson");
+    box.append(proof);
+    return box;
+  });
+  $("outcomes").replaceChildren(...items);
+  if (!items.length) empty($("outcomes"), "No published session outcomes. Enable publish_outcomes on a trusted lifecycle host.");
+  pagination("outcomes", data.total, state.outcomeOffset);
+}
 function selectView(view) {
   state.view = view;
-  for (const name of ["sources", "search", "notes", "lessons"]) {
+  for (const name of ["sources", "search", "notes", "lessons", "outcomes"]) {
     $(name + "-view").hidden = view !== name;
     $("tab-" + name).classList.toggle("selected", view === name);
     $("tab-" + name).setAttribute("aria-pressed", String(view === name));
@@ -262,6 +307,7 @@ async function currentView() {
   if (state.view === "sources") { await sources(); if (state.selected) await fragments(); }
   else if (state.view === "notes") await notes();
   else if (state.view === "lessons") await lessons();
+  else if (state.view === "outcomes") await outcomes();
   else if ($("query").value.trim()) await search();
 }
 $("login-form").onsubmit = event => {
@@ -280,25 +326,25 @@ $("login-form").onsubmit = event => {
 $("logout").onclick = () => { reset(); notice("Disconnected."); };
 $("scope").onchange = () => action(async () => {
   state.scope = $("scope").value;
-  state.sourceOffset = state.noteOffset = state.lessonOffset = 0;
+  state.sourceOffset = state.noteOffset = state.lessonOffset = state.outcomeOffset = 0;
   clearDetail();
   await currentView();
 });
-$("refresh").onclick = () => action(async () => { state.sourceOffset = state.noteOffset = state.lessonOffset = 0; await statistics(); await currentView(); });
-for (const name of ["sources", "search", "notes", "lessons"]) $("tab-" + name).onclick = () => action(async () => { selectView(name); await currentView(); });
+$("refresh").onclick = () => action(async () => { state.sourceOffset = state.noteOffset = state.lessonOffset = state.outcomeOffset = 0; await statistics(); await currentView(); });
+for (const name of ["sources", "search", "notes", "lessons", "outcomes"]) $("tab-" + name).onclick = () => action(async () => { selectView(name); await currentView(); });
 $("search-form").onsubmit = e => { e.preventDefault(); action(search); };
 $("note-form").onsubmit = e => { e.preventDefault(); state.noteOffset = 0; action(notes); };
-for (const [prefix, field, loader] of [["sources", "sourceOffset", sources], ["fragments", "fragmentOffset", fragments], ["notes", "noteOffset", notes], ["lessons", "lessonOffset", lessons]]) {
+for (const [prefix, field, loader] of [["sources", "sourceOffset", sources], ["fragments", "fragmentOffset", fragments], ["notes", "noteOffset", notes], ["lessons", "lessonOffset", lessons], ["outcomes", "outcomeOffset", outcomes]]) {
   $(prefix + "-prev").onclick = () => action(async () => { state[field] = Math.max(0, state[field] - pageSize); await loader(); });
   $(prefix + "-next").onclick = () => action(async () => { state[field] += pageSize; await loader(); });
 }
 $("remove-source").onclick = () => {
   const source = state.selected;
-  if (!source || !confirm("Permanently remove this source from the index? Its original file remains unchanged. Reindex with --force to restore it.")) return;
+  if (!source || !confirm("Remove this source from the current index? The original file is unchanged. An enrolled checkout sync can restore it automatically.")) return;
   action(async () => {
     const result = await api("/knowledge/remove-source", {method:"POST",body:JSON.stringify({source:source.source, repository_id:source.repository_id})});
     clearDetail(); state.sourceOffset = 0;
     await statistics(); await sources();
-    notice("Removed " + result.removed_fragments + " fragments. Use forced indexing to restore.");
+    notice("Removed " + result.removed_fragments + " fragments. A later checkout sync can restore tracked sources.");
   });
 };

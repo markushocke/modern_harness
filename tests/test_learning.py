@@ -46,6 +46,7 @@ def test_candidate_review_scope_and_invalidation(tmp_path, monkeypatch):
         assert duplicate == {"id": lesson_id, "status": "pending", "duplicate": True}
         assert http.get(endpoint, headers=headers, params={"repository_id": OTHER}).json()["total"] == 0
         assert http.get(endpoint, headers=headers, params={"repository_id": RID}).json()["items"][0]["status"] == "pending"
+        assert http.get(f"{endpoint}/{lesson_id}", headers=headers).json()["status"] == "pending"
         review_path = f"{endpoint}/{lesson_id}/review"
         assert http.post(review_path, json={"decision": "approved"}).status_code == 401
         assert http.post(review_path, headers=headers, json={"decision": "approved"}).status_code == 403
@@ -65,3 +66,23 @@ def test_candidate_review_scope_and_invalidation(tmp_path, monkeypatch):
         replace(GOOD, remove=True)
         assert http.post(f"{endpoint}/{pending}/review", headers=reviewer, json={"decision": "approved"}).status_code == 409
         assert http.get(endpoint, headers=headers).json()["items"][0]["status"] == "stale"
+
+
+def test_relevant_older_lesson_not_hidden_by_recent_noise(tmp_path, monkeypatch):
+    from modern_harness.learning import Candidate, propose, review, approved
+    monkeypatch.setenv("MEMORY_DB", str(tmp_path / "memory.db"))
+    monkeypatch.setenv("EMBED_DIM", "2")
+    k = Knowledge(QdrantClient(":memory:"), lambda texts, query=False: [
+        {"index": i, "embedding": [1., 0.], "sparse": {"indices": [1], "values": [1.]}}
+        for i, _ in enumerate(texts)])
+    meta = SourceMetadata(repository_id=RID, repository_name="repo", repository_root="/repo",
+                          relative_path="test.cpp", digest=GOOD)
+    k.replace(SOURCE, [Fragment(source=SOURCE, text="int example;", line=5)], meta)
+    for i in range(24):
+        item = Candidate(repository_id=RID, kind="rule", claim="Cancellation releases the lease" if i == 0 else f"Other widget {i}",
+                         model="manual", evidence=[{"source": SOURCE, "line": 5, "digest": GOOD}])
+        row = propose(k, item)
+        review(k, row["id"], "approved")
+    assert approved(k, RID, limit=3)["items"][0]["id"] == 24
+    matched = approved(k, RID, "Explain cancellation", limit=3, ranked=True)
+    assert [row["id"] for row in matched["items"]] == [1]

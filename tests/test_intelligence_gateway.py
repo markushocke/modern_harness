@@ -274,6 +274,12 @@ def test_approved_lessons_and_imported_public_research_only():
         assert "Cancellation broken" not in content and "Unrelated widgets" not in content
         assert "public_reference" in content and "https://example.org/cancellation" in content
         assert all(q.url.host == "knowledge" for q in backend.queries)
+        audit = client.get(SESSION_PATH + "/audit", headers=auth(token)).json()
+        assert audit["decisions"] == {"enriched": 1}
+        assert audit["injected_items"] == 3 and audit["completed_2xx"] == 1
+        assert audit["lesson_references"] == [{"repository_id": PRIMARY, "lesson_id": 1}]
+        assert "Cancellation" not in json.dumps(audit)
+        assert client.get(SESSION_PATH + "/audit", headers=auth(KEY)).status_code == 403
 
 
 def test_errors_and_body_limits(monkeypatch):

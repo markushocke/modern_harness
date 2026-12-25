@@ -74,3 +74,11 @@ quality gates are still open.
 ## Managed knowledge lifecycle
 
 Optional startup and query-triggered indexing, bounded task context, versioned Serena setup, filtered navigation, compiler-produced SCIP import, isolated operator-driven public research, and evidence-bound candidate extraction with independent review, plus an offline build/test evidence gate. See [setup and acceptance](docs/intelligence-next.md) and the [pilot](docs/intelligence-pilot.md). For one-command operation set `[intelligence.lifecycle] enabled = true` in harness.toml. The [managed knowledge lifecycle](docs/knowledge-lifecycle.md) connects preparation, scoped task checkpoints, offline verification, graph maintenance, curated broker research and pending lesson extraction to `harness work .`. Full target-machine K1–K7 acceptance remains open.
+
+## Consolidated intelligence (E)
+
+See [consolidation and operation](docs/consolidation.md): one scoped retrieval
+path, repair-aware incremental synchronization, current graph hints,
+trusted session outcomes in Explorer, and a paired same-model benchmark.
+No additional required services or MCP installations. Real target-host
+acceptance and repeated coding-task success benchmarks remain open.

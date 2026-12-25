@@ -90,6 +90,8 @@ def test_managed_session_sequence_and_validation_failure(tmp_path, monkeypatch):
     report = lifecycle.latest_report(selection, folder)
     assert report["state"] == "completed" and report["exit_code"] == 1
     assert not report["stages"]["verification"]["result"]["verified"]
+    assert report["outcome"]["verification"] == "failed"
+    assert lifecycle.history(selection, folder)["summary"]["failed_verifications"] == 1
 
 
 def test_read_only_task_checkpoint_and_untrusted_queue(tmp_path, monkeypatch):
@@ -315,3 +317,28 @@ def test_non_indexed_tracked_change_triggers_verification(tmp_path, monkeypatch)
     assert lifecycle.run_locked(cfg, tmp_path / "worker.toml", selection, folder) == 0
     assert called == [True]
     assert lifecycle.latest_report(selection, folder)["stages"]["detect_build_inputs"]["result"]["changed"]
+
+
+def test_retry_only_previously_authorized_outcomes(tmp_path, monkeypatch):
+    from modern_harness.outcomes import Outcome
+    from uuid import uuid4
+    selection = checkout(tmp_path)
+    folder = tmp_path / "reports"
+    folder.mkdir()
+    rid = str(uuid4())
+    ids = []
+    for authorized in (True, False):
+        item = Outcome(session_id=uuid4(), primary=rid, repositories=[rid],
+            completed_at=datetime.now(timezone.utc), state="completed", exit_code=0,
+            changed_sources=0, removed_sources=0, verification="not_run")
+        data = {"selection_id": lifecycle.selected_id(selection), "outcome": item.model_dump(mode="json"),
+                "stages": {"publish_outcome": {"status": "failed"}} if authorized else {}}
+        file = folder / (item.session_id.hex + ".json")
+        file.write_text(json.dumps(data))
+        if authorized:
+            ids.append(item.session_id)
+    published = []
+    monkeypatch.setattr(lifecycle, "publish_outcome", lambda cfg, outcome: published.append(outcome.session_id) or {"ok": True})
+    assert lifecycle.retry_outcomes(config(selection.cwd), selection, folder) == {"attempted": 1, "failed": 0}
+    assert published == ids
+    assert lifecycle.retry_outcomes(config(selection.cwd), selection, folder)["attempted"] == 0

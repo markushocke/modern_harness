@@ -12,7 +12,7 @@ from .repository import identity
 
 
 @contextmanager
-def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, transport=None):
+def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, transport=None, audit_callback=None):
     if not cfg.server.intelligence or not enabled:
         yield os.environ["HARNESS_API_KEY"]
         return
@@ -65,6 +65,17 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                 except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError):
                     print("Warning: gateway research hints could not be collected; no free-form query was sent.", file=sys.stderr)
         finally:
+            if audit_callback is not None:
+                try:
+                    from .outcomes import GatewayAudit
+                    result = http.get(url + "/audit", headers={"Authorization": "Bearer " + token})
+                    result.raise_for_status()
+                    audit = GatewayAudit.model_validate(result.json())
+                    if any(ref.repository_id not in scope.repositories for ref in audit.lesson_references):
+                        raise ValueError("Audit contains a reference outside the registered scope")
+                    audit_callback(audit.model_dump(mode="json"))
+                except (httpx.HTTPError, ValueError, OSError):
+                    print("Warning: gateway session audit unavailable.", file=sys.stderr)
             try:
                 response = http.delete(url, headers={"Authorization": "Bearer " + token})
                 response.raise_for_status()
@@ -75,7 +86,7 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
 def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transport=None):
     """One explicit real inference request; no agent tool calls or writes."""
     if not cfg.server.intelligence:
-        raise ValueError("Set server.intelligence = true first")
+        raise ValueError("Set gateway.intelligence = true first")
     if not idle_confirmed:
         raise ValueError("Gateway check requires --idle-confirmed")
     if not query.strip() or len(query) > 4000:
