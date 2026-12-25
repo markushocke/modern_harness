@@ -1,5 +1,6 @@
 """Host-owned configuration for the opt-in knowledge lifecycle."""
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -41,6 +42,7 @@ class ProjectLifecycle(Strict):
     root: str
     verification: VerificationSpec | None = None
     graph: GraphBuildSpec | None = None
+    allow_live_research: bool = True  # global opt-in still required; false vetoes entire workspace
 
     @field_validator("root")
     @classmethod
@@ -99,11 +101,33 @@ class ResearchTopic(Strict):
         return public_query(value)
 
 
+class LiveResearch(Strict):
+    # Explicit acknowledgement: model-generated public queries may disclose
+    # private concepts despite minimization/filtering. Leave absent for strict
+    # private operation. No topic allowlist applies to live discovery.
+    allow_model_query_disclosure: Literal[True]
+    max_attempts_per_session: int = Field(default=6, ge=1, le=12)
+    max_documents: int = Field(default=2, ge=1, le=3)
+    timeout_seconds: int = Field(default=45, ge=5, le=90)
+    private_terms: list[str] = Field(default_factory=list, max_length=32)
+    # Optional permission to store full text, never a search restriction.
+    retain: list[ResearchSource] = Field(default_factory=list, max_length=12)
+
+    @field_validator("private_terms")
+    @classmethod
+    def private_literals(cls, values):
+        if any(not 2 <= len(v.strip()) <= 100 or v != v.strip() or "$" in v
+               or any(ord(c) < 32 for c in v) for v in values):
+            raise ValueError("Invalid private research term")
+        return values
+
+
 class ResearchLifecycle(Strict):
     broker: str = "http://127.0.0.1:8002"
     refresh_seconds: int = Field(default=86400, ge=3600, le=2592000)
     sources: list[ResearchSource] = Field(default_factory=list, max_length=12)
     topics: list[ResearchTopic] = Field(default_factory=list, max_length=8)
+    live: LiveResearch | None = None
 
     @field_validator("broker")
     @classmethod
@@ -115,8 +139,8 @@ class ResearchLifecycle(Strict):
 
     @model_validator(mode="after")
     def unique_sources(self):
-        if not (self.sources or self.topics):
-            raise ValueError("Configure at least one approved document or topic")
+        if not (self.sources or self.topics or self.live):
+            raise ValueError("Configure an approved document, topic or opt-in live research")
         if len({t.id for t in self.topics}) != len(self.topics):
             raise ValueError("Duplicate curated research topic")
         if len({s.url for s in self.sources}) != len(self.sources):
@@ -143,3 +167,13 @@ class Lifecycle(Strict):
 
     def for_root(self, root):
         return next((p for p in self.projects if Path(p.root).resolve() == root), None)
+
+
+def selected_live_policy(lifecycle, selection):
+    if not lifecycle.enabled or not lifecycle.research or not lifecycle.research.live:
+        return None
+    for checkout in selection.checkouts:
+        project = lifecycle.for_root(checkout.root)
+        if project is not None and not project.allow_live_research:
+            return None
+    return lifecycle.research.live

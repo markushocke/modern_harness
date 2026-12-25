@@ -140,7 +140,11 @@ also force regeneration. During editing queries still reject a stale graph;
 refresh is at session boundaries, not on every keystroke. Existing manually
 imported graphs remain supported without an automated producer.
 
-## Optional public research (no free-text agent egress)
+## Optional curated public research
+
+For optional task-driven web research during an active session, see
+[live research](live-research.md). The following fixed-source/topic mechanism
+remains independent and does not send model-generated queries.
 
 This requires the existing separately deployed broker/SearXNG; its firewall
 must deny internal/private egress and protect credentials, as described in

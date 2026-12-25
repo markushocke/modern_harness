@@ -126,3 +126,20 @@ This is a generic API layer, not an OpenCode-only task orchestrator.
 - E8 Explorer and CLI session history, scoped counts and linked lesson inspection.
   See [consolidation](docs/consolidation.md) for activation and limits.
 - D7 and real K/A release gates still require target-host acceptance.
+
+## F — Dynamic live research
+
+- F1: explicit deployment and scoped-session opt-in; trusted local query planner,
+  minimization, deny checks and independent broker credential implemented.
+  Free-form model queries cannot guarantee DLP; strict local mode remains default.
+- F2: same-turn bounded public retrieval and provenance injection, cancellation,
+  fail-open behavior and turn reuse; source/URL/byte safety remains broker-owned.
+- F3: on-demand live research through existing sandboxed Knowledge MCP, shared
+  attempt budget; no additional external agent grants or direct broker access.
+- F4: host-owned optional retention with source permission, compact source and
+  outcome observability in existing CLI, Explorer and Prometheus.
+- F5: single TOML activation, probe and deterministic integration/negative tests.
+  Actual SearXNG/Strata/nono latency and quality gates remain open. No unrestricted
+  confidential-data egress, browser/PDF crawling, or automatically approved claims.
+
+See [live research](docs/live-research.md).

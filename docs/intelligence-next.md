@@ -84,6 +84,8 @@ are still pending.
 
 ## K4: public research
 
+See [optional dynamic live research](live-research.md) for the later implementation; this section describes the original separate broker and manual ingest.
+
 Place the research service in its **separate** generated Compose project ([deployment](deployment.md)), with dedicated
 network/firewall rules, independent HARNESS_RESEARCH_KEY (at least 16 characters)
 and trusted SEARXNG_URL. SearXNG must be installed/configured separately with

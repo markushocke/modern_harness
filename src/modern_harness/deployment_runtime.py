@@ -47,6 +47,11 @@ class Controller:
         self.units = [SERVICES[n].container for n in self.names if topology.runtime(n) == "systemd"]
         # Agent/project edits need not regenerate server services.
         data = topology.model_dump(mode="json", exclude={"agent", "workspaces", "intelligence"})
+        # Live research changes the gateway environment and service graph;
+        # ordinary agent/repository settings remain independent of deployment.
+        research = topology.intelligence.lifecycle.research
+        if research and research.live:
+            data["gateway_live_research"] = research.live.model_dump(mode="json", exclude={"retain"})
         self.revision = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
     def previous(self):

@@ -48,6 +48,7 @@ def main():
     intelligence.add_argument("--python", default="/usr/bin/python3")
     intelligence.add_argument("--prepare-project", action="store_true")
     intelligence.add_argument("--install-only", action="store_true")
+    intelligence.add_argument("--live-research", action="store_true", help="Opt-in live research for gateway-check (no retention)")
     intelligence.add_argument("--query", help="Learning focus or gateway-check query")
     intelligence.add_argument("--idle-confirmed", action="store_true", help="Operator confirms model is idle")
     intelligence.add_argument("--store", action="store_true", help="Store extracted candidates as pending")
@@ -115,7 +116,7 @@ def main():
                 if not args.query:
                     raise ValueError("gateway-check requires --query")
                 from .gateway_session import gateway_check
-                result = gateway_check(cfg, selection, managed_cache(), args.query, idle_confirmed=args.idle_confirmed)
+                result = gateway_check(cfg, selection, managed_cache(), args.query, idle_confirmed=args.idle_confirmed, live_research=args.live_research)
                 if not result["verified"]:
                     print(json.dumps(result, indent=2))
                     raise SystemExit(1)

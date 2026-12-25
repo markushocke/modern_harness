@@ -1,6 +1,7 @@
 # The same file on each host. Values are examples, not real machines.
 # For all-in-one use the single-host example instead.
 [deployment]
+# research_egress = true # only with independent public-only broker firewall
 project = "modern_harness"
 default_host = "storage"
 private_network = true # operator-enforced private network/firewall
@@ -69,3 +70,17 @@ output = 8192
 # [intelligence.lifecycle]
 # enabled = true
 # publish_outcomes = true # requires independent review key on the trusted host
+
+# Optional live research (merge with enabled lifecycle above; no topic list):
+# [placement.research]
+# host = "storage"
+# [placement.searxng]
+# host = "storage"
+# runtime = "external"
+# url = "https://search.example.internal"
+# [intelligence.lifecycle.research.live]
+# allow_model_query_disclosure = true # model-generated search terms may disclose private information
+# max_attempts_per_session = 6
+# max_documents = 2
+# timeout_seconds = 45
+# See docs/live-research.md for storage permissions, privacy and setup.

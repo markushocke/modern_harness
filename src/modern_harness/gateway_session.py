@@ -9,10 +9,11 @@ import httpx
 from .credentials import load_key
 from .gateway_context import MAX_AUTO_TOPICS, ResearchTrigger, Scope
 from .repository import identity
+from .lifecycle_config import selected_live_policy
 
 
 @contextmanager
-def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, transport=None, audit_callback=None):
+def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, transport=None, audit_callback=None, live_probe=False):
     if not cfg.server.intelligence or not enabled:
         yield os.environ["HARNESS_API_KEY"]
         return
@@ -27,11 +28,14 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
     topics = tuple(ResearchTrigger(id=topic.id, terms=tuple(topic.gateway_triggers))
                    for topic in lifecycle.research.topics if topic.gateway_triggers
                    ) if checkpoint_id and lifecycle.enabled and lifecycle.research else ()
+    live = selected_live_policy(lifecycle, selection) if (checkpoint_id or live_probe) else None
+    if live_probe and live is None:
+        raise ValueError("Live research is disabled for this deployment or workspace")
     scope = Scope(repositories=tuple(identity(checkout.root, cache / "identity")["repository_id"]
                                      for checkout in ordered),
                   model=cfg.server.model, context=cfg.agent.context, output=cfg.agent.output,
                   lessons=cfg.intelligence.learning, public_research=cfg.intelligence.public_research,
-                  research_topics=topics)
+                  research_topics=topics, live_research=live is not None)
     url = cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session"
     with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, transport=transport) as http:
         try:
@@ -42,6 +46,7 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                 raise ValueError("Invalid scoped credential")
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise RuntimeError("Cannot register the intelligence session; check gateway deployment and administrator key") from None
+        documents, audit, retention = [], None, {}
         try:
             yield token
             # A normal agent return (including a reported failure) hands
@@ -64,6 +69,13 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                         record_topic(path, all_allowed, topic)
                 except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError):
                     print("Warning: gateway research hints could not be collected; no free-form query was sent.", file=sys.stderr)
+            if live and live.retain and not live_probe:
+                try:
+                    from .lifecycle_research import collect_live_documents
+                    documents = collect_live_documents(http, url, admin, token, live)
+                except (httpx.HTTPError, ValueError, OSError, TypeError, KeyError):
+                    retention["retention_failures"] = 1
+                    print("Warning: live public documents could not be collected.", file=sys.stderr)
         finally:
             if audit_callback is not None:
                 try:
@@ -73,17 +85,32 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                     audit = GatewayAudit.model_validate(result.json())
                     if any(ref.repository_id not in scope.repositories for ref in audit.lesson_references):
                         raise ValueError("Audit contains a reference outside the registered scope")
-                    audit_callback(audit.model_dump(mode="json"))
+
                 except (httpx.HTTPError, ValueError, OSError):
+                    audit = None
                     print("Warning: gateway session audit unavailable.", file=sys.stderr)
             try:
                 response = http.delete(url, headers={"Authorization": "Bearer " + token})
                 response.raise_for_status()
             except httpx.HTTPError:
                 print("Warning: intelligence session revocation failed; credential expires automatically.", file=sys.stderr)
+            # No privileged callback or import keeps the agent session alive.
+            if live and documents:
+                from .lifecycle_research import retain_live_documents
+                retention.update(retain_live_documents(cfg, documents, live.retain, transport=transport))
+            if audit is not None and audit_callback is not None:
+                try:
+                    from .outcomes import GatewayAudit
+                    value = audit.model_dump(mode="json")
+                    for k in ("retained", "retention_failures"):
+                        value["live_research"].pop(k, None)
+                    value["live_research"].update(retention)
+                    audit_callback(GatewayAudit.model_validate(value).model_dump(mode="json"))
+                except (ValueError, OSError):
+                    print("Warning: gateway session audit could not be recorded.", file=sys.stderr)
 
 
-def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transport=None):
+def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transport=None, live_research=False):
     """One explicit real inference request; no agent tool calls or writes."""
     if not cfg.server.intelligence:
         raise ValueError("Set gateway.intelligence = true first")
@@ -92,7 +119,7 @@ def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transpo
     if not query.strip() or len(query) > 4000:
         raise ValueError("Use a nonempty query of at most 4000 characters")
     load_key("HARNESS_API_KEY")
-    with model_session(cfg, selection, cache, transport=transport) as token:
+    with model_session(cfg, selection, cache, transport=transport, live_probe=live_research) as token:
         with httpx.Client(timeout=180, trust_env=False, follow_redirects=False, transport=transport) as http:
             response = http.post(cfg.server.gateway + "/chat/completions",
                                  headers={"Authorization": "Bearer " + token},
@@ -113,8 +140,16 @@ def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transpo
             references = report.get("references")
             consistent = (report.get("outcome") == outcome and report.get("items") == count
                           and isinstance(references, list) and len(references) == count)
-            return {"model": cfg.server.model, "context": outcome, "items": count,
+            research = {}
+            if live_research:
+                audit = http.get(cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session/audit",
+                                 headers={"Authorization": "Bearer " + token})
+                audit.raise_for_status()
+                from .outcomes import GatewayAudit
+                research = GatewayAudit.model_validate(audit.json()).model_dump(mode="json")["live_research"]
+            return {"model": cfg.server.model, "context": outcome, "items": count, **({"live_research": research} if live_research else {}),
                     "references": references if consistent else [],
                     "finish_reason": choices[0].get("finish_reason"),
                     "usage": body.get("usage"), "verified": consistent and outcome == "enriched" and count > 0
-                    and choices[0].get("finish_reason") in ("stop", "length")}
+                    and choices[0].get("finish_reason") in ("stop", "length")
+                    and (not live_research or any(ref.get("kind") == "live_public_reference" for ref in references))}

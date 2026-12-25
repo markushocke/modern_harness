@@ -30,7 +30,10 @@ candidate = propose(k, Candidate(repository_id=rid, kind="fact", claim="<svg onl
 record(Outcome(session_id=uuid.uuid4(), primary=rid, repositories=[rid],
               completed_at=datetime.now(timezone.utc), state="completed", exit_code=0,
               changed_sources=1, removed_sources=0, verification="not_run",
-              gateway={"decisions": {"enriched": 2}, "injected_items": 3},
+              gateway={"decisions": {"enriched": 2}, "injected_items": 3,
+                       "live_research": {"planned": 1, "searches": 1, "documents": 1, "retained": 1},
+                       "live_references": [{"source": "https://docs.example.org/cpp/cancellation",
+                                            "digest": "b" * 64, "retrieved_at": datetime.now(timezone.utc)}]},
               candidates=[{"repository_id": rid, "lesson_id": candidate["id"]}]))
 service.Knowledge=lambda:k
 sock=socket.socket()
@@ -77,6 +80,8 @@ with sync_playwright() as p:
     page.locator("#tab-outcomes").click()
     expect(page.locator("#outcomes header").first).to_contain_text("verification: not_run")
     expect(page.locator("#outcomes-meta")).to_contain_text("2 enriched requests")
+    expect(page.locator("#outcomes")).to_contain_text("Live web research: 1 plans")
+    expect(page.locator("#outcomes")).to_contain_text("https://docs.example.org/cpp/cancellation")
     page.get_by_role("button", name="Inspect lesson").click()
     expect(page.locator("#outcomes pre").first).to_contain_text("Synthetic lesson")
     page.locator("#tab-notes").click()

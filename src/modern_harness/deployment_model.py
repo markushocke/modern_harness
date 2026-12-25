@@ -291,6 +291,8 @@ class Topology(Strict):
             if "research" not in self.placement:
                 raise ValueError("Lifecycle research requires a placed research broker")
             supplied = self.intelligence.lifecycle.research
+            if supplied.live and (not self.intelligence.lifecycle.enabled or not self.gateway.intelligence):
+                raise ValueError("Live research requires the enabled lifecycle and intelligence gateway")
             if "broker" in supplied.model_fields_set and supplied.broker != self.url("research"):
                 raise ValueError("Configure research broker URL only via placement.research")
         if "knowledge" in self.placement and self.runtime("knowledge") == "compose" and "qdrant" in self.placement:
@@ -342,6 +344,8 @@ class Topology(Strict):
         if self.runtime(name) == "external":
             return ()
         if name == "agent" and self.intelligence.lifecycle.research:
+            return (*SERVICES[name].deps, "research")
+        if name == "gateway" and self.intelligence.lifecycle.research and self.intelligence.lifecycle.research.live:
             return (*SERVICES[name].deps, "research")
         return SERVICES[name].deps
 

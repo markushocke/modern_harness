@@ -153,3 +153,5 @@ filesystem access, new agent execution outside nono, or autonomous
 correction of a running agent's failed build. Real repeated coding-task
 success/time comparisons and continuous file watching remain open;
 do not infer quality improvements from injected item counts alone.
+
+Follow-on: [F live public research](live-research.md) adds explicitly enabled same-turn discovery and on-demand MCP requests; the E default and benchmark remain local.

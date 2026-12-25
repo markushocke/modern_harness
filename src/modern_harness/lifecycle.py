@@ -354,7 +354,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         report.data["stages"]["agent"] = {"status": "running", "started_at": now()}
         report.save()
         exit_code = launch(cfg, config_path, selection, lan=lan,
-                           checkpoint_id=report.id if (settings.learn_on_exit or (settings.research and settings.research.topics)) else None,
+                           checkpoint_id=report.id if (settings.learn_on_exit or (settings.research and (settings.research.topics or settings.research.live))) else None,
                            audit_callback=audit_callback)
         report.data["stages"]["agent"].update(status="ok" if exit_code == 0 else "exited",
                                                exit_code=exit_code, completed_at=now())

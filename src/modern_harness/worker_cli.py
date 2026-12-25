@@ -26,6 +26,7 @@ def configure(sub):
         agent.add_argument("--workspace", help="Named checkout group from harness.toml")
         agent.add_argument("--repository", help="Start in this approved checkout instead of the workspace primary")
         agent.add_argument("--config")
+        agent.add_argument("--no-live-research", action="store_true", help="Disable dynamic public research for this session; keep other lifecycle stages")
         agent.add_argument("--no-lifecycle", action="store_true", help="Skip automatic lifecycle stages for this invocation")
         mode = agent.add_mutually_exclusive_group()
         mode.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
@@ -99,6 +100,17 @@ def run(args):
         raise ValueError("Configure [agent.lan] in harness.toml before enabling --lan")
     load_key("HARNESS_API_KEY")
     selection = resolve(cfg, args.project, args.workspace, args.repository)
+    from .lifecycle_config import selected_live_policy
+    research = cfg.intelligence.lifecycle.research
+    if research and research.live and (getattr(args, "no_live_research", False)
+                                      or selected_live_policy(cfg.intelligence.lifecycle, selection) is None):
+        # Only the trusted worker/session projection changes, not the
+        # canonical topology or other lifecycle/curated research settings.
+        cfg = cfg.model_copy(deep=True)
+        research = cfg.intelligence.lifecycle.research
+        research.live = None
+        if not (research.sources or research.topics):
+            cfg.intelligence.lifecycle.research = None
     def start_services():
         from .deployment_model import load_topology
         from .deployment_runtime import Controller

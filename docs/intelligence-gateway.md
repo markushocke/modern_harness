@@ -24,12 +24,15 @@ flowchart LR
     K --> E
     A --> M --> K
     G --> P
+    G --> R["Optional public-only Research Broker"] --> X["SearXNG / public HTTPS"]
 ```
 
 OpenCode and its local MCP processes remain inside nono. The host owns session
 registration, systemd services, security checks, curated research and offline
-verification. The gateway only reads already indexed and reviewed knowledge;
-it cannot run build commands, read live checkouts, call worker-local Serena or
+verification. The gateway reads indexed/reviewed knowledge and, when explicitly
+opted in, can request [live public evidence](live-research.md) through the
+independent broker before the current inference call. It cannot run build
+commands, read live checkouts, call worker-local Serena or
 SCIP, or independently certify that an agent completed a task.
 
 ## Upgrade existing installation

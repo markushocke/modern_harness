@@ -21,6 +21,21 @@ class LessonRef(Strict):
     lesson_id: int = Field(ge=1)
 
 
+class LiveReference(Strict):
+    source: str = Field(max_length=2048)
+    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    retrieved_at: datetime
+
+    @model_validator(mode="after")
+    def public_only(self):
+        from urllib.parse import urlsplit
+        from .research import public_url
+        public_url(self.source)
+        if urlsplit(self.source).query or self.retrieved_at.utcoffset() is None:
+            raise ValueError("Invalid live public reference")
+        return self
+
+
 class GatewayAudit(Strict):
     decisions: dict[Literal["enriched", "cached", "no_context", "retrieval_error", "budget",
                             "unsupported", "already_present", "continuation"], int] = Field(default_factory=dict)
@@ -29,11 +44,16 @@ class GatewayAudit(Strict):
     transport_failures: int = Field(default=0, ge=0)
     lesson_references: tuple[LessonRef, ...] = Field(default=(), max_length=128)
     lesson_references_truncated: bool = False
+    live_references: tuple[LiveReference, ...] = Field(default=(), max_length=36)
+    live_research: dict[Literal["planned", "no_gap", "searches", "documents", "denied", "failed",
+                                "fetch_failures", "busy", "retained", "retention_failures", "tool_requests", "tool_results", "empty_result"], int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def counts(self):
-        if any(type(n) is not int or n < 0 or n > 10**9 for n in self.decisions.values()):
+        if any(type(n) is not int or n < 0 or n > 10**9 for n in (*self.decisions.values(), *self.live_research.values())):
             raise ValueError("Invalid request count")
+        if len({(x.source, x.digest) for x in self.live_references}) != len(self.live_references):
+            raise ValueError("Duplicate live references")
         if len(set((x.repository_id, x.lesson_id) for x in self.lesson_references)) != len(self.lesson_references):
             raise ValueError("Duplicate lesson references")
         return self

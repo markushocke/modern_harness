@@ -224,9 +224,11 @@ def refresh_inside():
 
 def status(cfg, selection, cache):
     spec = cfg.intelligence.semantic_navigation
+    from .lifecycle_config import selected_live_policy
     result = {"startup_index": cfg.intelligence.auto_index, "task_context": cfg.intelligence.task_context, "learning": cfg.intelligence.learning,
               "refresh_interval_seconds": cfg.intelligence.refresh_interval_seconds,
               "public_research": cfg.intelligence.public_research,
+              "live_research": selected_live_policy(cfg.intelligence.lifecycle, selection) is not None,
               "lifecycle": {"enabled": cfg.intelligence.lifecycle.enabled, "learn_on_exit": cfg.intelligence.lifecycle.learn_on_exit,
                             "project_profile": cfg.intelligence.lifecycle.for_root(selection.cwd) is not None,
                             "publish_outcomes": cfg.intelligence.lifecycle.publish_outcomes},

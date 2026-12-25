@@ -16,6 +16,20 @@ jobs:
           harness deploy render --config deployments/harness.single.example.toml --host local --source . --output /tmp/harness-single
           docker compose --env-file /dev/null -f /tmp/harness-split/compose.core.yaml config --quiet
           docker compose --env-file /dev/null -f /tmp/harness-single/compose.core.yaml config --quiet
+          # Exercise the opt-in live research graph with a separately placed broker.
+          python - <<'PYCONFIG'
+          from pathlib import Path
+          import tomlkit
+          config = tomlkit.parse(Path("deployments/harness.example.toml").read_text())
+          config["deployment"]["research_egress"] = True
+          config["placement"]["research"] = {"host": "storage"}
+          config["placement"]["searxng"] = {"host": "storage", "runtime": "external", "url": "https://search.example.internal"}
+          config["intelligence"] = {"lifecycle": {"enabled": True, "research": {"live": {"allow_model_query_disclosure": True}}}}
+          Path("/tmp/harness-live.toml").write_text(tomlkit.dumps(config))
+          PYCONFIG
+          harness deploy render --config /tmp/harness-live.toml --host storage --source . --output /tmp/harness-live
+          docker compose --env-file /dev/null -f /tmp/harness-live/compose.core.yaml config --quiet
+          docker compose --env-file /dev/null -f /tmp/harness-live/compose.research.yaml config --quiet
           # Prometheus check needs the referenced credentials file to exist.
           mkdir -p /tmp/harness-prom-secrets
           printf 'test-only-ci-key' > /tmp/harness-prom-secrets/inference_metrics_key

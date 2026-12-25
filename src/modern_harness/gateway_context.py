@@ -73,6 +73,7 @@ class Scope(BaseModel):
     lessons: bool = False
     public_research: bool = False
     research_topics: tuple[ResearchTrigger, ...] = Field(default=(), max_length=8)
+    live_research: bool = False
 
     @model_validator(mode="after")
     def check_scope(self):
@@ -83,6 +84,8 @@ class Scope(BaseModel):
                 len({t.id for t in self.research_topics}) != len(self.research_topics)
                 or sum(len(term.encode("utf-8")) for t in self.research_topics for term in t.terms) > 4000):
             raise ValueError("Research topics require explicit public scope and distinct bounded triggers")
+        if self.live_research and not self.public_research:
+            raise ValueError("Live research requires explicit public research scope")
         if self.output >= self.context:
             raise ValueError("Output must be smaller than context")
         return self
@@ -269,7 +272,7 @@ def suggest_topics(scope, query, selected, queue):
             queue.append(topic.id)
 
 
-async def enrich(body, raw, scope, http, cache, topic_queue):
+async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None):
     query, budget, outcome, pos = query_and_budget(body, raw, scope)
     if query is None:
         return raw, outcome, []
@@ -297,6 +300,11 @@ async def enrich(body, raw, scope, http, cache, topic_queue):
         # Retrieval is advisory. Never silently search a different repository,
         # retry inference, or include partially validated out-of-scope results.
         return raw, "retrieval_error", []
+    if scope.live_research and live_discover is not None:
+        live = await live_discover(query, candidates, turn)
+        # Reserve a lane for fresh web evidence without replacing primary code
+        # or approved lessons. Only selected evidence is injected/cached.
+        candidates = [*candidates[:1], *live, *candidates[1:]]
     selected = []
     seen = set()
     for item in candidates:

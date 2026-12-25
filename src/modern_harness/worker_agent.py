@@ -18,7 +18,7 @@ from .worker_config import default_config
 from .worker_services import executable, state_dir
 
 
-def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=(), graph_enabled=False, navigation_enabled=False):
+def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=(), graph_enabled=False, navigation_enabled=False, live_gateway=None):
     result = {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
             "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
             "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}",
@@ -29,6 +29,10 @@ def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0
                             "HARNESS_PUBLIC_RESEARCH": "1" if public_research else "0",
                             "HARNESS_CODE_GRAPH": "1" if graph_enabled else "0",
                             "HARNESS_NAVIGATION": "1" if navigation_enabled else "0"}}
+    if live_gateway:
+        result["environment"].update(HARNESS_LIVE_RESEARCH_ENABLED="1",
+                                     HARNESS_GATEWAY_URL=live_gateway,
+                                     HARNESS_MODEL_KEY="{env:HARNESS_MODEL_KEY}")
     if checkpoint:
         result["environment"]["HARNESS_CHECKPOINT_ID"] = "{env:HARNESS_CHECKPOINT_ID}"
         result["environment"]["HARNESS_LEARN_CHECKPOINT"] = "1" if learn_checkpoint else "0"
@@ -36,7 +40,7 @@ def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0
     return result
 
 
-def merged_config(base, cfg, session=None, *, checkpoint=False):
+def merged_config(base, cfg, session=None, *, checkpoint=False, live_check=False):
     if not isinstance(base, dict):
         raise ValueError("OpenCode configuration must be an object")
     # OpenCode V2 provider is generated from the same gateway contract as doctor.
@@ -72,7 +76,8 @@ def merged_config(base, cfg, session=None, *, checkpoint=False):
                                            cfg.intelligence.learning, cfg.intelligence.refresh_interval_seconds,
                                            cfg.intelligence.public_research, checkpoint, life.learn_on_exit, topic_ids,
                                            graph_enabled=cfg.intelligence.code_graph,
-                                           navigation_enabled=cfg.intelligence.semantic_navigation is not None)
+                                           navigation_enabled=cfg.intelligence.semantic_navigation is not None,
+                                           live_gateway=cfg.server.gateway if ((checkpoint or live_check) and life.enabled and life.research and life.research.live) else None)
     from .intelligence import MCP_NAME, navigation_config
     servers.pop(MCP_NAME, None)
     if cfg.intelligence.semantic_navigation is not None:
@@ -286,13 +291,15 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
     folder = state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     from .gateway_session import model_session
+    research = cfg.intelligence.lifecycle.research
+    check_live = bool(check and cfg.intelligence.lifecycle.enabled and research and research.live)
     with (tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp,
           model_session(cfg, selection, managed_cache(), enabled=not refresh_only,
-                        checkpoint_id=checkpoint_id if not check else None, audit_callback=audit_callback) as model_key):
+                        checkpoint_id=checkpoint_id if not check else None, audit_callback=audit_callback, live_probe=check_live) as model_key):
         config_dir = Path(temp)
         from .intelligence import prepare_session
         intelligence_path = prepare_session(cfg.intelligence, selection, config_dir, managed_cache())
-        generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None)
+        generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None, live_check=check_live)
         file = config_dir / "opencode.json"
         file.write_text(json.dumps(generated, indent=2))
         file.chmod(0o600)
@@ -329,6 +336,10 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             life = cfg.intelligence.lifecycle
             env["HARNESS_LEARN_CHECKPOINT"] = "1" if life.learn_on_exit else "0"
             env["HARNESS_RESEARCH_TOPIC_IDS"] = json.dumps([t.id for t in life.research.topics] if life.research else [])
+            if life.enabled and life.research and life.research.live and not check:
+                env["HARNESS_LIVE_RESEARCH_ENABLED"] = "1"
+        if check_live:
+            env["HARNESS_LIVE_RESEARCH_ENABLED"] = "1"
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
         with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary:
@@ -375,6 +386,8 @@ async def _mcp_check():
                 expected.add("approved_lessons")
             if os.getenv("HARNESS_PUBLIC_RESEARCH") == "1":
                 expected.add("search_public_research")
+            if os.getenv("HARNESS_LIVE_RESEARCH_ENABLED") == "1":
+                expected.add("research_public_web")
             if os.getenv("HARNESS_CHECKPOINT_ID"):
                 topics = json.loads(os.getenv("HARNESS_RESEARCH_TOPIC_IDS", "[]"))
                 if os.getenv("HARNESS_LEARN_CHECKPOINT") == "1":

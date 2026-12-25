@@ -286,6 +286,9 @@ class WorkerConfig(Strict):
 
     @model_validator(mode="after")
     def validate_ports(self):
+        research = self.intelligence.lifecycle.research
+        if research and research.live and (not self.intelligence.lifecycle.enabled or not self.server.intelligence):
+            raise ValueError("Live research requires the enabled lifecycle and intelligence gateway")
         if self.server.intelligence:
             # Explicit opt-in to scoped gateway retrieval also prepares the
             # approved checkout index at agent startup, without a second flag.

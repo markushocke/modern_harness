@@ -8,10 +8,10 @@ Modern Harness separates persistent AI infrastructure from compute-intensive exe
 
 | Server — persistent services | Worker — compute services |
 | --- | --- |
-| Intelligence Gateway: public API, scoped context; private LiteLLM: model aliases | llama-swap: exclusive engine lifecycle; llama.cpp / Strata: inference |
+| Intelligence Gateway: public API, scoped context; private LiteLLM: model aliases | Strata or placed OpenAI-compatible inference |
 | FastAPI / MCP: knowledge access and memory tools | FastEmbed: embedding generation |
 | Qdrant: hybrid vector index and source metadata | System and accelerator exporters |
-| SQLite: explicitly curated notes | Backend-specific model files and runtime settings |
+| SQLite: notes, evidence-bound lessons, optional session outcomes | Backend-specific model files and runtime settings |
 | Prometheus / Grafana: metrics and dashboards | Local indexing CLI / unified stdio Knowledge MCP |
 | Optional Open WebUI and Phoenix | No required persistent application database |
 
@@ -23,10 +23,11 @@ The indexing CLI may run on any machine with access to the source files. It trac
 | --- | --- | ---: |
 | OpenAI-compatible API | Client → gateway | 4000 |
 | REST / streamable HTTP MCP | Client → knowledge service | 8001 |
-| OpenAI-compatible inference | Gateway → llama-swap | 8080 |
+| OpenAI-compatible inference | LiteLLM → placed inference | 8080 |
 | OpenAI-compatible embeddings | Knowledge service / gateway → worker | 8081 |
 | Prometheus metrics | Server → worker exporters | 9100 / 9835 |
 | Dashboards | Browser → server | 3000 |
+| Public research (optional) | Gateway / trusted host → separately placed broker → SearXNG/public HTTPS | 8002 |
 
 ## Transparent request enrichment
 
@@ -35,7 +36,11 @@ local OpenAI-compatible URL. Managed workers can enroll their approved checkout
 IDs using an independent host credential; the gateway then retrieves indexed
 references automatically for eligible text turns, while generic existing-key
 clients remain unaugmented. It never grants access from prompts/headers or
-executes client tools. LiteLLM stays on the private Compose network. See the
+executes client tools. With explicit live research opt-in it plans public
+queries using the trusted local model and requests evidence through the
+separate [Research Broker](docs/live-research.md); the agent can request
+live public evidence through its same scoped Gateway. LiteLLM stays on
+the private Compose network. See the
 linked architecture and acceptance gates for the exact API surface and limits.
 
 ## Deployment

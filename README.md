@@ -82,3 +82,13 @@ path, repair-aware incremental synchronization, current graph hints,
 trusted session outcomes in Explorer, and a paired same-model benchmark.
 No additional required services or MCP installations. Real target-host
 acceptance and repeated coding-task success benchmarks remain open.
+
+## Live public research
+
+Opt-in scoped automatic gap planning and same-turn public evidence injection,
+plus on-demand research through the existing sandboxed Knowledge MCP. No
+static topic catalogue is required for discovery. The independent broker
+retains its public-only network boundary; private deployments keep live
+research disabled. Optional operator-approved source retention reuses the
+Knowledge index and Explorer. See [live research activation, privacy and
+acceptance](docs/live-research.md).

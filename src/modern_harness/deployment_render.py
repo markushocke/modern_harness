@@ -127,6 +127,11 @@ def render(topology, host, folder, source=None):
                        "HARNESS_INTELLIGENCE_MODELS": ",".join(topology.aliases()),
                        "HARNESS_UPSTREAM_URL": topology.url("routing", n),
                        "HARNESS_KNOWLEDGE_URL": topology.url("knowledge", n)}
+                research = topology.intelligence.lifecycle.research
+                if research and research.live:
+                    env.update(HARNESS_LIVE_RESEARCH=research.live.model_dump_json(exclude={"retain"}),
+                               HARNESS_RESEARCH_URL=topology.url("research", n),
+                               HARNESS_RESEARCH_KEY=key("HARNESS_RESEARCH_KEY"))
                 svc["command"] = ["uvicorn", "modern_harness.intelligence_gateway:from_env", "--factory",
                                   "--host", "0.0.0.0", "--port", str(d.port), "--no-access-log"]
                 svc["healthcheck"] = _health(d.health, d.port)

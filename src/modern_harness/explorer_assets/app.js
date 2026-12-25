@@ -266,7 +266,18 @@ async function outcomes() {
       el("p", gateway ? "Gateway: " + (gateway.decisions.enriched || 0) + " enriched / " +
         (gateway.decisions.cached || 0) + " cached / " + gateway.transport_failures +
         " transport failures; " + gateway.injected_items + " reference injections" : "No scoped gateway audit captured"));
+    if (gateway && Object.keys(gateway.live_research || {}).length) {
+      const live = gateway.live_research;
+      box.append(el("p", "Live web research: " + (live.planned || 0) + " plans · " +
+        (live.searches || 0) + " searches · " + (live.documents || 0) + " fetched · " +
+        (live.retained || 0) + " retained · " + (live.tool_results || 0) + " tool results · " +
+        (live.denied || 0) + " denied · " +
+        ((live.failed || 0) + (live.fetch_failures || 0) + (live.retention_failures || 0)) + " failures"));
+    }
     const proof = el("ul");
+    if (gateway) for (const ref of (gateway.live_references || [])) {
+      proof.append(el("li", "Live public reference · " + ref.source + " · " + date(ref.retrieved_at) + " · " + ref.digest));
+    }
     for (const evidence of item.test_evidence) {
       proof.append(el("li", "Checkout " + evidence.repository_id + " · " + evidence.tests + " tests · snapshot " +
         evidence.snapshot + " · JUnit SHA-256 " + evidence.junit_sha256));

@@ -152,3 +152,45 @@ def refresh(cfg, folder, *, requested_topics=None, broker_transport=None, knowle
                 result["topics"][topic.id] = {"status": "failed"}
                 result["failed"] += 1
     return result
+
+
+
+def collect_live_documents(http, session_url, admin, token, policy):
+    """Bounded export only to the independently authenticated host."""
+    raw = bytearray()
+    with http.stream("GET", session_url + "/live-documents", headers={
+            "Authorization": "Bearer " + admin, "X-Harness-Session": token}) as response:
+        response.raise_for_status()
+        for block in response.iter_bytes():
+            raw.extend(block)
+            if len(raw) > 4 * MAX_BODY:
+                raise ValueError("Live research export exceeds byte budget")
+    data = json.loads(raw)
+    documents = data["documents"]
+    if not isinstance(documents, list) or len(documents) > policy.max_attempts_per_session * policy.max_documents:
+        raise ValueError("Invalid live research export")
+    return [PublicDocument.model_validate(doc) for doc in documents]
+
+
+def retain_live_documents(cfg, documents, policies, *, transport=None):
+    """Search is unrestricted by storage permission; imports are not."""
+    from .live_research import checked_document
+    result = {"retained": 0, "retention_failures": 0}
+    seen = set()
+    with httpx.Client(base_url=cfg.server.knowledge, timeout=600, trust_env=False,
+                      follow_redirects=False, headers={"Authorization": "Bearer " + os.environ["HARNESS_API_KEY"]},
+                      transport=transport) as knowledge:
+        for doc in documents:
+            try:
+                checked_document(doc)
+                requested = approved_policy(doc.requested_url, policies)
+                canonical = approved_policy(doc.canonical_url, policies)
+                if (requested is None or canonical is None or requested.license != canonical.license
+                        or doc.canonical_url in seen):
+                    continue
+                seen.add(doc.canonical_url)
+                ingest(doc, canonical.license, knowledge)
+                result["retained"] += 1
+            except (ValueError, OSError, httpx.HTTPError):
+                result["retention_failures"] += 1
+    return result
