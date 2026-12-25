@@ -25,6 +25,7 @@ case "$bind" in
 esac
 harness_key=$(openssl rand -hex 32)
 grafana_key=$(openssl rand -hex 32)
+gateway_admin_key=$(openssl rand -hex 32)
 # Reuse an existing backend key if supplied; otherwise create a separate one.
 inference_key=${INFERENCE_API_KEY:-$(openssl rand -hex 32)}
 case "$inference_key" in
@@ -37,6 +38,7 @@ BIND_IP=$bind
 HARNESS_WORKER_HOST=$host
 HARNESS_SERVER_HOST=$server
 HARNESS_API_KEY=$harness_key
+HARNESS_GATEWAY_ADMIN_KEY=$gateway_admin_key
 GRAFANA_PASSWORD=$grafana_key
 GATEWAY_CONFIG=./config/litellm.single.yaml
 INFERENCE_MODEL=$model

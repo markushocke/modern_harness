@@ -6,6 +6,7 @@ host = "nas.example.internal" # or export HARNESS_SERVER_HOST; set once
 # gateway = "https://gateway.example.internal/v1"
 # knowledge = "https://knowledge.example.internal"
 model = "coding"
+# intelligence = true # after deploying gateway and saving independent key: harness worker set-key --gateway
 
 [inference]
 backend = "strata"

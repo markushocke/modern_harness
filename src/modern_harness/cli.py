@@ -25,7 +25,7 @@ def main():
     from . import research_cli
     research_cli.configure(sub.add_parser("research", help="Operator-only public research"))
     intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
-    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status"])
+    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "gateway-check"])
     intelligence.add_argument("project", nargs="?")
     intelligence.add_argument("--workspace")
     intelligence.add_argument("--repository")
@@ -37,7 +37,7 @@ def main():
     intelligence.add_argument("--python", default="/usr/bin/python3")
     intelligence.add_argument("--prepare-project", action="store_true")
     intelligence.add_argument("--install-only", action="store_true")
-    intelligence.add_argument("--query", help="Learning focus")
+    intelligence.add_argument("--query", help="Learning focus or gateway-check query")
     intelligence.add_argument("--idle-confirmed", action="store_true", help="Operator confirms model is idle")
     intelligence.add_argument("--store", action="store_true", help="Store extracted candidates as pending")
     intelligence.add_argument("--index", help="SCIP print --json output")
@@ -80,6 +80,14 @@ def main():
                     raise ValueError("verify requires --verification-spec")
                 from .verification import verify, load_spec
                 result = verify(cfg, config_path, selection, load_spec(args.verification_spec))
+                if not result["verified"]:
+                    print(json.dumps(result, indent=2))
+                    raise SystemExit(1)
+            elif args.action == "gateway-check":
+                if not args.query:
+                    raise ValueError("gateway-check requires --query")
+                from .gateway_session import gateway_check
+                result = gateway_check(cfg, selection, managed_cache(), args.query, idle_confirmed=args.idle_confirmed)
                 if not result["verified"]:
                     print(json.dumps(result, indent=2))
                     raise SystemExit(1)

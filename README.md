@@ -14,7 +14,7 @@ Modern Harness connects coding agents and applications to local inference, persi
 
 | Server | Worker |
 | --- | --- |
-| LiteLLM · FastAPI · MCP | llama-swap · llama.cpp / Strata |
+| Intelligence Gateway · LiteLLM · FastAPI · MCP | llama-swap · llama.cpp / Strata |
 | Qdrant · SQLite | FastEmbed |
 | Prometheus · Grafana | System / accelerator exporters |
 | Optional Phoenix · Open WebUI | Model files and runtime configuration |
@@ -88,6 +88,19 @@ llama-swap starts and stops the selected engine on demand; use one model per ses
 Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, unified local knowledge MCP, managed worker CLI and Knowledge Explorer are included; retrieval quality validation, complete AI tracing, real engine-switch, nono/OpenCode and distributed deployment acceptance remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
 
 #LocalAI #MCP #RAG #SelfHosted #Observability
+
+## Intelligence Gateway
+
+The same OpenAI-compatible URL now routes through a local intelligence
+middleware before internal LiteLLM. Opt in with `server.intelligence = true`
+and an independent host registration key; `harness work .` automatically
+registers the selected checkout, indexes it and enriches eligible model
+requests with bounded repository knowledge and optional reviewed/public
+references. Tool continuations reuse the reference block without altering
+tool ordering. Ordinary API key clients and internal inference requests
+remain unaugmented. See [gateway upgrade, usage and acceptance plan](docs/intelligence-gateway.md).
+Actual Strata/OpenCode/nono acceptance and autonomous research/learning
+quality gates are still open.
 
 ## Managed knowledge lifecycle
 

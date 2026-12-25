@@ -29,6 +29,7 @@ class Server(Strict):
     gateway: str
     knowledge: str
     model: str = "coding"
+    intelligence: bool = False # host registers a scoped gateway credential
 
     @model_validator(mode="before")
     @classmethod
@@ -42,6 +43,12 @@ class Server(Strict):
             value.setdefault("gateway", gateway)
             value.setdefault("knowledge", knowledge)
         return value
+
+    @model_validator(mode="after")
+    def scoped_url(self):
+        if self.intelligence and not self.gateway.endswith("/v1"):
+            raise ValueError("Intelligence gateway URL must end in /v1")
+        return self
 
     @field_validator("gateway", "knowledge")
     @classmethod
@@ -264,6 +271,10 @@ class WorkerConfig(Strict):
 
     @model_validator(mode="after")
     def validate_ports(self):
+        if self.server.intelligence:
+            # Explicit opt-in to scoped gateway retrieval also prepares the
+            # approved checkout index at agent startup, without a second flag.
+            self.intelligence.auto_index = True
         if self.agent.output >= self.agent.context:
             raise ValueError("Agent output limit must be smaller than context limit")
         urls = [self.inference.url]

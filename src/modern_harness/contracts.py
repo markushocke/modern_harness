@@ -1,5 +1,5 @@
-from pydantic import BaseModel, Field
-from uuid import uuid5, NAMESPACE_URL
+from pydantic import BaseModel, Field, model_validator
+from uuid import UUID, uuid5, NAMESPACE_URL
 
 PUBLIC_RESEARCH_ID = str(uuid5(NAMESPACE_URL, "modern-harness:public-research"))
 
@@ -16,6 +16,18 @@ class Search(RepoScope):
     query: str = Field(min_length=1, max_length=8000)
     limit: int = Field(default=5, ge=1, le=30)
     source: str | None = Field(default=None, max_length=2048)
+
+class ContextSearch(BaseModel):
+    query: str = Field(min_length=1, max_length=8000)
+    repository_ids: list[UUID] = Field(min_length=1, max_length=9)
+    limit: int = Field(default=3, ge=1, le=5)
+
+    @model_validator(mode="after")
+    def unique_scopes(self):
+        if len(set(self.repository_ids)) != len(self.repository_ids):
+            raise ValueError("Repository IDs must be distinct")
+        return self
+
 
 class SymbolSearch(RepoScope):
     symbol: str = Field(min_length=1, max_length=512)

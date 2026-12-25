@@ -51,6 +51,13 @@ def test_inventory_legacy_scoped_reads_deletion_and_auth(monkeypatch, tmp_path):
         assert [f["text"] for f in result["items"]] == ["specific_a"]
         result = http.post("/knowledge/search", headers=headers, json={"query":"anything","repository_id":b}).json()
         assert [f["text"] for f in result] == ["specific_b"]
+        scope = {"query": "anything", "repository_ids": [a, b]}
+        assert http.post("/knowledge/context-search", json=scope).status_code == 401
+        batch = http.post("/knowledge/context-search", headers=headers, json=scope)
+        assert batch.status_code == 200
+        assert [g["repository_id"] for g in batch.json()["groups"]] == [a, b]
+        assert [[hit["text"] for hit in g["results"]] for g in batch.json()["groups"]] == [["specific_a"], ["specific_b"]]
+        assert http.post("/knowledge/context-search", headers=headers, json={**scope, "repository_ids": [a, a]}).status_code == 422
         assert http.post("/knowledge/symbol", headers=headers,json={"symbol":"specific_a","repository_id":b}).json() == []
         assert http.get("/memory/search", headers=headers, params={"scope":a}).json()["items"][0]["note"] == "specific_a"
         assert http.post("/knowledge/remove-source", headers=headers, json={"source":source}).status_code == 400

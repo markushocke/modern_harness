@@ -78,3 +78,18 @@ Implemented pilot and remaining release gates: [Intelligence pilot](docs/intelli
 - [ ] K5: scoped candidate evidence, manual review, persisted-snapshot invalidation, CLI and Explorer implemented; explicit local model extraction and independent review token implemented; changed/checkpointed-source session-end extraction and exact active-candidate de-duplication implemented; validated test evidence linkage and real model acceptance pending.
 - [ ] K6: gold-location retrieval benchmark and explicit offline nono build/test verification with fresh JUnit, input fingerprints and private reports implemented; automatic enrolled primary/changed-owner gates and per-stage lifecycle reports implemented; controlled repeated model runs, validated lesson linkage, visual feedback and target-worker verification pending.
 - [ ] K7: opt-in worker configuration, pin validation, status/agent --check and pilot instructions implemented; versioned installer and rollback/backup instructions implemented; one-command opt-in lifecycle, diagnostic status and session lock implemented; real upgrade and hardware gates pending.
+
+
+## A — Client-independent Intelligence Gateway
+
+Implementation and activation: [Intelligence Gateway](docs/intelligence-gateway.md).
+This is a generic API layer, not an OpenCode-only task orchestrator.
+
+- [x] A1 implementation: fixed local API front of LiteLLM on existing port 4000, bounded request surface, authenticated forwarding, SSE/HTTP error preservation and cancellation; real loopback provider-fixture transport test.
+- [x] A2 implementation: independent host registration credential, scoped short-lived bearer from approved checkout identities and local model; deterministic request eligibility and private query shaping.
+- [x] A3 implementation: one query embedding across approved ranks, optional reviewed/public references, bounded injection/relative provenance, fail-open with explicit outcome, exact-prefix tool-loop cache.
+- [ ] A1–A3 target release gate: actual NAS Compose, Strata and OpenCode (including live tool calls and effective nono credential denial); model context/latency and retrieval quality.
+- [ ] A4: imported public retrieval integrated and existing curated research lifecycle retained; automatic controlled knowledge-gap assessment/queue and actual broker acceptance pending.
+- [ ] A5: context and transport counters implemented; trustworthy agent task/verification events and structured result analysis pending.
+- [ ] A6: reuse existing changed/evidence-bound pending learning, not completion-based auto approval; link reviewed lessons to verified outcomes and reuse evidence.
+- [ ] A7: scoped reference report/gateway-check, Prometheus and Grafana dashboard implemented; repeated comparative real task benchmarks, historical Explorer quality metrics and release review pending.

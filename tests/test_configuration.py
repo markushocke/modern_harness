@@ -73,7 +73,9 @@ def test_init_env_does_not_overwrite(tmp_path):
     assert settings["INFERENCE_API_KEY"] == "existing-backend-key"
     assert settings["GATEWAY_CONFIG"] == "./config/litellm.single.yaml"
     assert len(settings["HARNESS_API_KEY"]) == 64
-    assert settings["HARNESS_API_KEY"] != settings["GRAFANA_PASSWORD"]
+    assert len(settings["HARNESS_GATEWAY_ADMIN_KEY"]) == 64
+    assert len({settings["HARNESS_API_KEY"], settings["GRAFANA_PASSWORD"],
+                settings["HARNESS_GATEWAY_ADMIN_KEY"]}) == 3
     assert subprocess.run(run, env=env).returncode != 0
     assert output.read_text() == value
 

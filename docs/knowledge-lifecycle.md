@@ -2,7 +2,8 @@
 
 One opt-in, one normal command. This is a host-owned orchestration layer around
 the existing worker, MCP, graph, research and verification components. It is
-not another agent framework. It does not install models/tools from OpenCode.
+not another agent framework. For the client-independent automatic request
+enrichment layer, see [Intelligence Gateway](intelligence-gateway.md). It does not install models/tools from OpenCode.
 
 ## Basic activation
 

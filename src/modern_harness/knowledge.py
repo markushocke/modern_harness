@@ -99,26 +99,45 @@ class Knowledge:
                 raise
             OPERATIONS.labels("replace", "ok").inc()
 
+    def _search_vector(self, vector, limit, source=None, repository_id=None):
+        candidates = max(20, limit * 4)
+        filter_ = self.source_filter(source, repository_id)
+        prefetch = [models.Prefetch(query=vector["dense"], using="dense", filter=filter_, limit=candidates)]
+        if vector["bm25"].indices:
+            prefetch.append(models.Prefetch(query=vector["bm25"], using="bm25", filter=filter_, limit=candidates))
+        if len(prefetch) == 1:
+            result = self.db.query_points(self.collection, query=vector["dense"], using="dense", query_filter=filter_, limit=limit)
+        else:
+            result = self.db.query_points(self.collection, prefetch=prefetch, query=models.FusionQuery(fusion=models.Fusion.RRF), query_filter=filter_, limit=limit)
+        return [{"score": p.score, **self.public_payload(p.payload)} for p in result.points]
+
     def search(self, query, limit=5, source=None, repository_id=None):
         with LATENCY.labels("search").time(), LOCK:
             try:
                 self.ensure()
                 vector = self.vectors([query], query=True)[0]
-                candidates = max(20, limit * 4)
-                filter_ = self.source_filter(source, repository_id)
-                prefetch = [models.Prefetch(query=vector["dense"], using="dense", filter=filter_, limit=candidates)]
-                if vector["bm25"].indices:
-                    prefetch.append(models.Prefetch(query=vector["bm25"], using="bm25", filter=filter_, limit=candidates))
-                if len(prefetch) == 1:
-                    result = self.db.query_points(self.collection, query=vector["dense"], using="dense", query_filter=filter_, limit=limit)
-                else:
-                    result = self.db.query_points(self.collection, prefetch=prefetch, query=models.FusionQuery(fusion=models.Fusion.RRF), query_filter=filter_, limit=limit)
-                hits = [{"score": p.score, **self.public_payload(p.payload)} for p in result.points]
+                hits = self._search_vector(vector, limit, source, repository_id)
             except Exception:
                 OPERATIONS.labels("search", "error").inc()
                 raise
             OPERATIONS.labels("search", "ok").inc()
             return hits
+
+    def search_context(self, query, repository_ids, limit=3):
+        """One hybrid query embedding for independent, explicitly scoped ranks."""
+        from .contracts import ContextSearch
+        scope = ContextSearch(query=query, repository_ids=repository_ids, limit=limit)
+        with LATENCY.labels("context_search").time(), LOCK:
+            try:
+                self.ensure()
+                vector = self.vectors([query], query=True)[0]
+                groups = [{"repository_id": str(rid), "results": self._search_vector(vector, limit, repository_id=str(rid))}
+                          for rid in scope.repository_ids]
+            except Exception:
+                OPERATIONS.labels("context_search", "error").inc()
+                raise
+            OPERATIONS.labels("context_search", "ok").inc()
+            return {"groups": groups}
 
     @staticmethod
     def public_payload(payload):

@@ -17,6 +17,7 @@ def configure(sub):
     keys = key.add_mutually_exclusive_group()
     keys.add_argument("--inference", action="store_true", help="Backend key for doctor, not passed to OpenCode")
     keys.add_argument("--research", action="store_true", help="Independent broker key, never passed to OpenCode")
+    keys.add_argument("--gateway", action="store_true", help="Independent gateway administrator key, host only")
     for name in ("up", "down", "status", "logs", "doctor"):
         commands.add_parser(name)
     for name in ("agent", "work"):
@@ -79,7 +80,7 @@ def doctor(cfg):
 def run(args):
     if args.cmd == "worker":
         if args.worker_cmd == "set-key":
-            save_key("INFERENCE_API_KEY" if args.inference else "HARNESS_RESEARCH_KEY" if args.research else "HARNESS_API_KEY")
+            save_key("INFERENCE_API_KEY" if args.inference else "HARNESS_RESEARCH_KEY" if args.research else "HARNESS_GATEWAY_ADMIN_KEY" if args.gateway else "HARNESS_API_KEY")
             return 0
         services = Services()
         if args.worker_cmd == "down":

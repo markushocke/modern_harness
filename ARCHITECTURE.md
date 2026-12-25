@@ -8,7 +8,7 @@ Modern Harness separates persistent AI infrastructure from compute-intensive exe
 
 | Server — persistent services | Worker — compute services |
 | --- | --- |
-| LiteLLM: stable model aliases and API gateway | llama-swap: exclusive engine lifecycle; llama.cpp / Strata: inference |
+| Intelligence Gateway: public API, scoped context; private LiteLLM: model aliases | llama-swap: exclusive engine lifecycle; llama.cpp / Strata: inference |
 | FastAPI / MCP: knowledge access and memory tools | FastEmbed: embedding generation |
 | Qdrant: hybrid vector index and source metadata | System and accelerator exporters |
 | SQLite: explicitly curated notes | Backend-specific model files and runtime settings |
@@ -28,11 +28,22 @@ The indexing CLI may run on any machine with access to the source files. It trac
 | Prometheus metrics | Server → worker exporters | 9100 / 9835 |
 | Dashboards | Browser → server | 3000 |
 
+## Transparent request enrichment
+
+The [Intelligence Gateway](docs/intelligence-gateway.md) exposes the unchanged
+local OpenAI-compatible URL. Managed workers can enroll their approved checkout
+IDs using an independent host credential; the gateway then retrieves indexed
+references automatically for eligible text turns, while generic existing-key
+clients remain unaugmented. It never grants access from prompts/headers or
+executes client tools. LiteLLM stays on the private Compose network. See the
+linked architecture and acceptance gates for the exact API surface and limits.
+
 ## Engine switching
 
 ```mermaid
 flowchart LR
-  C[Client] --> G[LiteLLM gateway]
+  C[Client] --> I[Intelligence Gateway :4000]
+  I --> G[Private LiteLLM]
   G --> S[llama-swap :8080]
   S -->|coding-dense| D[llama.cpp :8082]
   S -->|coding-fast| F[Strata :8083]

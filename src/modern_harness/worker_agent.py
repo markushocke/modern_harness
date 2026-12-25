@@ -44,10 +44,11 @@ def merged_config(base, cfg, session=None, *, checkpoint=False):
     providers = config.setdefault("providers", {})
     if not isinstance(providers, dict):
         raise ValueError("Expected OpenCode V2 providers object")
+    model_key = "HARNESS_MODEL_KEY" if cfg.server.intelligence else "HARNESS_API_KEY"
     providers["harness"] = {
         "name": "Modern Harness", "package": "@opencode/ai/providers/openai-compatible",
-        "env": ["HARNESS_API_KEY"],
-        "settings": {"baseURL": cfg.server.gateway, "apiKey": "{env:HARNESS_API_KEY}"},
+        "env": [model_key],
+        "settings": {"baseURL": cfg.server.gateway, "apiKey": "{env:" + model_key + "}"},
         "models": {cfg.server.model: {"name": "Harness / Strata",
                    "capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
                    "limit": {"context": cfg.agent.context, "output": cfg.agent.output}}},
@@ -151,6 +152,9 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     # this invocation, so never persist it (or grant a broader parent path).
     for path in (Path(canary_path), *privileged_ipc_paths()):
         command.extend(["--suppress-save-prompt", str(path)])
+    if cfg.server.intelligence and not (verification or graph_build or refresh or attach_socket):
+        from .credentials import key_path
+        command.extend(["--suppress-save-prompt", str(key_path("HARNESS_GATEWAY_ADMIN_KEY"))])
     sock = lan_socket or attach_socket
     if sock is not None:
         # Exactly one CONNECT-only Unix socket. Network namespace stays enabled.
@@ -190,6 +194,12 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
                (executable(cfg.agent.executable), "OpenCode executable"),
                (state_dir(), "Worker service state")]
     trusted.append((executable(cfg.inference.executable), "Strata executable"))
+    if cfg.server.intelligence:
+        from .credentials import key_path
+        admin_file = key_path("HARNESS_GATEWAY_ADMIN_KEY").resolve()
+        trusted.append((admin_file, "Gateway administrator credential"))
+        if any(admin_file.is_relative_to(Path(p).expanduser().resolve()) for p in cfg.agent.read):
+            raise ValueError("Agent read grants must not expose the gateway administrator credential")
     if cfg.agent.lan:
         for path in (cfg.agent.lan.tls_cert, cfg.agent.lan.tls_key):
             if path:
@@ -252,7 +262,9 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             base = json5.load(source, allow_duplicate_keys=False)
     folder = state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp:
+    from .gateway_session import model_session
+    with (tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp,
+          model_session(cfg, selection, managed_cache(), enabled=not refresh_only) as model_key):
         config_dir = Path(temp)
         from .intelligence import prepare_session
         intelligence_path = prepare_session(cfg.intelligence, selection, config_dir, managed_cache())
@@ -274,6 +286,12 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                    HARNESS_LEARNING="1" if cfg.intelligence.learning else "0",
                    HARNESS_REFRESH_INTERVAL=str(cfg.intelligence.refresh_interval_seconds),
                    HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0")
+        if cfg.server.intelligence and not refresh_only:
+            from .credentials import key_path
+            env["HARNESS_MODEL_KEY"] = model_key
+            admin_file = key_path("HARNESS_GATEWAY_ADMIN_KEY")
+            if admin_file.exists():
+                env["HARNESS_ADMIN_FILE_PROBE"] = str(admin_file)
         if checkpoint_id is not None:
             env["HARNESS_CHECKPOINT_ID"] = checkpoint_id
             life = cfg.intelligence.lifecycle
@@ -344,8 +362,24 @@ async def _mcp_check():
             return sorted(tools)
 
 
+def check_admin_file():
+    """Test the actual private file's open permission; never read its content."""
+    path = os.getenv("HARNESS_ADMIN_FILE_PROBE")
+    if not path:
+        return
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno not in (errno.EACCES, errno.EPERM, errno.ENOENT):
+            raise RuntimeError("Cannot establish that nono denied access to the gateway administrator credential") from None
+    else:
+        os.close(fd)
+        raise RuntimeError("Sandbox can open the gateway administrator credential; refusing to run OpenCode")
+
+
 def check_ipc():
     """Never send data to privileged daemons. A successful connect itself is a failure."""
+    check_admin_file()
     canary = os.environ.get("HARNESS_IPC_CANARY")
     if not canary:
         raise RuntimeError("Host IPC canary missing; start via harness agent/work")
@@ -372,7 +406,7 @@ def check_inside():
     check_ipc()
     with client() as http:
         knowledge = request(http, "GET", "/knowledge/info")
-    with client(os.environ["HARNESS_GATEWAY_URL"]) as http:
+    with client(os.environ["HARNESS_GATEWAY_URL"], os.getenv("HARNESS_MODEL_KEY")) as http:
         # Use full URL to retain the /v1 base path with all httpx versions.
         models = request(http, "GET", os.environ["HARNESS_GATEWAY_URL"].rstrip("/") + "/models")
     tools = asyncio.run(asyncio.wait_for(_mcp_check(), timeout=120))

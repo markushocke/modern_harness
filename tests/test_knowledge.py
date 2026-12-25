@@ -34,3 +34,24 @@ def test_long_line_locations():
     from modern_harness.indexer import chunks
     fragments = list(chunks("a.cpp", "a" * 8000))
     assert len({(f.line, f.offset) for f in fragments}) == len(fragments)
+
+
+def test_scoped_context_search_embeds_query_once(monkeypatch):
+    from uuid import uuid4
+    from modern_harness.contracts import SourceMetadata
+    monkeypatch.setenv("EMBED_DIM", "3")
+    query_calls = []
+    def embed(texts, query=False):
+        if query:
+            query_calls.append(texts)
+        return fake_embeddings(texts, query)
+    knowledge = Knowledge(db=QdrantClient(":memory:"), embedder=embed)
+    ids = [str(uuid4()) for _ in range(3)]
+    for i, rid in enumerate(ids):
+        knowledge.replace("same.cpp", [Fragment(source="same.cpp", text=f"RPC {i}")],
+            SourceMetadata(repository_id=rid, repository_name="repo", repository_root="/fixture",
+                           relative_path="same.cpp", digest="a" * 64))
+    result = knowledge.search_context("RPC", ids[:2])
+    assert query_calls == [["RPC"]]
+    assert [g["repository_id"] for g in result["groups"]] == ids[:2]
+    assert [[r["text"] for r in g["results"]] for g in result["groups"]] == [["RPC 0"], ["RPC 1"]]

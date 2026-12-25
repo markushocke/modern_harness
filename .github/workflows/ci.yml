@@ -18,6 +18,11 @@ jobs:
           python - <<'PY'
           import json
           s = json.load(open("/tmp/compose-config.json"))["services"]
+          assert not s["gateway"].get("ports")
+          assert str(s["intelligence_gateway"]["ports"][0]["published"]) == "4000"
+          assert s["intelligence_gateway"]["ports"][0]["target"] == 4000
+          assert s["gateway"]["environment"]["HARNESS_GATEWAY_ADMIN_KEY"] == ""
+          assert s["knowledge"]["environment"]["HARNESS_GATEWAY_ADMIN_KEY"] == ""
           assert s["gateway"]["environment"]["INFERENCE_URL"] == "http://compute.example.internal:8080/v1"
           assert s["gateway"]["environment"]["EMBED_URL"] == "http://compute.example.internal:8081/v1"
           assert s["knowledge"]["environment"]["EMBED_URL"] == "http://compute.example.internal:8081/v1"
@@ -32,6 +37,7 @@ jobs:
             grep -q compute.example.internal:8080 /tmp/modern-harness-prometheus.yml
             grep -q compute.example.internal:9100 /tmp/modern-harness-prometheus.yml
             grep -q compute.example.internal:9835 /tmp/modern-harness-prometheus.yml
+            grep -q intelligence_gateway:4000 /tmp/modern-harness-prometheus.yml
             grep -q "metrics_path: /metrics/prometheus" /tmp/modern-harness-prometheus.yml
           '
       - run: python -m compileall -q src tests

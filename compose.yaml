@@ -9,10 +9,20 @@ services:
       LITELLM_FAST_MODEL: openai/${INFERENCE_FAST_MODEL:-coding-fast}
       LITELLM_EMBED_MODEL: openai/${EMBED_MODEL:?set model}
       HARNESS_REVIEW_KEY: "" # operator review key is for knowledge only
+      HARNESS_GATEWAY_ADMIN_KEY: "" # never expose registration key to LiteLLM
     env_file: .env
     extra_hosts: ["host.docker.internal:host-gateway"]
     volumes: ["${GATEWAY_CONFIG:-./config/litellm.yaml}:/app/config.yaml:ro"]
+    restart: unless-stopped
+  intelligence_gateway:
+    build: .
+    command: ["uvicorn", "modern_harness.intelligence_gateway:from_env", "--factory", "--host", "0.0.0.0", "--port", "4000", "--no-access-log"]
+    environment:
+      HARNESS_API_KEY: ${HARNESS_API_KEY:?set key}
+      HARNESS_GATEWAY_ADMIN_KEY: ${HARNESS_GATEWAY_ADMIN_KEY:-}
+      HARNESS_INTELLIGENCE_MODELS: ${HARNESS_INTELLIGENCE_MODELS:-coding,coding-dense,coding-fast}
     ports: ["${BIND_IP:-127.0.0.1}:4000:4000"]
+    depends_on: [gateway, knowledge]
     restart: unless-stopped
   qdrant:
     image: qdrant/qdrant:v1.14.1
@@ -22,6 +32,7 @@ services:
     build: .
     env_file: .env
     environment:
+      HARNESS_GATEWAY_ADMIN_KEY: "" # only the intelligence gateway may register sessions
       QDRANT_URL: http://qdrant:6333
       EMBED_URL: ${EMBED_URL:-http://${HARNESS_WORKER_HOST:-host.docker.internal}:8081/v1}
     extra_hosts: ["host.docker.internal:host-gateway"]
@@ -60,7 +71,7 @@ services:
     image: ghcr.io/open-webui/open-webui:main
     profiles: [ui]
     environment:
-      OPENAI_API_BASE_URL: http://gateway:4000/v1
+      OPENAI_API_BASE_URL: http://intelligence_gateway:4000/v1
       OPENAI_API_KEY: ${HARNESS_API_KEY:?set key}
       ENABLE_OLLAMA_API: "false"
     volumes: ["webui:/app/backend/data"]

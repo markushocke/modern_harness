@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from prometheus_client import make_asgi_app
-from .contracts import Fragment, Search, SymbolSearch, SourceMetadata, SourceRef
+from .contracts import Fragment, Search, ContextSearch, SymbolSearch, SourceMetadata, SourceRef
 from .knowledge import Knowledge
 from .memory import search_notes, save_note, forget_note, note_counts
 
@@ -87,6 +87,10 @@ def knowledge_info():
 @app.post("/knowledge/search",dependencies=[Depends(authorize)])
 def search(body: Search):
     return Knowledge().search(body.query,body.limit,body.source,body.repository_id)
+@app.post("/knowledge/context-search", dependencies=[Depends(authorize)])
+def context_search(body: ContextSearch):
+    return Knowledge().search_context(body.query, body.repository_ids, body.limit)
+
 @app.post("/knowledge/symbol",dependencies=[Depends(authorize)])
 def symbol(body: SymbolSearch):
     return Knowledge().search_symbol(body.symbol,body.limit,body.source,body.repository_id)
