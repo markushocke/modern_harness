@@ -162,6 +162,8 @@ id = "coroutine_docs"
 query = "C++ coroutine cancellation documentation"
 max_documents = 2
 prefetch = false
+# Optional: automatic gateway topic hints (no private query egress).
+gateway_triggers = ["coroutine cancellation", "co_await"]
 
 [[intelligence.lifecycle.research.topics.allowed]]
 url = "https://example.org/docs/"

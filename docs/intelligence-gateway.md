@@ -150,7 +150,19 @@ administrator credential file, if present. Never grant this file to nono.
    without another embedding query (8 blocks per session, 10-minute lookup TTL,
    in memory; no raw messages or model replies stored). Cache misses do not
    trigger additional retrieval on tool continuations.
-5. The same HTTP request is sent to LiteLLM's internal fixed endpoint with
+5. Optional gateway-assisted research: when the lifecycle has an approved
+   topic with explicit gateway_triggers, a fresh user query that literally
+   mentions a trigger but lacks matching selected public references can queue
+   its ID (at most two automatic topics per managed session). The host
+   collects and revalidates the IDs on normal agent return, merges them into
+   the existing topic queue, and runs its existing curated broker lifecycle.
+   No prompt, private query, URL or model instruction is accepted for egress;
+   the actual public query, license, URL scope and TTL remain operator-owned.
+   New material becomes available to subsequent sessions, not retroactively
+   to the current inference call. This is a conservative topic/gap heuristic,
+   not unrestricted automatic web research. Configure the opt-in triggers
+   using [the existing research profile](knowledge-lifecycle.md).
+6. The same HTTP request is sent to LiteLLM's internal fixed endpoint with
    the existing server credential. Unavailable or inconsistent knowledge
    falls back to the original request within a 5-second retrieval deadline,
    with an explicit outcome. Streaming is byte-preserving, with no synthetic
@@ -207,7 +219,7 @@ does not persist raw prompts/replies. Review LiteLLM/Strata logging separately.
 | A1 | Stable local API front of LiteLLM; auth, body/field limits, HTTP/SSE streaming and disconnect handling | Real LiteLLM/Strata/OpenCode protocol compatibility, including actual tool calls |
 | A2 | Host-issued checkout/model session scope; deterministic turn eligibility and query extraction | Real target nono admin credential isolation and project override checks; richer task-intent classifier |
 | A3 | One hybrid embedding across explicit scopes; bounded references, reviewed lessons and tool-loop cache | Real C++ retrieval relevance, exact token budgeting, measured latency and success delta |
-| A4 | Automatic retrieval of already imported public material when opted in; existing curated host lifecycle fetch | Automatic knowledge-gap classification and controlled approval/queue integration; no free-form private prompt egress |
+| A4 | Automatic imported public retrieval; opt-in host-curated phrase/gap matching and bounded topic-ID handoff to existing broker lifecycle | More capable gap classification and actual broker/egress qualification; no free-form private prompt egress |
 | A5 | Transport results and observable context decisions; cached evidence across tool continuations | Trusted agent task/verification events and structured outcome analysis, not inferred from finish_reason |
 | A6 | Existing post-session changed-source pending extraction and evidence review retained | Link lessons to actual verified build/test evidence and measured reuse |
 | A7 | Source provenance diagnostic, Prometheus/Grafana metrics and existing Knowledge Explorer | Repeated real coding-task benchmarks, retrieval quality and richer historical Explorer views |
@@ -216,7 +228,7 @@ The gateway is implemented as an increment, not a finished autonomous
 research/training system. Unit/ASGI tests and a real loopback TCP test use
 deterministic provider fixtures, including cancellation while waiting for
 upstream headers and while streaming. Local regression after a non-editable
-package reinstall: `python -m pytest -q -rs` — 97 passed, 3 skipped (executor
+package reinstall: `python -m pytest -q -rs` — 99 passed, 3 skipped (executor
 denies Unix socket creation). Python compile, YAML/JSON/XML parsing and
 whitespace checks passed. Docker Compose was not installed in the executor.
 The actual NAS/Strata/nono installation and coding quality gates must still

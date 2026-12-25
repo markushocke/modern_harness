@@ -36,6 +36,7 @@ class Session:
     expires: float
     cache: TurnCache = field(default_factory=TurnCache)
     last_context: dict = field(default_factory=dict)
+    research_requests: list[str] = field(default_factory=list)
 
 
 def _hash(value):
@@ -252,6 +253,13 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             return error(403, "Scoped session credential required", "forbidden")
         return JSONResponse(session.last_context, headers={"Cache-Control": "no-store"})
 
+    @app.get(SESSION_PATH + "/research")
+    async def session_research(request: Request):
+        ok, session = authorized(request)
+        if not ok or session is None:
+            return error(403, "Scoped session credential required", "forbidden")
+        return JSONResponse({"topics": session.research_requests}, headers={"Cache-Control": "no-store"})
+
     async def forward(request, path):
         ok, session = authorized(request)
         scope = session.scope if session else None
@@ -287,7 +295,8 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             nonlocal raw, outcome, count
             if scope is not None and request.method == "POST":
                 with lookup.time():
-                    raw, outcome, references = await enrich(body, raw, scope, app.state.knowledge_http, session.cache)
+                    raw, outcome, references = await enrich(body, raw, scope, app.state.knowledge_http,
+                                                            session.cache, session.research_requests)
                 count = len(references)
                 session.last_context.update(outcome=outcome, items=count, references=references)
             # Ordinary key is deliberately raw: internal learning/model

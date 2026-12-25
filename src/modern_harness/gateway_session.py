@@ -7,12 +7,12 @@ import sys
 import httpx
 
 from .credentials import load_key
-from .gateway_context import Scope
+from .gateway_context import MAX_AUTO_TOPICS, ResearchTrigger, Scope
 from .repository import identity
 
 
 @contextmanager
-def model_session(cfg, selection, cache, *, enabled=True, transport=None):
+def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, transport=None):
     if not cfg.server.intelligence or not enabled:
         yield os.environ["HARNESS_API_KEY"]
         return
@@ -23,10 +23,15 @@ def model_session(cfg, selection, cache, *, enabled=True, transport=None):
     # Identity uses the same cache as the sandboxed MCP/ingest. Send UUIDs only,
     # never checkout paths or credentials from the project. Primary first.
     ordered = sorted(selection.checkouts, key=lambda checkout: checkout.name != selection.primary)
+    lifecycle = cfg.intelligence.lifecycle
+    topics = tuple(ResearchTrigger(id=topic.id, terms=tuple(topic.gateway_triggers))
+                   for topic in lifecycle.research.topics if topic.gateway_triggers
+                   ) if checkpoint_id and lifecycle.enabled and lifecycle.research else ()
     scope = Scope(repositories=tuple(identity(checkout.root, cache / "identity")["repository_id"]
                                      for checkout in ordered),
                   model=cfg.server.model, context=cfg.agent.context, output=cfg.agent.output,
-                  lessons=cfg.intelligence.learning, public_research=cfg.intelligence.public_research)
+                  lessons=cfg.intelligence.learning, public_research=cfg.intelligence.public_research,
+                  research_topics=topics)
     url = cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session"
     with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, transport=transport) as http:
         try:
@@ -39,6 +44,26 @@ def model_session(cfg, selection, cache, *, enabled=True, transport=None):
             raise RuntimeError("Cannot register the intelligence session; check gateway deployment and administrator key") from None
         try:
             yield token
+            # A normal agent return (including a reported failure) hands
+            # only validated topic IDs to the existing host lifecycle queue.
+            # No egress here; the lifecycle owns research policy and timing.
+            if topics:
+                try:
+                    from .task_checkpoint import record_topic, topic_path
+                    result = http.get(url + "/research", headers={"Authorization": "Bearer " + token})
+                    result.raise_for_status()
+                    proposed = result.json()["topics"]
+                    allowed = {topic.id for topic in topics}
+                    if (not isinstance(proposed, list) or len(proposed) > MAX_AUTO_TOPICS or
+                            any(not isinstance(topic, str) or topic not in allowed for topic in proposed)):
+                        raise ValueError("Unapproved gateway topic")
+                    path = topic_path(cache, checkpoint_id)
+                    # Preserve explicit MCP-queued topics as well.
+                    all_allowed = {topic.id for topic in lifecycle.research.topics}
+                    for topic in proposed:
+                        record_topic(path, all_allowed, topic)
+                except (httpx.HTTPError, ValueError, KeyError, TypeError, OSError):
+                    print("Warning: gateway research hints could not be collected; no free-form query was sent.", file=sys.stderr)
         finally:
             try:
                 response = http.delete(url, headers={"Authorization": "Bearer " + token})

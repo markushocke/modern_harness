@@ -79,6 +79,18 @@ class ResearchTopic(Strict):
     allowed: list[ResearchSource] = Field(min_length=1, max_length=8)
     max_documents: int = Field(default=2, ge=1, le=5)
     prefetch: bool = False
+    # Literal topic matching is optional, separate from the public query.
+    # An empty list means no automatic gateway-initiated research.
+    gateway_triggers: list[str] = Field(default_factory=list, max_length=8)
+
+    @field_validator("gateway_triggers")
+    @classmethod
+    def bounded_triggers(cls, values):
+        if any(not 3 <= len(term.strip()) <= 80 or term.strip() != term for term in values):
+            raise ValueError("Gateway topic triggers must contain 3..80 trimmed characters")
+        if len({term.casefold() for term in values}) != len(values):
+            raise ValueError("Duplicate gateway topic trigger")
+        return values
 
     @field_validator("query")
     @classmethod

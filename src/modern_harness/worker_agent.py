@@ -264,7 +264,8 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     from .gateway_session import model_session
     with (tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp,
-          model_session(cfg, selection, managed_cache(), enabled=not refresh_only) as model_key):
+          model_session(cfg, selection, managed_cache(), enabled=not refresh_only,
+                        checkpoint_id=checkpoint_id if not check else None) as model_key):
         config_dir = Path(temp)
         from .intelligence import prepare_session
         intelligence_path = prepare_session(cfg.intelligence, selection, config_dir, managed_cache())

@@ -37,6 +37,7 @@ EMBED_FIELDS = frozenset("model input encoding_format dimensions user".split())
 MAX_CONTEXT_BYTES = 12_000
 MAX_QUERY_CHARS = 4_000
 MAX_ROWS = 12
+MAX_AUTO_TOPICS = 2
 CACHE_ENTRIES = 8
 CACHE_TTL = 600
 FIXED_NOTICE = (
@@ -47,6 +48,21 @@ FIXED_NOTICE = (
 )
 
 
+class ResearchTrigger(BaseModel):
+    # Only IDs and public/operator-owned matching phrases. The broker query,
+    # URLs, licenses, and credentials remain outside this gateway.
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
+    terms: tuple[str, ...] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def validate_terms(self):
+        if (any(not 3 <= len(term.strip()) <= 80 or term != term.strip() for term in self.terms)
+                or len({term.casefold() for term in self.terms}) != len(self.terms)):
+            raise ValueError("Invalid literal triggers")
+        return self
+
+
 class Scope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     repositories: tuple[UUID, ...] = Field(min_length=1, max_length=8)
@@ -55,12 +71,17 @@ class Scope(BaseModel):
     output: int = Field(ge=1)
     lessons: bool = False
     public_research: bool = False
+    research_topics: tuple[ResearchTrigger, ...] = Field(default=(), max_length=8)
 
     @model_validator(mode="after")
     def check_scope(self):
         if (len(set(self.repositories)) != len(self.repositories)
                 or UUID(PUBLIC_RESEARCH_ID) in self.repositories):
             raise ValueError("Use distinct checkout identities; public research is a separate opt-in")
+        if self.research_topics and (not self.public_research or
+                len({t.id for t in self.research_topics}) != len(self.research_topics)
+                or sum(len(term.encode("utf-8")) for t in self.research_topics for term in t.terms) > 4000):
+            raise ValueError("Research topics require explicit public scope and distinct bounded triggers")
         if self.output >= self.context:
             raise ValueError("Output must be smaller than context")
         return self
@@ -249,7 +270,28 @@ def _inject(body, raw, pos, block, budget):
     return None
 
 
-async def enrich(body, raw, scope, http, cache):
+def _matches(terms, text):
+    return any(re.search(r"(?<!\w)" + re.escape(term.casefold()) + r"(?!\w)", text.casefold())
+               for term in terms)
+
+
+def suggest_topics(scope, query, selected, queue):
+    # A heuristic gap: user text mentions a host-curated phrase, but the
+    # selected evidence contains no public reference matching that topic.
+    # Never infer a topic from excerpts or emit query text. At most two
+    # automatic IDs are retained per session; existing host policy controls
+    # whether/when the broker actually fetches (including TTL and URL policy).
+    public = [item["text"] for item in selected if item["kind"] == "public_reference"]
+    for topic in scope.research_topics:
+        if len(queue) >= MAX_AUTO_TOPICS:
+            break
+        if topic.id in queue or not _matches(topic.terms, query):
+            continue
+        if not any(_matches(topic.terms, text) for text in public):
+            queue.append(topic.id)
+
+
+async def enrich(body, raw, scope, http, cache, topic_queue):
     query, budget, outcome, pos = query_and_budget(body, raw, scope)
     if query is None:
         return raw, outcome, []
@@ -296,6 +338,7 @@ async def enrich(body, raw, scope, http, cache):
             output, selected_block = result, block
         if len(selected) == MAX_ROWS:
             break
+    suggest_topics(scope, query, selected, topic_queue)
     if selected:
         references = [{key: value for key, value in item.items() if key != "text"} for item in selected]
         cache.put(turn, selected_block, references)

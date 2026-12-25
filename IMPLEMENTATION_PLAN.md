@@ -89,7 +89,7 @@ This is a generic API layer, not an OpenCode-only task orchestrator.
 - [x] A2 implementation: independent host registration credential, scoped short-lived bearer from approved checkout identities and local model; deterministic request eligibility and private query shaping.
 - [x] A3 implementation: one query embedding across approved ranks, optional reviewed/public references, bounded injection/relative provenance, fail-open with explicit outcome, exact-prefix tool-loop cache.
 - [ ] A1–A3 target release gate: actual NAS Compose, Strata and OpenCode (including live tool calls and effective nono credential denial); model context/latency and retrieval quality.
-- [ ] A4: imported public retrieval integrated and existing curated research lifecycle retained; automatic controlled knowledge-gap assessment/queue and actual broker acceptance pending.
+- [ ] A4: imported public retrieval and optional curated phrase/gap matching, bounded topic-ID handoff into existing host research lifecycle implemented; richer gap analysis and real broker/egress acceptance pending.
 - [ ] A5: context and transport counters implemented; trustworthy agent task/verification events and structured result analysis pending.
 - [ ] A6: reuse existing changed/evidence-bound pending learning, not completion-based auto approval; link reviewed lessons to verified outcomes and reuse evidence.
 - [ ] A7: scoped reference report/gateway-check, Prometheus and Grafana dashboard implemented; repeated comparative real task benchmarks, historical Explorer quality metrics and release review pending.

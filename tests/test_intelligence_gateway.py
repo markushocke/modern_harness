@@ -489,3 +489,83 @@ def test_admin_file_probe_rejects_readable_file(monkeypatch, tmp_path):
         check_admin_file()
     file.unlink()
     check_admin_file()  # absent is not readable
+
+
+def test_gateway_automatically_suggests_only_enrolled_research_ids():
+    backend = Backend()
+    topics = [{"id": "cancel_docs", "terms": ["Cancellation"]},
+              {"id": "coroutine_docs", "terms": ["coroutine"]},
+              {"id": "stream_docs", "terms": ["streaming"]}]
+
+    def empty(request):
+        return httpx.Response(200, json={"groups": [
+             {"repository_id": rid, "results": []} for rid in json.loads(request.content)["repository_ids"]]})
+    backend.knowledge_handler = empty
+    with TestClient(backend.app()) as client:
+        assert client.post(SESSION_PATH, headers=auth(ADMIN), json=scope(research_topics=topics)).status_code == 400
+        token = register(client, public_research=True, research_topics=topics)
+        result = client.post("/v1/chat/completions", headers=auth(token),
+                             json=request_body("Private project details: Cancellation coroutine streaming"))
+        assert result.headers["x-harness-context"] == "no_context"
+        outcome = client.get(SESSION_PATH + "/research", headers=auth(token)).json()
+        assert outcome == {"topics": ["cancel_docs", "coroutine_docs"]}
+        assert client.get(SESSION_PATH + "/research", headers=auth(KEY)).status_code == 403
+        assert all(q.url.host == "knowledge" for q in backend.queries)
+        other = register(client, public_research=True, research_topics=topics)
+        def available(request):
+            return httpx.Response(200, json={"groups": [
+                {"repository_id": rid, "results": [
+                    {**hit(rid, "Cancellation documentation"), "public_source": {"canonical_url": "https://example.org/cancel"}}
+                ] if rid == PUBLIC_RESEARCH_ID else []}
+                for rid in json.loads(request.content)["repository_ids"]]})
+        backend.knowledge_handler = available
+        client.post("/v1/chat/completions", headers=auth(other), json=request_body("Cancellation"))
+        assert client.get(SESSION_PATH + "/research", headers=auth(other)).json() == {"topics": []}
+        # A retrieval outage is not evidence that a specific topic is missing.
+        backend.knowledge_handler = lambda _: httpx.Response(503)
+        client.post("/v1/chat/completions", headers=auth(other), json=request_body("coroutine"))
+        assert client.get(SESSION_PATH + "/research", headers=auth(other)).json() == {"topics": []}
+
+
+def test_host_collects_approved_topic_ids_into_existing_lifecycle_queue(monkeypatch, tmp_path):
+    from modern_harness.gateway_session import model_session
+    from modern_harness.worker_config import WorkerConfig
+    from modern_harness.workspaces import Selection, Checkout
+    from modern_harness.task_checkpoint import load_topics, record_topic, topic_path
+    monkeypatch.setenv("HARNESS_API_KEY", KEY)
+    monkeypatch.setenv("HARNESS_GATEWAY_ADMIN_KEY", ADMIN)
+    config = WorkerConfig.model_validate({
+        "server": {"host": "nas.example.internal", "intelligence": True}, "agent": {},
+        "intelligence": {"lifecycle": {"enabled": True, "research": {"topics": [
+            {"id": "cancel_docs", "query": "Public cancellation documentation", "gateway_triggers": ["Cancellation"],
+             "allowed": [{"url": "https://example.org/docs/", "license": "Approved fixture"}]},
+            {"id": "explicit", "query": "Public C++ concurrency documentation",
+             "allowed": [{"url": "https://example.org/docs/", "license": "Approved fixture"}]},
+        ]}}}})
+    repo = tmp_path / "checkout"
+    repo.mkdir()
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    selection = Selection("checkout", (Checkout("checkout", repo, "write"),))
+    checkpoint = "a" * 32
+    path = topic_path(cache, checkpoint)
+    record_topic(path, {"cancel_docs", "explicit"}, "explicit")
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if request.method == "POST":
+            body = json.loads(request.content)
+            assert body["research_topics"] == [{"id": "cancel_docs", "terms": ["Cancellation"]}]
+            assert "https://example.org" not in request.content.decode()
+            assert "Public cancellation documentation" not in request.content.decode()
+            return httpx.Response(200, json={"api_key": TOKEN})
+        if request.method == "GET":
+            assert request.url.path == SESSION_PATH + "/research"
+            return httpx.Response(200, json={"topics": ["cancel_docs"]})
+        return httpx.Response(204)
+
+    with model_session(config, selection, cache, checkpoint_id=checkpoint, transport=httpx.MockTransport(handler)):
+        pass
+    assert [r.method for r in calls] == ["POST", "GET", "DELETE"]
+    assert load_topics(path, {"cancel_docs", "explicit"}) == ["cancel_docs", "explicit"]
