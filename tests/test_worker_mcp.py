@@ -169,7 +169,8 @@ def test_prepare_task_one_query_with_public_and_reviewed_lessons(tmp_path):
                              transport=httpx.MockTransport(handler), selection=selection)
     result = worker.prepare_context("Cancellation", 12000, learning=True, public_research=True)
     assert calls.count("/knowledge/context-search") == 1
-    assert len(result["code"]["items"]) == 2 and len(result["lessons"]) == 2
+    assert len(result["code"]["items"]) == 2 and len(result["lessons"]) == 3
+    assert result["lessons"][-1]["repository_id"] == PUBLIC_RESEARCH_ID
     assert len(result["public_documents"]) == 1
 
 

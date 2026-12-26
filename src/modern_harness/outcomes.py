@@ -9,6 +9,7 @@ from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .contracts import PUBLIC_RESEARCH_ID
 
 
 
@@ -44,14 +45,19 @@ class GatewayAudit(Strict):
     transport_failures: int = Field(default=0, ge=0)
     lesson_references: tuple[LessonRef, ...] = Field(default=(), max_length=128)
     lesson_references_truncated: bool = False
+    public_candidates: tuple[int, ...] = Field(default=(), max_length=48)
     live_references: tuple[LiveReference, ...] = Field(default=(), max_length=36)
     live_research: dict[Literal["planned", "no_gap", "searches", "documents", "denied", "failed",
-                                "fetch_failures", "busy", "retained", "retention_failures", "tool_requests", "tool_results", "empty_result"], int] = Field(default_factory=dict)
+                                "fetch_failures", "busy", "retained", "retention_failures", "tool_requests", "tool_results", "empty_result",
+                                "analysis_attempts", "analysis_failures", "followup_searches", "findings",
+                                "single_source", "multiple_origins", "conflicted", "retained_findings", "finding_retention_failures"], int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def counts(self):
         if any(type(n) is not int or n < 0 or n > 10**9 for n in (*self.decisions.values(), *self.live_research.values())):
             raise ValueError("Invalid request count")
+        if any(i < 1 for i in self.public_candidates) or len(set(self.public_candidates)) != len(self.public_candidates):
+            raise ValueError("Invalid public candidate identifiers")
         if len({(x.source, x.digest) for x in self.live_references}) != len(self.live_references):
             raise ValueError("Duplicate live references")
         if len(set((x.repository_id, x.lesson_id) for x in self.lesson_references)) != len(self.lesson_references):
@@ -89,9 +95,12 @@ class Outcome(Strict):
             raise ValueError("Invalid outcome repository scope")
         if self.completed_at.utcoffset() is None:
             raise ValueError("Outcome requires a timezone")
-        refs = (*self.candidates, *(self.gateway.lesson_references if self.gateway else ()), *self.test_evidence)
+        refs = (*self.candidates, *self.test_evidence)
         if any(x.repository_id not in scopes for x in refs):
             raise ValueError("Outcome contains a reference outside its workspace")
+        if self.gateway and any(x.repository_id not in scopes and str(x.repository_id) != PUBLIC_RESEARCH_ID
+                                for x in self.gateway.lesson_references):
+            raise ValueError("Gateway lesson outside workspace or public research scope")
         if len({x.repository_id for x in self.test_evidence}) != len(self.test_evidence):
             raise ValueError("Duplicate verification scope")
         if self.verification == "passed":
@@ -128,7 +137,7 @@ def record(outcome):
         lessons_table(db)
         old = db.execute("SELECT record FROM session_outcomes WHERE session_id=?", (session,)).fetchone()
         if old:
-            if old[0] != data:
+            if Outcome.model_validate_json(old[0]) != outcome:
                 raise ValueError("Session outcome is immutable")
             return {"session_id": session, "duplicate": True}
         # Reference only existing lessons in the actual scope. A historical
@@ -138,6 +147,11 @@ def record(outcome):
             row = db.execute("SELECT repository_id FROM lessons WHERE id=?", (ref.lesson_id,)).fetchone()
             if row is None or row[0] != str(ref.repository_id):
                 raise ValueError("Unknown or cross-scope lesson reference")
+        if outcome.gateway:
+            for candidate_id in outcome.gateway.public_candidates:
+                row = db.execute("SELECT repository_id FROM lessons WHERE id=?", (candidate_id,)).fetchone()
+                if row is None or row[0] != PUBLIC_RESEARCH_ID:
+                    raise ValueError("Unknown or nonpublic research candidate")
         db.execute("INSERT INTO session_outcomes VALUES(?,?,?)",
                    (session, outcome.completed_at.isoformat(), data))
         db.executemany("INSERT INTO session_outcome_scopes VALUES(?,?)",

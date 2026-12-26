@@ -45,3 +45,12 @@ Qdrant pages (no embeddings/text loaded for inventory), and paginates results in
 For very large installations a durable source catalogue is a future optimization.
 Knowledge still uses one shared trust domain; scoped search is convenience, not ACL.
 Curated research and bounded lifecycle learning are opt-in; see [consolidation](consolidation.md).
+
+
+For optional comparative public research, select **Public research** and open
+**Candidate lessons**. The source relation identifies supporting or
+contradicting evidence. Multiple origins are not independently verified;
+conflicted claims cannot be approved. Other pending claims need the existing
+independent operator review key. Session outcomes link retained comparative
+candidates and display research counts. Only current approved claims are
+eligible for retrieval; public scope and learning must both be enabled.

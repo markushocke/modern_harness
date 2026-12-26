@@ -101,6 +101,13 @@ class ResearchTopic(Strict):
         return public_query(value)
 
 
+class ResearchAnalysis(Strict):
+    # A single bounded research operation can use additional searches, charged
+    # to the same session attempt budget and total deadline as its first search.
+    max_rounds: int = Field(default=2, ge=1, le=2)
+    max_claims: int = Field(default=3, ge=1, le=4)
+
+
 class LiveResearch(Strict):
     # Explicit acknowledgement: model-generated public queries may disclose
     # private concepts despite minimization/filtering. Leave absent for strict
@@ -112,6 +119,7 @@ class LiveResearch(Strict):
     private_terms: list[str] = Field(default_factory=list, max_length=32)
     # Optional permission to store full text, never a search restriction.
     retain: list[ResearchSource] = Field(default_factory=list, max_length=12)
+    analysis: ResearchAnalysis | None = None
 
     @field_validator("private_terms")
     @classmethod

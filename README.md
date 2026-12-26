@@ -90,5 +90,7 @@ plus on-demand research through the existing sandboxed Knowledge MCP. No
 static topic catalogue is required for discovery. The independent broker
 retains its public-only network boundary; private deployments keep live
 research disabled. Optional operator-approved source retention reuses the
-Knowledge index and Explorer. See [live research activation, privacy and
+Knowledge index and Explorer. Optional comparative analysis adds bounded
+follow-up queries, source-linked public lesson candidates and conflict-aware
+review; approved current findings can be reused across projects. See [live research activation, privacy and
 acceptance](docs/live-research.md).

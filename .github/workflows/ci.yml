@@ -24,7 +24,7 @@ jobs:
           config["deployment"]["research_egress"] = True
           config["placement"]["research"] = {"host": "storage"}
           config["placement"]["searxng"] = {"host": "storage", "runtime": "external", "url": "https://search.example.internal"}
-          config["intelligence"] = {"lifecycle": {"enabled": True, "research": {"live": {"allow_model_query_disclosure": True}}}}
+          config["intelligence"] = {"lifecycle": {"enabled": True, "research": {"live": {"allow_model_query_disclosure": True, "analysis": {"max_rounds": 2, "max_claims": 3}}}}}
           Path("/tmp/harness-live.toml").write_text(tomlkit.dumps(config))
           PYCONFIG
           harness deploy render --config /tmp/harness-live.toml --host storage --source . --output /tmp/harness-live

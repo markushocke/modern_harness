@@ -199,9 +199,23 @@ def _hit(row, rid, public=False):
 
 
 def _lessons(data, rid, query):
-    return [{"kind": "approved_lesson", "repository_id": rid,
-             "lesson_id": row["id"], "text": row["claim"]}
-            for row in ranked_lessons(data, rid, query)]
+    result = []
+    for row in ranked_lessons(data, rid, query):
+        entry = {"kind": "approved_lesson", "repository_id": rid, "lesson_id": row["id"],
+                 "text": row["claim"]}
+        if rid == PUBLIC_RESEARCH_ID:
+            from .learning_contracts import Candidate
+            try:
+                candidate = Candidate.model_validate({key: row.get(key) for key in
+                    ("repository_id", "kind", "model", "claim", "evidence")})
+            except ValueError:
+                continue
+            if candidate.assessment() == "conflicted":
+                continue
+            entry.update(kind="approved_public_lesson", assessment=candidate.assessment(),
+                         evidence=[e.model_dump(exclude_none=True) for e in candidate.evidence])
+        result.append(entry)
+    return result
 
 
 async def retrieve(http, scope, query):
@@ -227,7 +241,7 @@ async def retrieve(http, scope, query):
     async with asyncio.timeout(5):
         groups = await search_groups()
         if scope.lessons:
-            for rid in ids:
+            for rid in ids + ([PUBLIC_RESEARCH_ID] if scope.public_research else []):
                 groups.append(await lessons(rid))
     # Primary first, then round-robin within independent rankings.
     return list(interleave(groups))
@@ -308,7 +322,7 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None)
     selected = []
     seen = set()
     for item in candidates:
-        key = (item["repository_id"], item.get("source"), item.get("line"), item.get("offset"), item.get("lesson_id"))
+        key = (item["repository_id"], item.get("source"), item.get("line"), item.get("offset"), item.get("lesson_id"), item.get("assessment_id"))
         if key in seen:
             continue
         seen.add(key)

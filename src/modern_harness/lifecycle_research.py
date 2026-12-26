@@ -1,4 +1,5 @@
 """Public research from host-curated URLs and topic IDs, never agent-supplied queries."""
+from dataclasses import dataclass, field
 import hashlib
 import json
 import os
@@ -165,32 +166,57 @@ def collect_live_documents(http, session_url, admin, token, policy):
             raw.extend(block)
             if len(raw) > 4 * MAX_BODY:
                 raise ValueError("Live research export exceeds byte budget")
-    data = json.loads(raw)
-    documents = data["documents"]
-    if not isinstance(documents, list) or len(documents) > policy.max_attempts_per_session * policy.max_documents:
-        raise ValueError("Invalid live research export")
-    return [PublicDocument.model_validate(doc) for doc in documents]
+    from .research_analysis import ResearchExport
+    export = ResearchExport.model_validate_json(raw)
+    if (len(export.documents) > policy.max_attempts_per_session * policy.max_documents
+            or len(export.findings) > (policy.analysis.max_claims * policy.max_attempts_per_session
+                                      if policy.analysis else 0)):
+        raise ValueError("Invalid live research export budget")
+    return export
 
 
-def retain_live_documents(cfg, documents, policies, *, transport=None):
-    """Search is unrestricted by storage permission; imports are not."""
-    from .live_research import checked_document
-    result = {"retained": 0, "retention_failures": 0}
-    seen = set()
+@dataclass
+class ResearchRetention:
+    counts: dict[str, int] = field(default_factory=dict)
+    candidate_ids: set[int] = field(default_factory=set)
+
+
+def retain_live_documents(cfg, export, policies, *, transport=None):
+    """Import eligible documents, then propose claims with ALL evidence retained."""
+    from .research_protocol import checked_document
+    from .knowledge_client import request
+    retention = ResearchRetention(counts={"retained": 0, "retention_failures": 0})
+    result = retention.counts
+    retained = set()
     with httpx.Client(base_url=cfg.server.knowledge, timeout=600, trust_env=False,
                       follow_redirects=False, headers={"Authorization": "Bearer " + os.environ["HARNESS_API_KEY"]},
                       transport=transport) as knowledge:
-        for doc in documents:
+        for doc in export.documents:
             try:
                 checked_document(doc)
                 requested = approved_policy(doc.requested_url, policies)
                 canonical = approved_policy(doc.canonical_url, policies)
-                if (requested is None or canonical is None or requested.license != canonical.license
-                        or doc.canonical_url in seen):
+                if requested is None or canonical is None or requested != canonical:
                     continue
-                seen.add(doc.canonical_url)
                 ingest(doc, canonical.license, knowledge)
+                retained.add((doc.canonical_url, doc.text_sha256))
                 result["retained"] += 1
             except (ValueError, OSError, httpx.HTTPError):
                 result["retention_failures"] += 1
-    return result
+        if export.findings:
+            result.update(retained_findings=0, finding_retention_failures=0)
+        for finding in export.findings:
+            # Do not silently drop a disallowed or failed opposing source.
+            if not all((e.source, e.digest) in retained for e in finding.evidence):
+                continue
+            try:
+                response = request(knowledge, "POST", "/learning/candidates",
+                                   json=finding.model_dump(mode="json", exclude_none=True))
+                identifier = response.get("id") if isinstance(response, dict) else None
+                if type(identifier) is not int or identifier <= 0:
+                    raise ValueError("Invalid candidate identifier")
+                retention.candidate_ids.add(identifier)
+                result["retained_findings"] += 1
+            except (ValueError, OSError, httpx.HTTPError):
+                result["finding_retention_failures"] += 1
+    return retention

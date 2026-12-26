@@ -209,7 +209,7 @@ async function lessons() {
   const items = data.items.map(lesson => {
     const box = el("article", undefined, "note");
     const header = el("header", lesson.status.toUpperCase() + " · " + lesson.kind + " · " + lesson.model + " · " + date(lesson.created_at));
-    const controls = lesson.status === "pending" ? ["approved", "rejected"] : lesson.status === "approved" ? ["rejected"] : [];
+    const controls = lesson.status === "pending" ? (lesson.assessment === "conflicted" ? ["rejected"] : ["approved", "rejected"]) : lesson.status === "approved" ? ["rejected"] : [];
     for (const decision of controls) {
       const button = el("button", decision === "approved" ? "Approve" : "Reject / revoke");
       button.onclick = () => {
@@ -228,7 +228,7 @@ async function lessons() {
     }
     const evidence = el("ul");
     for (const row of lesson.evidence) {
-      const item = el("li", row.source + ":" + row.line + " · offset " + row.offset + " · digest " + row.digest);
+      const item = el("li", (row.relation ? row.relation.toUpperCase() + " · " : "") + row.source + ":" + row.line + " · offset " + row.offset + " · digest " + row.digest);
       const inspect = el("button", "Inspect current stored source");
       inspect.onclick = () => action(async () => {
         selectView("sources");
@@ -243,7 +243,14 @@ async function lessons() {
       item.append(inspect);
       evidence.append(item);
     }
-    box.append(header, el("pre", lesson.claim), el("p", "Checkout: " + lesson.repository_id), evidence);
+    box.append(header, el("pre", lesson.claim));
+    if (lesson.assessment) {
+      const description = {single_source: "Single-source assessment",
+        multiple_origins: "Multiple origins (independence not verified)",
+        conflicted: "Contradictory evidence — approval blocked"}[lesson.assessment];
+      box.append(el("p", description));
+    }
+    box.append(el("p", "Knowledge scope: " + lesson.repository_id), evidence);
     return box;
   });
   $("lessons").replaceChildren(...items);
@@ -274,6 +281,13 @@ async function outcomes() {
         (live.denied || 0) + " denied · " +
         ((live.failed || 0) + (live.fetch_failures || 0) + (live.retention_failures || 0)) + " failures"));
     }
+    if (gateway && (gateway.live_research || {}).analysis_attempts) {
+      const live = gateway.live_research;
+      box.append(el("p", "Source comparison: " + (live.followup_searches || 0) + " follow-up searches · " +
+        (live.findings || 0) + " findings · " + (live.conflicted || 0) + " conflicted · " +
+        (live.retained_findings || 0) + " retained · " +
+        ((live.analysis_failures || 0) + (live.finding_retention_failures || 0)) + " failures"));
+    }
     const proof = el("ul");
     if (gateway) for (const ref of (gateway.live_references || [])) {
       proof.append(el("li", "Live public reference · " + ref.source + " · " + date(ref.retrieved_at) + " · " + ref.digest));
@@ -283,15 +297,16 @@ async function outcomes() {
         evidence.snapshot + " · JUnit SHA-256 " + evidence.junit_sha256));
     }
     function lessonLink(ref, label) {
-      const row = el("li", label + " #" + ref.lesson_id + " · " + ref.repository_id + " ");
+      const row = el("li", label + " #" + ref.lesson_id + (ref.repository_id ? " · " + ref.repository_id : "") + " ");
       const button = el("button", "Inspect lesson");
       const details = el("div");
       button.onclick = () => action(async () => {
         const lesson = await api("/learning/candidates/" + encodeURIComponent(ref.lesson_id));
-        if (lesson.repository_id !== ref.repository_id) throw new Error("Lesson scope mismatch.");
+        if (ref.repository_id && lesson.repository_id !== ref.repository_id) throw new Error("Lesson scope mismatch.");
+        if (!ref.repository_id && !lesson.assessment) throw new Error("Expected public comparative assessment.");
         details.replaceChildren(el("p", "Current review status: " + lesson.status), el("pre", lesson.claim));
         const citations = el("ul");
-        for (const entry of lesson.evidence) citations.append(el("li", entry.source + ":" + entry.line + " · " + entry.digest));
+        for (const entry of lesson.evidence) citations.append(el("li", (entry.relation ? entry.relation.toUpperCase() + " · " : "") + entry.source + ":" + entry.line + " · " + entry.digest));
         details.append(citations);
       });
       row.append(button, details);
@@ -299,6 +314,7 @@ async function outcomes() {
     }
     for (const ref of item.candidates) lessonLink(ref, "Candidate lesson");
     if (gateway) for (const ref of gateway.lesson_references) lessonLink(ref, "Injected lesson");
+    if (gateway) for (const id of (gateway.public_candidates || [])) lessonLink({lesson_id: id}, "Public research candidate");
     box.append(proof);
     return box;
   });

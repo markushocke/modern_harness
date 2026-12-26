@@ -46,7 +46,7 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                 raise ValueError("Invalid scoped credential")
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise RuntimeError("Cannot register the intelligence session; check gateway deployment and administrator key") from None
-        documents, audit, retention = [], None, {}
+        research_export, audit, retention, public_candidates = None, None, {}, ()
         try:
             yield token
             # A normal agent return (including a reported failure) hands
@@ -72,7 +72,7 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
             if live and live.retain and not live_probe:
                 try:
                     from .lifecycle_research import collect_live_documents
-                    documents = collect_live_documents(http, url, admin, token, live)
+                    research_export = collect_live_documents(http, url, admin, token, live)
                 except (httpx.HTTPError, ValueError, OSError, TypeError, KeyError):
                     retention["retention_failures"] = 1
                     print("Warning: live public documents could not be collected.", file=sys.stderr)
@@ -83,7 +83,10 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                     result = http.get(url + "/audit", headers={"Authorization": "Bearer " + token})
                     result.raise_for_status()
                     audit = GatewayAudit.model_validate(result.json())
-                    if any(ref.repository_id not in scope.repositories for ref in audit.lesson_references):
+                    from .contracts import PUBLIC_RESEARCH_ID
+                    if any(ref.repository_id not in scope.repositories and not (
+                            scope.public_research and scope.lessons and str(ref.repository_id) == PUBLIC_RESEARCH_ID)
+                           for ref in audit.lesson_references):
                         raise ValueError("Audit contains a reference outside the registered scope")
 
                 except (httpx.HTTPError, ValueError, OSError):
@@ -95,16 +98,19 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
             except httpx.HTTPError:
                 print("Warning: intelligence session revocation failed; credential expires automatically.", file=sys.stderr)
             # No privileged callback or import keeps the agent session alive.
-            if live and documents:
+            if live and research_export is not None:
                 from .lifecycle_research import retain_live_documents
-                retention.update(retain_live_documents(cfg, documents, live.retain, transport=transport))
+                retained = retain_live_documents(cfg, research_export, live.retain, transport=transport)
+                retention.update(retained.counts)
+                public_candidates = tuple(sorted(retained.candidate_ids))
             if audit is not None and audit_callback is not None:
                 try:
                     from .outcomes import GatewayAudit
                     value = audit.model_dump(mode="json")
-                    for k in ("retained", "retention_failures"):
+                    for k in ("retained", "retention_failures", "retained_findings", "finding_retention_failures"):
                         value["live_research"].pop(k, None)
                     value["live_research"].update(retention)
+                    value["public_candidates"] = public_candidates
                     audit_callback(GatewayAudit.model_validate(value).model_dump(mode="json"))
                 except (ValueError, OSError):
                     print("Warning: gateway session audit could not be recorded.", file=sys.stderr)

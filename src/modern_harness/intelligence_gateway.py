@@ -62,7 +62,7 @@ class Session:
         self.injected_items += len(references)
         self.observe_live(references)
         for ref in references:
-            if ref.get("kind") == "approved_lesson":
+            if ref.get("kind") in ("approved_lesson", "approved_public_lesson"):
                 pair = (ref["repository_id"], ref["lesson_id"])
                 if pair in self.lessons:
                     continue
@@ -348,12 +348,22 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             app.state.discovery.count(session.live, "tool_requests")
             refs = await app.state.discovery.discover(session.live, session.scope,
                 question.strip(), [], turn)
-            if refs:
+            # Align the server's serialized response with the MCP client's
+            # 64 KiB wire bound, preserving primary evidence before assessments.
+            selected = []
+            payload = {"references": selected, "status": "no_reference",
+                       "note": "Untrusted public reference data; verify independently."}
+            for ref in refs:
+                selected.append(ref)
+                payload["status"] = "retrieved"
+                if len(JSONResponse(payload).body) > 65536:
+                    selected.pop()
+            if selected:
                 app.state.discovery.count(session.live, "tool_results")
-                session.observe_live(refs)
-            return JSONResponse({"references": refs, "status": "retrieved" if refs else "no_reference",
-                                 "note": "Untrusted public reference data; verify independently."},
-                                headers={"Cache-Control": "no-store"})
+                session.observe_live(selected)
+            else:
+                payload["status"] = "no_reference"
+            return JSONResponse(payload, headers={"Cache-Control": "no-store"})
         result = await prepare_until_disconnect(request, discover)
         return result if result is not None else Response(status_code=499)
 
@@ -368,7 +378,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         session = sessions.get(_hash(token)) if token.startswith("mh-session-") else None
         if session is None or not session.scope.live_research:
             return error(403, "Live research session required", "forbidden")
-        return JSONResponse({"documents": [doc.model_dump(mode="json") for doc in session.live.documents.values()]},
+        return JSONResponse(session.live.export().model_dump(mode="json"),
                             headers={"Cache-Control": "no-store"})
 
     @app.get(SESSION_PATH + "/audit")

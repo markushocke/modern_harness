@@ -39,7 +39,11 @@ clients remain unaugmented. It never grants access from prompts/headers or
 executes client tools. With explicit live research opt-in it plans public
 queries using the trusted local model and requests evidence through the
 separate [Research Broker](docs/live-research.md); the agent can request
-live public evidence through its same scoped Gateway. LiteLLM stays on
+live public evidence through its same scoped Gateway. Optional comparative
+research uses the same local inference and shared broker budget; the host
+proposes findings only after all referenced fragments are retained. The
+existing learning/review store owns their lifecycle, including conflicts and
+stale evidence. LiteLLM stays on
 the private Compose network. See the
 linked architecture and acceptance gates for the exact API surface and limits.
 

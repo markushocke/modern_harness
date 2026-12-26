@@ -250,8 +250,11 @@ def test_approved_lessons_and_imported_public_research_only():
     def knowledge(request):
         if request.url.path == "/learning/approved":
             rid = request.url.params["repository_id"]
+            public_evidence = {"kind": "fact", "model": "coding", "assessment": "single_source",
+                "evidence": [{"source": "https://example.org/cancellation", "line": 1,
+                              "digest": "a" * 64, "relation": "supports"}]} if rid == PUBLIC_RESEARCH_ID else {}
             return httpx.Response(200, json={"scope": rid, "items": [
-                {"id": 1, "repository_id": rid, "claim": "Cancellation must release the lease", "status": "approved"},
+                {"id": 1, "repository_id": rid, "claim": "Cancellation must release the lease", "status": "approved", **public_evidence},
                 {"id": 2, "repository_id": rid, "claim": "Cancellation broken", "status": "pending"},
                 {"id": 3, "repository_id": rid, "claim": "Unrelated widgets", "status": "approved"},
             ]})
@@ -268,16 +271,17 @@ def test_approved_lessons_and_imported_public_research_only():
     with TestClient(backend.app()) as client:
         token = register(client, repositories=[PRIMARY], lessons=True, public_research=True)
         result = client.post("/v1/chat/completions", headers=auth(token), json=request_body())
-        assert result.headers["x-harness-context-items"] == "3"
+        assert result.headers["x-harness-context-items"] == "4"
         content = json.loads(backend.requests[-1][1])["messages"][-1]["content"]
         assert "approved_lesson" in content and "release the lease" in content
         assert "Cancellation broken" not in content and "Unrelated widgets" not in content
         assert "public_reference" in content and "https://example.org/cancellation" in content
+        assert "approved_public_lesson" in content and "supports" in content
         assert all(q.url.host == "knowledge" for q in backend.queries)
         audit = client.get(SESSION_PATH + "/audit", headers=auth(token)).json()
         assert audit["decisions"] == {"enriched": 1}
-        assert audit["injected_items"] == 3 and audit["completed_2xx"] == 1
-        assert audit["lesson_references"] == [{"repository_id": PRIMARY, "lesson_id": 1}]
+        assert audit["injected_items"] == 4 and audit["completed_2xx"] == 1
+        assert {(r["repository_id"], r["lesson_id"]) for r in audit["lesson_references"]} == {(PRIMARY, 1), (PUBLIC_RESEARCH_ID, 1)}
         assert "Cancellation" not in json.dumps(audit)
         assert client.get(SESSION_PATH + "/audit", headers=auth(KEY)).status_code == 403
 

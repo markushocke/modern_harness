@@ -83,4 +83,8 @@ output = 8192
 # max_attempts_per_session = 6
 # max_documents = 2
 # timeout_seconds = 45
+# Optional comparative research (same shared limits, no additional services):
+# [intelligence.lifecycle.research.live.analysis]
+# max_rounds = 2
+# max_claims = 3
 # See docs/live-research.md for storage permissions, privacy and setup.

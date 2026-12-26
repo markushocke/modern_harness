@@ -127,6 +127,11 @@ class WorkerKnowledge:
                 rid = group["repository_id"]
                 item = self.read("GET", "/learning/approved", params={"repository_id": rid, "query": query, "ranked": True, "limit": 20})
                 matches.append(ranked_lessons(item, rid, query))
+            if public_research:
+                from .contracts import PUBLIC_RESEARCH_ID
+                item = self.read("GET", "/learning/approved", params={"repository_id": PUBLIC_RESEARCH_ID,
+                                 "query": query, "ranked": True, "limit": 20})
+                matches.append(ranked_lessons(item, PUBLIC_RESEARCH_ID, query))
             groups.append(("lessons", interleave(matches, 2)))
         if public_research:
             groups.append(("public_documents", public))

@@ -215,6 +215,8 @@ def review_candidate(lesson_id: int, body: learning.Review):
     if item is None:
         raise HTTPException(404, "Candidate not found")
     if not item["transitioned"]:
+        if item.get("assessment") == "conflicted" and body.decision == "approved":
+            raise HTTPException(409, "Candidate has contradictory source evidence; approval is blocked")
         raise HTTPException(409, "Candidate cannot be reviewed in its current state: " + item["status"])
     return item
 

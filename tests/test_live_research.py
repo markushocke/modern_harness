@@ -257,7 +257,7 @@ def test_storage_policy_and_gateway_host_retention(tmp_path, monkeypatch):
         if req.url.path.endswith("/live-documents"):
             assert req.headers["authorization"] == auth(ADMIN)["Authorization"]
             assert req.headers["x-harness-session"] == issued
-            docs = [doc(), doc(SECOND), doc("https://docs.example.org/cpp/redirect", canonical=SECOND)]
+            docs = [doc(), doc(SECOND), doc("https://docs.example.org/cpp/redirect", canonical="https://redirect.example.org/guide")]
             return httpx.Response(200, json={"documents": [d.model_dump(mode="json") for d in docs]})
         if req.url.path.endswith("/audit"):
             assert req.headers["authorization"] == auth(issued)["Authorization"]
@@ -291,12 +291,14 @@ def test_config_render_and_mcp_catalogue(tmp_path):
     cfg["placement"].update(searxng={"host": "storage", "runtime": "external", "url": "https://search.example.internal"},
                              research={"host": "storage"})
     cfg["deployment"]["research_egress"] = True
-    cfg["intelligence"]["lifecycle"].update(enabled=True, research={"live": {"allow_model_query_disclosure": True}})
+    cfg["intelligence"]["lifecycle"].update(enabled=True, research={"live": {"allow_model_query_disclosure": True,
+        "analysis": {"max_rounds": 2, "max_claims": 3}}})
     topo = Topology.model_validate(cfg)
     assert "research" in topo.dependencies("gateway")
     core, research = render(topo, "storage", tmp_path, root)
     env = core.compose["services"]["intelligence_gateway"]["environment"]
     assert env["HARNESS_RESEARCH_URL"] == topo.url("research", "gateway")
+    assert json.loads(env["HARNESS_LIVE_RESEARCH"])["analysis"] == {"max_rounds": 2, "max_claims": 3}
     assert "HARNESS_RESEARCH_KEY" in core.required_keys
     assert research.required_keys == {"HARNESS_RESEARCH_KEY"}
     assert "HARNESS_API_KEY" not in research.compose["services"]["public-research"]["environment"]

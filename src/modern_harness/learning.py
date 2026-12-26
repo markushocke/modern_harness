@@ -4,36 +4,11 @@ An approval is a human review status, not proof of a successful test or a model
 training update. The API remains single-tenant, like the existing notes API.
 """
 from datetime import datetime, timezone
-import json
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, Field
 from qdrant_client import models
 
 from .knowledge import LOCK as KNOWLEDGE_LOCK
 from .memory import memory_db
-
-
-class Evidence(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    source: str = Field(min_length=1, max_length=2048)
-    line: int = Field(ge=1)
-    offset: int = Field(default=0, ge=0)
-    digest: str = Field(pattern=r"^[a-f0-9]{64}$")
-
-
-class Candidate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    repository_id: str = Field(pattern=r"^[a-f0-9-]{36}$")
-    kind: Literal["fact", "rule", "decision", "failure", "procedure"]
-    claim: str = Field(min_length=1, max_length=4000)
-    model: str = Field(min_length=1, max_length=200)
-    evidence: list[Evidence] = Field(min_length=1, max_length=8)
-
-
-class Review(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    decision: Literal["approved", "rejected"]
+from .learning_contracts import Candidate, Evidence, Review
 
 
 def now():
@@ -73,8 +48,8 @@ def propose(knowledge, candidate):
             raise ValueError("Evidence not present in the current repository snapshot")
         table(db)
         candidate = candidate.model_copy(update={"evidence": sorted(candidate.evidence,
-            key=lambda e: (e.source, e.line, e.offset, e.digest))})
-        record = candidate.model_dump_json()
+            key=lambda e: e.identity())})
+        record = candidate.model_dump_json(exclude_none=True)
         duplicate = db.execute("SELECT id,status FROM lessons WHERE repository_id=? AND collection=? "
                                "AND record=? AND status!='stale' ORDER BY id DESC LIMIT 1",
                                (candidate.repository_id, knowledge.collection, record)).fetchone()
@@ -93,7 +68,8 @@ def materialize(knowledge, db, row):
     ):
         status = "stale"
         db.execute("UPDATE lessons SET status=? WHERE id=?", (status, lesson_id))
-    return {"id": lesson_id, "collection": collection, **candidate.model_dump(), "status": status,
+    return {"id": lesson_id, "collection": collection, **candidate.model_dump(exclude_none=True),
+            **({"assessment": candidate.assessment()} if candidate.assessment() else {}), "status": status,
             "created_at": created_at, "reviewed_at": reviewed_at}
 
 
@@ -125,6 +101,9 @@ def review(knowledge, lesson_id, decision):
         if row is None:
             return None
         item = materialize(knowledge, db, row)
+        if item.get("assessment") == "conflicted" and decision == "approved":
+            item["transitioned"] = False
+            return item
         if item["status"] == "pending" or (item["status"] == "approved" and decision == "rejected"):
             stamp = now()
             db.execute("UPDATE lessons SET status=?, reviewed_at=? WHERE id=?", (decision, stamp, lesson_id))

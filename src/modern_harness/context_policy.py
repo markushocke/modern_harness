@@ -36,7 +36,7 @@ def ranked_lessons(data, rid, query, limit=2):
         if not isinstance(row, dict) or row.get("repository_id") != rid:
             raise ValueError("Lesson outside registered scope")
         claim, lesson_id = row.get("claim"), row.get("id")
-        if row.get("status") != "approved" or type(lesson_id) is not int or lesson_id < 1 or not isinstance(claim, str):
+        if row.get("status") != "approved" or row.get("assessment") == "conflicted" or type(lesson_id) is not int or lesson_id < 1 or not isinstance(claim, str):
             continue
         overlap = len(query_terms & terms(claim))
         if overlap:

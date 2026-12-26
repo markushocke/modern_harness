@@ -143,3 +143,20 @@ This is a generic API layer, not an OpenCode-only task orchestrator.
   confidential-data egress, browser/PDF crawling, or automatically approved claims.
 
 See [live research](docs/live-research.md).
+
+
+## G — Autonomous public knowledge deepening
+
+- G1: typed public source comparison with exact indexed fragment identities;
+  supporting and contradicting evidence separate from model judgments.
+- G2: at most one follow-up query within the existing shared search/time budget;
+  same broker boundary, local model, and scoped MCP/inference entry points.
+- G3: retain findings only when all referenced documents are permitted and
+  imported; reuse the candidate/review/staleness lifecycle. Conflict blocks
+  approval; no automatically trusted knowledge.
+- G4: approved public findings reusable across projects only with learning
+  and public scope enabled; Explorer evidence and session candidate links.
+- G5: deterministic integration and negative tests; real Strata/SearXNG/nono
+  quality and latency remain deployment acceptance gates.
+
+See [comparative research](docs/live-research.md#g--comparative-research-and-reusable-public-knowledge).

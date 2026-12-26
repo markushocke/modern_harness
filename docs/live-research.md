@@ -88,7 +88,7 @@ harness work . (or harness work . --lan).
    documents with the independent admin credential, revoke the session, and
    import eligible public evidence into the existing Knowledge scope.
 
-The default is six total planning attempts for both paths per managed session,
+The default is six total research attempts for both paths per managed session,
 two attempted fetches per search, a 45-second per-attempt deadline, and two
 concurrent live discovery operations per gateway process. Repeated questions
 do not spend another attempt. The service bounds document reads and retained
@@ -172,3 +172,59 @@ declined/malformed queries, unavailable search, invalid document provenance,
 retention policy, generated deployment and browser display. Real SearXNG,
 public connectivity, Strata JSON planning support, nono/agent behavior and
 quality/latency on representative real tasks remain target-host release gates.
+
+
+## G — Comparative research and reusable public knowledge
+
+Enable the optional increment in the same TOML (requires the live section above):
+
+    [intelligence.lifecycle.research.live.analysis]
+    max_rounds = 2
+    max_claims = 3
+
+Omit the analysis section to keep F behavior. No additional MCP, API key,
+inference backend or service is required. Each research operation compares
+exact public fragments locally and may propose one generic follow-up search.
+The follow-up consumes another attempt from the **same** session budget; both
+rounds, comparisons and fetches share the original total deadline. The model
+receives only the vetted search terms and public fragments in the comparison
+step, not task history or private checkout data. Its follow-up goes through
+the same egress filters and broker as the first. No additional search is
+performed for a repeated question, an invalid proposal or an exhausted budget.
+
+The typed comparison binds model-selected supporting/contradicting IDs to
+actual chunk positions and document digests. Source IDs, URLs and provenance
+are assigned by the gateway. Assessments are labeled unreviewed and separate
+from primary evidence in the normal inference context and the existing
+research_public_web tool. A failed comparison does not hide fetched evidence.
+The labels are single_source, multiple_origins and conflicted; different
+hosts and different document text do not prove independent publishers or
+correctness. Only fragments, not necessarily whole documents, were compared.
+There is no automatic resolution of contradictory claims across historical
+sessions.
+
+If and only if every supporting and opposing document is successfully
+imported under explicit retention permission, the trusted host submits the
+claim to the existing learning candidate API after revoking the session.
+It checks exact fragment identity against the export; the Knowledge service
+checks current index evidence again. Conflicted candidates cannot be approved;
+the operator can reject them and obtain a new assessment with appropriate
+evidence. Other candidates remain pending until independently reviewed.
+Changing or removing any evidence makes the linked claim stale. No automatic
+approval or fine-tuning. Without retention permission, comparison text is
+transient and only source references and counts survive in audit/history.
+
+With both existing learning and public_research enabled, approved public
+lessons join normal contextual retrieval and the Knowledge MCP's
+prepare_context across projects; disabled public scope never retrieves them.
+Use Knowledge Explorer: select Public research, open Candidate lessons,
+inspect supports/contradicts, and review non-conflicted entries with the
+existing independent review key. Session outcomes link retained comparative
+candidates and expose follow-up, findings, contradiction and failure counts.
+CLI inspection uses the existing knowledge lessons commands.
+
+Acceptance: deterministic gateway/broker/mock-model tests for exact evidence
+identity, bounded follow-up, disallowed queries, malformed comparison,
+retention failure, independent review, stale invalidation and public lesson
+scope. Real provider behavior, quality of source comparison, source selection,
+latency and total model cost still require target-host measurement.
