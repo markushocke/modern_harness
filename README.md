@@ -102,7 +102,10 @@ Configure `[workspaces.*]` and `[agent.lan]` before using those options; see the
 | Models | `harness models` |
 | Knowledge Explorer | Knowledge URL + `/explorer` |
 | Client API | Gateway URL + `/v1` |
-| Reconcile / stop local services | `harness deploy apply`, `harness down` |
+| Local service lifecycle | `harness up`, `harness down`, `harness start/stop/restart SERVICE` |
+| Upgrade existing deployments | `harness deploy migration-plan`; [migration guide](docs/deployment.md#existing-installations-migration) |
+
+Stop/restart of a service with configured dependents requires `--allow-disruption`. External services are untouched.
 
 ## Status
 

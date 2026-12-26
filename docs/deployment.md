@@ -1,4 +1,4 @@
-# Deployment topology (D1–D6)
+# Deployment topology
 
 One host-independent TOML declares the system. Keep your real file outside every
 agent-writable repository: `~/.config/modern-harness/harness.toml`.
@@ -88,6 +88,31 @@ to their actual consumers. This single-tenant stack is not for public exposure.
    inference/embedding. It never deploys to other hosts. Global OpenCode
    settings remain `~/.config/modern-harness/opencode.json(c)`.
 
+## Optional monitoring
+
+Omit Grafana/Prometheus if not needed. To manage both on a chosen host:
+
+```toml
+[placement.prometheus]
+host = "storage"
+
+[placement.grafana]
+host = "storage"
+```
+
+Set `harness key set grafana` on the Grafana owner. For an existing Grafana,
+replace its placement with:
+
+```toml
+[placement.grafana]
+host = "storage"
+runtime = "external"
+url = "https://grafana.example.internal"
+```
+
+Configure its Prometheus datasource yourself. External services are never
+provisioned, started or stopped by Harness.
+
 ## Operations
 
 ```bash
@@ -98,6 +123,9 @@ harness logs knowledge
 harness deploy apply           # reconcile local config, existing images only
 harness deploy apply --install # explicit update/build and declared tools
 harness down                   # local owned manifest only; never down -v
+harness stop inference --allow-disruption
+harness start inference
+harness restart knowledge --allow-disruption
 ```
 
 `deploy render --host storage --output /tmp/harness-render --source .`
@@ -108,6 +136,16 @@ The runtime stores its local generated files/manifest in private XDG state.
 internal and HTTP errors. Compose running state is not a full end-to-end
 readiness proof. Check the real endpoints with `harness models`,
 `harness knowledge stats`, and `harness agent . --check` from the agent.
+Single-service commands operate on the current applied local manifest.
+They never cascade to other services or install anything. Start/restart require
+local managed dependencies to be running (healthy where reported by Compose);
+remote/external dependencies are reported, not started or certified ready.
+Stop/restart report configured transitive dependents, including remote clients,
+and require `--allow-disruption` if any exist. `harness work` and `harness up`
+start configured local services again. Exit the foreground OpenCode/LAN
+session separately before down. Down stops the previously applied ownership
+scope, even when the configuration has subsequently changed.
+
 Stopping/removing placements requires an explicit down on their former owner
 before applying the new topology. No cross-host data transfer, remote restart,
 DNS changes or forced takeover of existing native units.
@@ -116,9 +154,9 @@ DNS changes or forced takeover of existing native units.
 
 * Before upgrading, preserve the current checkout/commit, the private
   worker.toml, server .env, Compose project name, existing volume names and
-  backups of Qdrant/knowledge (and Grafana if managed). On the legacy host
-  stop known conflicting native units using the old CLI before replacing it;
-  do not delete data. Do not remove old containers with `-v`.
+  backups of Qdrant/knowledge (and Grafana if managed). Do not remove
+  old containers or volumes. The migration inventory below identifies old
+  Harness-owned units; unrelated native processes must be stopped manually.
 * Run on the agent host (replace placeholders with actual local values):
 
   ```bash
@@ -146,16 +184,51 @@ DNS changes or forced takeover of existing native units.
   ```
 
   The importer does not execute dotenv content, print key values or overwrite
-  saved keys. Existing worker key files are reused unchanged. The old
+  saved keys. Select only missing key files whose variables exist in the old
+  .env; use `harness key set NAME` for newly required keys. Existing worker
+  key files are reused unchanged. The old
   `.env` and worker.toml are not used by the new runtime. Historical
   Compose/templates/start scripts remain recoverable from the pre-D commit.
-* Before applying, inspect `docker compose ls` and `docker volume ls`
-  for the old project on the server. Confirm the plan/render, and use
-  `deploy apply --install` on Compose hosts. Compatible service names and
-  volume names permit Compose reconciliation; no automatic orphan removal.
-  Stop legacy services that are intentionally no longer managed manually.
-  Roll back by stopping the new deployment and reverting to the old checkout
-  and configuration; data migrations/backups are the operator's responsibility.
+* On **each host**, review the non-mutating migration inventory:
+
+  ```bash
+  harness deploy migration-plan
+  # Optional: inspect this project's Compose labels on a native-only host too:
+  # harness deploy migration-plan --scan-compose
+  ```
+
+  It reports exact project/service-labelled containers (including orphans),
+  known Harness systemd units and local TCP listeners if `ss` is installed.
+  A listener is not ownership evidence. Unknown processes are never killed.
+  Existing persistent containers must match the configured named volume and
+  mount destination; otherwise adoption fails before any service change.
+  Only native units with matching existing Harness fingerprints can be
+  adopted. If an old owned unit needs replacement, or a stale container
+  should be retired, explicitly select it from the review:
+
+  ```bash
+  harness deploy retire-legacy --native inference --confirm
+  harness deploy retire-legacy --container "$CONTAINER_ID" --confirm
+  ```
+
+  Use the full container ID from the inventory. These commands stop only the
+  selected legacy targets, not already applied or declared external services.
+  No container removal or data deletion. Retire a manually started Strata
+  process using its original launcher, not Harness.
+
+* Review existing volumes on the server (`docker volume ls`). On each owner
+  host, apply in dependency order. A first apply with matching pre-existing
+  managed services requires explicit adoption:
+
+  ```bash
+  harness deploy apply --install --adopt-existing
+  harness deploy status
+  ```
+
+  New setups do not need `--adopt-existing`. Subsequent apply/work reuse the
+  owned manifest without adoption. Roll back by stopping the new deployment
+  and restoring the old checkout/config; backups and schema/data migration
+  are the operator's responsibility.
 
 ## Credentials, not topology variables
 

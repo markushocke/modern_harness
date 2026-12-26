@@ -21,7 +21,8 @@ KEYS = {"api": "HARNESS_API_KEY", "inference": "INFERENCE_API_KEY", "gateway": "
 def configure(sub):
     deploy = sub.add_parser("deploy", help="Plan and manage the local part of a topology")
     commands = deploy.add_subparsers(dest="deploy_cmd", required=True)
-    for name in ("plan", "render", "apply", "down", "status", "doctor", "logs", "use-host", "migrate-worker"):
+    for name in ("plan", "render", "apply", "down", "status", "doctor", "logs", "use-host", "migrate-worker",
+                 "start", "stop", "restart", "migration-plan", "retire-legacy"):
         p = commands.add_parser(name)
         if name != "migrate-worker":
             p.add_argument("--config")
@@ -33,8 +34,17 @@ def configure(sub):
             p.add_argument("--output", required=True)
         if name == "apply":
             p.add_argument("--install", action="store_true", help="Explicitly install declared agent tools/models and pull/build Compose images")
-        if name == "logs":
+            p.add_argument("--adopt-existing", action="store_true", help="Explicit adoption of matching legacy services after migration-plan")
+        if name in ("logs", "start", "stop", "restart"):
             p.add_argument("service")
+        if name in ("stop", "restart"):
+            p.add_argument("--allow-disruption", action="store_true")
+        if name == "migration-plan":
+            p.add_argument("--scan-compose", action="store_true", help="Inspect this project's Docker labels even on a native-only host")
+        if name == "retire-legacy":
+            p.add_argument("--container", action="append", default=[], help="Exact ID from migration-plan; repeatable")
+            p.add_argument("--native", action="append", default=[], help="Harness-owned legacy logical service; repeatable")
+            p.add_argument("--confirm", action="store_true")
         if name == "use-host":
             p.add_argument("name")
         if name == "migrate-worker":
@@ -138,7 +148,13 @@ def run(args):
         else:
             c = Controller(t, args.host)
             if command == "apply":
-                result = c.apply(source=args.source, install=args.install)
+                result = c.apply(source=args.source, install=args.install, adopt_existing=args.adopt_existing)
+            elif command in ("start", "stop", "restart"):
+                result = c.service_action(command, args.service, allow_disruption=getattr(args, "allow_disruption", False))
+            elif command == "migration-plan":
+                result = c.migration_plan(scan_compose=args.scan_compose)
+            elif command == "retire-legacy":
+                result = c.retire_legacy(container_ids=args.container, native_services=args.native, confirm=args.confirm)
             elif command == "logs":
                 return c.logs(args.service)
             else:

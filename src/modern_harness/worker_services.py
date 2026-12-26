@@ -95,6 +95,18 @@ class Services:
     def _marker(self, name):
         return self.state / (name + ".sha256")
 
+    def _verify_active(self, service):
+        marker = self._marker(service.name)
+        if not marker.exists() or marker.read_text() != service.fingerprint:
+            raise RuntimeError(f"{service.unit} already active with unknown/different config; inspect and stop explicitly")
+
+    def validate_existing(self, services):
+        """Check active legacy/current unit fingerprints before recording a new manifest."""
+        with FileLock(str(self.state / "lock"), timeout=60):
+            for service in services:
+                if self.active(service.unit):
+                    self._verify_active(service)
+
     def up(self, services):
         with FileLock(str(self.state / "lock"), timeout=60):
             started = []
@@ -102,8 +114,7 @@ class Services:
                 for s in services:
                     marker = self._marker(s.name)
                     if self.active(s.unit):
-                        if not marker.exists() or marker.read_text() != s.fingerprint:
-                            raise RuntimeError(f"{s.unit} already active with unknown/different config; inspect and stop explicitly")
+                        self._verify_active(s)
                     else:
                         # Refuse to adopt an unrelated service answering on the expected port.
                         try:

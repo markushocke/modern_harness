@@ -11,15 +11,18 @@ from . import worker_cli, deployment_cli
 def main():
     parser=argparse.ArgumentParser(prog="harness")
     sub=parser.add_subparsers(dest="cmd",required=True)
-    for name in ("up","down","status","logs","doctor"):
+    for name in ("up","down","status","logs","doctor","start","stop","restart"):
         p = sub.add_parser(name)
         p.add_argument("--config")
         p.add_argument("--host")
-        if name == "logs":
+        if name in ("logs", "start", "stop", "restart"):
             p.add_argument("service")
+        if name in ("stop", "restart"):
+            p.add_argument("--allow-disruption", action="store_true")
         if name == "up":
             p.add_argument("--source")
             p.add_argument("--install", action="store_true")
+            p.add_argument("--adopt-existing", action="store_true")
     deployment_cli.configure(sub)
     idx=sub.add_parser("index"); idx.add_argument("path"); idx.add_argument("--force",action="store_true")
     search=sub.add_parser("search"); search.add_argument("query"); search.add_argument("--source")
@@ -69,7 +72,7 @@ def main():
     sub.add_parser("_session_memory_mcp", help=argparse.SUPPRESS).add_argument("spec")
     sub.add_parser("_session_memory_index", help=argparse.SUPPRESS).add_argument("spec")
     args=parser.parse_args()
-    if args.cmd in {"deploy", "key", "up", "down", "status", "logs", "doctor"}:
+    if args.cmd in {"deploy", "key", "up", "down", "status", "logs", "doctor", "start", "stop", "restart"}:
         try:
             raise SystemExit(deployment_cli.run(args) or 0)
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:

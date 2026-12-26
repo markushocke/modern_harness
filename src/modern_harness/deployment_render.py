@@ -6,7 +6,7 @@ import shutil
 from urllib.parse import urlsplit
 
 import yaml
-from .deployment_model import SERVICES, METRICS
+from .deployment_model import SERVICES, METRICS, VOLUME_TARGETS
 
 IMAGES = {"routing": "ghcr.io/berriai/litellm:main-stable",
           "qdrant": "qdrant/qdrant:v1.14.1",
@@ -99,8 +99,7 @@ def render(topology, host, folder, source=None):
                 volumes[v] = {"name": topology.volume(n)}
                 if topology.placement[n].existing_volume:
                     volumes[v]["external"] = True
-                target = {"qdrant": "/qdrant/storage", "knowledge": "/data", "prometheus": "/prometheus",
-                          "grafana": "/var/lib/grafana", "webui": "/app/backend/data", "phoenix": "/data"}[n]
+                target = VOLUME_TARGETS[n]
                 mounts.append(_mount(v, target, volume=True))
             if n == "routing":
                 config = {

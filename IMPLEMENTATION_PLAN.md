@@ -201,3 +201,15 @@ See [Funes session memory](docs/session-memory.md).
   nono integration remain target-worker acceptance gates.
 
 See [managed Intelligence tools](docs/managed-intelligence-tools.md).
+
+## D9 — Local lifecycle and explicit legacy adoption
+
+- Managed/external/omitted monitoring configuration remains one topology;
+  tests cover all three Grafana modes.
+- Local manifest-scoped start/stop/restart with dependent-service acknowledgement,
+  local dependency checks, no cascading changes, rebuilds or downloads.
+- Local migration inventory, explicit adoption of matching legacy Compose
+  mounts/native fingerprints, selected legacy retirement without deletion;
+  unknown listeners are operator-owned. No remote takeover or forced shutdown.
+- Deterministic unit tests; real Compose/systemd adoption, shutdown and
+  restart on deployment hosts remain acceptance gates.

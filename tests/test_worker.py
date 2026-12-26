@@ -216,6 +216,8 @@ def test_up_idempotent_down_only_owned_and_rollback(tmp_path):
     services.up([a, b])
     changed = Service("strata", ("/bin/strata", "--changed"), a.health, 1)
     with pytest.raises(RuntimeError, match="different config"):
+        services.validate_existing([changed])
+    with pytest.raises(RuntimeError, match="different config"):
         services.up([changed])
     assert runner.active == {a.unit, b.unit}
     runner.active.add("modern-harness-node-exporter.service")  # not owned

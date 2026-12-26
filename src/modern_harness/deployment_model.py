@@ -47,6 +47,8 @@ SERVICES = {
     "phoenix": Definition("compose", "phoenix", 6006, publish=True, volume="phoenix", health="/"),
     "agent": Definition("foreground", "agent", deps=("gateway", "knowledge")),
 }
+VOLUME_TARGETS = {"qdrant": "/qdrant/storage", "knowledge": "/data", "prometheus": "/prometheus",
+                  "grafana": "/var/lib/grafana", "webui": "/app/backend/data", "phoenix": "/data"}
 CORE = ("inference", "embedding", "qdrant", "knowledge", "routing", "gateway")
 METRICS = {"inference": "/metrics", "node": "/metrics", "gpu": "/metrics",
            "knowledge": "/metrics/", "gateway": "/metrics/"}

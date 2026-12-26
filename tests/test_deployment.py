@@ -92,7 +92,7 @@ def test_runtime_local_no_hidden_install_and_down(tmp_path, monkeypatch):
     calls = []
     def runner(argv, **kwargs):
         calls.append((argv, kwargs))
-        return SimpleNamespace(returncode=0, stdout="[]")
+        return SimpleNamespace(returncode=0, stdout="" if argv[3:5] == ["container", "ls"] else "[]")
     for n in ("HARNESS_API_KEY", "INFERENCE_API_KEY", "HARNESS_GATEWAY_ADMIN_KEY"):
         monkeypatch.setenv(n, n + "-test-value")
     monkeypatch.setenv("DOCKER_HOST", "tcp://forbidden.example.internal:2375")
