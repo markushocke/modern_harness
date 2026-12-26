@@ -4,74 +4,109 @@
 
 **One local AI platform. Any agent. Your models and your knowledge.**
 
-[Step-by-step setup](docs/setup.md) · [Quick start](#quick-start) · [Architecture](ARCHITECTURE.md) · [Server](deployments/server/README.md) · [Worker](deployments/worker/README.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
+[Quick install](#quick-install) · [Setup](#setup) · [Run](#run) · [Architecture](ARCHITECTURE.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
 
 </div>
 
-## Overview
+## Architecture
 
-Modern Harness connects coding agents and applications to local inference, persistent knowledge and operational monitoring. No agent framework or cloud account required.
+```mermaid
+flowchart LR
+    A["OpenCode + MCP<br/>nono sandbox"] --> G[Intelligence Gateway]
+    C[Other API clients] --> G
+    A --> K[Knowledge]
+    G --> R[LiteLLM]
+    R --> I[Strata / OpenAI-compatible inference]
+    G --> K
+    K --> Q[Qdrant + local knowledge storage]
+    K --> E[Embedding service]
+    G -.-> W[Research broker / SearXNG]
+    X[Knowledge Explorer] --> K
+```
 
-| Server | Worker |
+- **Gateway:** one OpenAI-compatible `/v1` API; optional scoped context enrichment.
+- **Knowledge:** incremental code indexing, hybrid search, explicit memory, reviewed lessons and source inspection.
+- **Agent:** OpenCode and local `harness_knowledge` MCP inside nono; optional `code_semantic_navigation` (Serena/clangd), `code_dependency_graph` (SCIP) and `session_memory` (Funes) MCPs.
+- **Operations:** host-owned systemd services and Docker Compose; optional monitoring and web UIs. Existing external services can be reused.
+
+## Quick install
+
+On each managed host, from a trusted Harness checkout (Python 3.11+):
+
+```bash
+python3 -m venv ~/.local/share/modern-harness/venv
+source ~/.local/share/modern-harness/venv/bin/activate
+pip install '.[worker]'  # pip install . on Compose-only hosts
+```
+
+Required where selected: Docker Compose v2; Strata with an existing saved model profile; OpenCode V2 and nono on the agent host. On the agent host, install the [nono profile](docs/worker-managed.md#setup) once:
+
+```bash
+install -Dm600 deployments/worker/nono-harness-opencode.json ~/.config/nono/profiles/harness-opencode.json
+```
+
+Harness manages declared optional tools and embedding models, not the native prerequisites or Strata weights.
+
+## Setup
+
+One `~/.config/modern-harness/harness.toml` defines all hosts, services, placement, models and optional features. Choose:
+
+| Setup | Configuration |
 | --- | --- |
-| LiteLLM · FastAPI · MCP | llama-swap · llama.cpp / Strata |
-| Qdrant · SQLite | FastEmbed |
-| Prometheus · Grafana | System / accelerator exporters |
-| Optional Phoenix · Open WebUI | Model files and runtime configuration |
+| All-in-one | [Single-host example](deployments/harness.single.example.toml) |
+| Distributed / external services | [Multi-host example](deployments/harness.example.toml) |
 
-Run both roles on one host, or split persistent services and compute across machines. Clients use the same APIs in either topology.
-
-[Explore the architecture →](ARCHITECTURE.md)
-
-## Quick start
-
-Start the [worker](deployments/worker/README.md) first, then configure the [server](deployments/server/README.md). The [complete setup guide](docs/setup.md) covers prerequisites and acceptance checks.
+Copy the chosen example for a new setup; configure real addresses, private binds and the inference profile. Use the same TOML on every host. Global OpenCode settings: `~/.config/modern-harness/opencode.json(c)`.
 
 ```bash
-git clone https://github.com/markushocke/modern_harness.git
-cd modern_harness
-cp .env.example .env
-# Configure strong secrets, backend model ID and worker endpoints.
-docker compose up -d --build
-pip install -e .
-export HARNESS_API_KEY='your-configured-key'
-harness status
-harness index /path/to/your/repository
-harness search "RPC architecture"
-harness symbol "RuntimeDatabase::prepare_publication"
+install -Dm600 deployments/harness.single.example.toml ~/.config/modern-harness/harness.toml
+# Edit harness.toml before applying; select this machine's logical host ID.
+harness deploy use-host local
+harness deploy plan
+harness key set api
+harness key set gateway     # independent scoped-intelligence key
+harness key set inference   # backend API key
+harness deploy apply --install
+harness deploy status
 ```
 
-Follow [worker setup](deployments/worker/README.md) for inference, embeddings and exporters, and [server setup](deployments/server/README.md) for networking and persistence. Default server ports bind to loopback. Use a trusted network or TLS/VPN for distributed operation.
+Reuse existing keys where available; in distributed setups, set keys on the required hosts and apply upstream hosts first. `--install` explicitly builds/pulls images, prepares embedding models and installs declared optional agent tools. Regular startup performs no such downloads. For existing installations, migrate rather than overwrite: [deployment, keys and migration](docs/deployment.md).
 
-## Connect your agent
+Enable features in the same TOML as needed:
 
-Use the gateway at `http://localhost:4000/v1`, model aliases `coding-dense` (llama.cpp), `coding-fast` (Strata), or `coding` (default), and MCP at `http://localhost:8001/mcp` with the configured bearer key. For distributed operation replace localhost with the server address. The [classic OpenCode example](integrations/opencode/opencode.json) uses the V1 provider schema. For V2, merge the [MCP configuration](integrations/opencode/opencode-v2-mcp.json) with your existing inference provider. The local worker MCP provides explicit incremental indexing and approved note writes from the current Git workspace; see [Knowledge](docs/knowledge.md).
+- `[gateway] intelligence = true`: automatic repository context for enrolled agents.
+- `[intelligence.lifecycle] enabled = true`: managed indexing, task context, verification and candidate lessons ([lifecycle](docs/knowledge-lifecycle.md)).
+- Optional [Funes and Serena/clangd](docs/managed-intelligence-tools.md), [public research](docs/live-research.md) and [monitoring / external services](docs/deployment.md).
 
-| Server endpoint | Port |
-| --- | ---: |
-| OpenAI gateway | 4000 |
-| Knowledge REST / MCP | 8001 |
-| Grafana / Prometheus | 3000 / 9090 |
-| Phoenix / Open WebUI (optional) | 6006 / 3001 |
+## Run
+
+From an approved project checkout on the agent host:
 
 ```bash
-docker compose --profile ui --profile tracing up -d
+harness work .                            # Start local services and sandboxed OpenCode
+harness work --workspace example          # Configured multi-repository workspace
+harness work . --lan                      # Alternative: OpenCode app / LAN server
+# In another terminal while the LAN server runs:
+harness pair                              # Fresh pairing QR code
+harness attach                            # Terminal UI for the running LAN session
 ```
 
-[Knowledge and retrieval guide](docs/knowledge.md)
+Configure `[workspaces.*]` and `[agent.lan]` before using those options; see the [agent guide](docs/worker-managed.md). The regular entry point is `harness work .`; services on other hosts are managed locally on those hosts.
 
-## Switch inference engines
+| Inspect / operate | Command or URL |
+| --- | --- |
+| Health | `harness status`, `harness doctor` |
+| Sandbox and MCP | `harness agent . --check` |
+| Logs | `harness logs knowledge` |
+| Knowledge | `harness knowledge stats`, `harness knowledge repositories` |
+| Models | `harness models` |
+| Knowledge Explorer | Knowledge URL + `/explorer` |
+| Client API | Gateway URL + `/v1` |
+| Local service lifecycle | `harness up`, `harness down`, `harness start/stop/restart SERVICE` |
+| Upgrade existing deployments | `harness deploy migration-plan`; [migration guide](docs/deployment.md#existing-installations-migration) |
 
-```bash
-opencode --model harness/coding-dense
-opencode --model harness/coding-fast
-harness benchmark coding-dense coding-fast coding-dense --tools
-```
-
-llama-swap starts and stops the selected engine on demand; use one model per session. See [worker lifecycle setup](deployments/worker/llama-swap/README.md).
+Stop/restart of a service with configured dependents requires `--allow-disruption`. External services are untouched.
 
 ## Status
 
-Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, local MCP write tools, CLI and infrastructure configuration are included; retrieval quality validation, complete AI tracing, real engine-switch validation and deployment acceptance remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
-
-#LocalAI #MCP #RAG #SelfHosted #Observability
+In development; not production-ready. Real host/model/sandbox acceptance and measured coding-quality improvements remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md) and [coding benchmarks](docs/intelligence-hardening.md). Single-tenant: use a trusted private network with firewall restrictions; do not expose the stack publicly.

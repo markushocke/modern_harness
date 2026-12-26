@@ -1,4 +1,4 @@
-"""Shared incremental repository synchronization for the CLI and local MCP."""
+"""Shared incremental synchronization; the server catalogue is authoritative."""
 import json
 from pathlib import Path
 from collections.abc import Callable
@@ -6,58 +6,89 @@ from collections.abc import Callable
 import httpx
 from filelock import FileLock
 
-from .indexer import documents
+from .indexer import snapshots, fragments
+from .repository import cache_dir, identity
 
 
-def sync_repository(
-    client: httpx.Client,
-    root: Path,
-    *,
-    force: bool = False,
-    state: Path | None = None,
-    on_change: Callable[[str], None] | None = None,
-) -> dict:
+def sync_repository(client: httpx.Client, root: Path, *, force: bool = False, state: Path | None = None,
+                    on_change: Callable[[str], None] | None = None) -> dict:
     root = root.resolve()
     if not root.is_dir():
         raise ValueError("Index requires a directory")
-    state = state or Path.home() / ".cache/modern-harness/index.json"
+    state = state or cache_dir() / "index.json"
+    repo = identity(root, state)
     state.parent.mkdir(parents=True, exist_ok=True)
-    # Share the existing CLI manifest. Serialize readers/writers across local
-    # OpenCode sessions and CLI processes, including different repositories.
     with FileLock(str(state) + ".lock", timeout=600):
         data = json.loads(state.read_text()) if state.exists() else {}
         info = client.get("/knowledge/info")
         info.raise_for_status()
         collection = info.json()["collection"]
-        namespace = str(client.base_url).rstrip("/") + "|" + collection + "|" + str(root)
+        namespace = str(client.base_url).rstrip("/") + "|" + collection + "|" + repo["repository_id"]
         previous = data.get(namespace, {})
+        response = client.get("/knowledge/sync-state", params={"repository_id": repo["repository_id"]})
+        response.raise_for_status()
+        catalogue = response.json()
+        if catalogue["collection"] != collection or catalogue["repository_id"] != repo["repository_id"]:
+            raise ValueError("Knowledge synchronization scope changed")
+        remote = {}
+        for row in catalogue["sources"]:
+            source = row["source"]
+            if source in remote or not isinstance(source, str):
+                raise ValueError("Invalid server source catalogue")
+            remote[source] = row
         current = {}
-        changed = 0
-        for source, digest, fragments in documents(root):
-            current[source] = digest
-            if force or previous.get(source) != digest:
-                client.put("/knowledge/source", json={
-                    "source": source,
-                    "fragments": [fragment.model_dump() for fragment in fragments],
-                }).raise_for_status()
-                changed += 1
-                if on_change is not None:
-                    on_change(source)
-        removed = previous.keys() - current.keys()
-        for source in sorted(removed):
+        changed = repaired = 0
+        for source, digest, text in snapshots(root):
+            old = previous.get(source, {})
+            # A missing, mixed or partial source is repaired even when local
+            # bytes match. Upgrade digest-only manifests without re-embedding
+            # rows whose digest and actual fragment count still agree.
+            cached = isinstance(old, dict) and old.get("digest") == digest and type(old.get("fragments")) is int
+            stored = remote.get(source)
+            matches = cached and (
+                (old["fragments"] == 0 and stored is None) or
+                (stored is not None and stored.get("consistent") is True
+                 and stored.get("digest") == digest and stored.get("fragments") == old["fragments"]))
+            if not force and matches:
+                current[source] = old
+                continue
+            batch = [fragment.model_dump() for fragment in fragments(source, text)]
+            if not force and old == digest and (
+                    (not batch and stored is None) or
+                    (stored is not None and stored.get("consistent") is True
+                     and stored.get("digest") == digest and stored.get("fragments") == len(batch))):
+                current[source] = {"digest": digest, "fragments": len(batch)}
+                continue
+            client.put("/knowledge/source", json={
+                "source": source, "metadata": {**repo, "relative_path": str(Path(source).relative_to(root)), "digest": digest},
+                "fragments": batch,
+            }).raise_for_status()
+            current[source] = {"digest": digest, "fragments": len(batch)}
+            changed += 1
+            repaired += int(cached and not matches)
+            if on_change is not None:
+                on_change(source)
+        # Reconcile only the authoritative local checkout scope. A recovered
+        # server orphan under this root is removed even if a manifest write
+        # was interrupted. Foreign paths and other scope IDs are never touched.
+        removed = set()
+        for source in set(previous) | set(remote):
+            path = Path(source)
+            if source in current or not path.is_absolute() or not path.is_relative_to(root) or ".." in path.parts:
+                continue
+            old = previous.get(source)
+            digest = remote.get(source, {}).get("digest") or (old.get("digest") if isinstance(old, dict) else old)
+            if not isinstance(digest, str) or len(digest) != 64:
+                raise ValueError("Invalid retired source digest")
             client.put("/knowledge/source", json={
                 "source": source, "fragments": [],
+                "metadata": {**repo, "relative_path": str(path.relative_to(root)), "digest": digest},
             }).raise_for_status()
-        # Do not advance the manifest after a partially failed sync.
+            removed.add(source)
         data[namespace] = current
         tmp = state.with_suffix(".tmp")
         tmp.write_text(json.dumps(data))
         tmp.replace(state)
-        return {
-            "repository": str(root),
-            "collection": collection,
-            "changed": changed,
-            "removed": len(removed),
-            "unchanged": len(current) - changed,
-            "total": len(current),
-        }
+        return {"repository": str(root), **repo, "collection": collection,
+                "changed": changed, "repaired": repaired, "removed": len(removed),
+                "unchanged": len(current) - changed, "total": len(current)}

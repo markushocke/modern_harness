@@ -1,0 +1,230 @@
+# F — Live, task-driven public research
+
+The existing Intelligence Gateway is the composition root. Keep the same
+OpenAI-compatible /v1 endpoint, trusted local inference alias, Knowledge and
+separate Research Broker. No new service, port, database or agent framework.
+
+## Activation with the canonical TOML
+
+SearXNG remains a separately provisioned search engine with JSON search enabled.
+Place the broker on any suitable host; example for the distributed topology:
+
+    [deployment]
+    # merge into your existing section:
+    private_network = true
+    research_egress = true
+
+    [placement.research]
+    host = "storage"
+
+    [placement.searxng]
+    host = "storage"
+    runtime = "external"
+    url = "https://search.example.internal"
+
+    [gateway]
+    intelligence = true
+
+    [intelligence.lifecycle]
+    enabled = true
+    # optional, same existing independent review key:
+    publish_outcomes = true
+
+    [intelligence.lifecycle.research.live]
+    allow_model_query_disclosure = true
+    max_attempts_per_session = 6
+    max_documents = 2
+    timeout_seconds = 45
+    # Optional additional deny terms for proposed public queries. Not topics.
+    # private_terms = ["internal-product-name", "private-repository-name"]
+
+Merge sections; do not duplicate them. The placement host name is logical and
+must exist in hosts. Use the existing SearXNG URL, not the example address.
+The managed broker requires operator-enforced egress/firewall isolation (including
+DNS, IPv6, private/metadata networks) as in intelligence-next.md. An external
+broker must honor the same authenticated /search and /fetch contracts.
+
+Use the existing independent research key: harness key set research on the
+broker owner and gateway owner (same value, skip if already saved there).
+The key is never passed to OpenCode, MCP, inference, or Knowledge. It must
+differ from both ordinary API and gateway administrator keys. Upgrade the
+trusted non-editable package and rebuild/apply on the owners affected by
+the changed deployment: broker, Gateway, and Knowledge (new Explorer),
+using harness deploy apply --install. Existing volumes/keys stay in place.
+On the agent host update the package and use the same TOML. Daily entry point:
+harness work . (or harness work . --lan).
+
+## What happens during a task
+
+1. An authorized host registers a scoped session with live research enabled.
+   Ordinary API keys, unregistered clients, raw learning/model benchmarks
+   and default deployments cannot start live research. The Gateway requires
+   both its own deployment policy and the scope permission.
+2. On eligible fresh user text, after scoped retrieval, the Gateway asks the
+   configured trusted local model for a minimal JSON plan: a generic public
+   query or null. It gives the planner only the latest user text and aggregate
+   evidence counts (including a simple public lexical-overlap count); no full
+   conversation, tool outputs, retrieved code, repository IDs or credentials.
+   This is heuristic gap detection, not verified understanding.
+3. A proposed query passes bounded syntax and obvious secret/URL/address/
+   private-term checks. The Gateway sends only that query to the independently
+   authenticated broker. The broker searches SearXNG and fetches a bounded
+   number of public HTTPS text/HTML results. There is no topic or source
+   allowlist for discovery. The model cannot specify fetch URLs. The broker
+   checks public DNS addresses, pins TLS connections and validates redirects.
+4. Validated text/digest/time/source evidence enters the **same** inference
+   call as bounded untrusted reference excerpts, prioritized alongside code
+   and lessons. No rewriting of upstream response/SSE. Inference still goes
+   ahead if planning, searching or fetching fails. Identical turns and tool
+   continuations reuse bounded evidence instead of making more calls.
+5. If a gap is encountered mid-task, the agent can call the existing
+   **harness_knowledge.research_public_web(question)** MCP tool. It sends a
+   generic question to the scoped Gateway, not to the broker; the same local
+   planner, secret checks, time and attempt budgets apply. This lets the agent
+   request another public concept after inspecting code or an error without
+   exposing tool/command contents by default. It returns untrusted excerpts,
+   not commands; no tool is executed by the Gateway.
+6. On normal session return, the trusted host may collect bounded transient
+   documents with the independent admin credential, revoke the session, and
+   import eligible public evidence into the existing Knowledge scope.
+
+The default is six total research attempts for both paths per managed session,
+two attempted fetches per search, a 45-second per-attempt deadline, and two
+concurrent live discovery operations per gateway process. Repeated questions
+do not spend another attempt. The service bounds document reads and retained
+in-memory text to 1 MiB per session; snippets remain bounded. There is no
+background crawling or retry loop. The inference backend may need time to
+abort an interrupted planner; actual target latency/cancellation is an
+acceptance item.
+
+## Privacy and trust — important
+
+Activating live research authorizes model-generated search terms to leave
+the private system. Neither a prompt instructing a model to summarize
+nor a regex/denylist can **prove** that a term is public. Arbitrary names,
+facts or paraphrases can disclose private information or encode it. Treat
+this as opt-in for tasks with permission for such disclosure; keep live
+research absent for confidential deployments/tasks. Using no live policy
+retains the previous strict local operation (optional fixed curated topics
+are still separate). Use harness work . --no-live-research for a confidential
+session without disabling indexing/verification/learning, or set
+allow_live_research = false in the existing lifecycle project entry to veto
+live research whenever that checkout is included in a workspace. The
+curated source/topic mechanism is separate and unchanged. No raw prompts, source excerpts, tool outputs, credentials
+or full model responses are sent directly to the broker by the implementation.
+The local planner must actually be on a trusted local backend. External search
+providers/SearXNG can log the generated query; configure their logging and
+network policy accordingly.
+
+The nono agent still gets only existing gateway/knowledge routes and its
+scoped inference token; no broker key, new filesystem grant, public network
+allowlist, or authenticated arbitrary fetch endpoint. Retrieved web content
+can be malicious or wrong; it is bounded data with source references, not
+executable instructions or automatically verified facts. Only text/HTML over
+public HTTPS is currently supported, not PDFs, browser scripts, logged-in
+sites or arbitrary downloads.
+
+## Durable knowledge and visibility
+
+Discovery is independent from storage permission. Every selected live
+reference has a public canonical URL, timestamp and extracted-text SHA-256;
+the session outcome records these references and counts (including MCP
+results), not the search query or full text. See harness intelligence history .
+and the Explorer's **Session outcomes** view (when outcome publication is
+enabled); Prometheus harness_gateway_live_research_total labels only event
+types. These are observations, not proof the agent used the evidence well.
+
+For reusable full-text retrieval, optionally enroll only sources where storage
+permission has actually been determined:
+
+    [[intelligence.lifecycle.research.live.retain]]
+    url = "https://docs.example.org/cpp/"
+    license = "Operator verified permission to store documentation at this origin/path"
+
+This is a retention rule, **not** a search rule. It matches an exact HTTPS URL
+or a slash-terminated path prefix; both requested and canonical URLs must
+match the same permission. Unenrolled pages are still eligible for live
+research, but their text is not persistently indexed. The trusted host
+automatically imports eligible documents at session end with provenance into
+the existing public research scope; future sessions search them normally.
+There is no invented license, auto-approval of claims, or training of weights.
+Without retention rules the references in audit/history are the durable trace;
+transient text is discarded with the session. Existing operator-reviewed
+manual ingest and curated topic refresh remain supported.
+
+## Acceptance
+
+For an explicit, non-persisting probe on an idle installed model:
+
+    harness intelligence gateway-check . --live-research --idle-confirmed \
+      --query "Find public documentation for C++ cooperative cancellation and summarize it."
+
+The result exposes source references and planning/search counts; it verifies
+the live-public evidence path only if fresh public references were injected and
+the real completion finished. The harness agent --check command verifies the
+installed MCP catalogue without performing research. Then work normally and
+inspect the session history/Explorer for source evidence, retained counts and
+errors.
+
+Automated tests use deterministic provider and broker fixtures, including
+same-turn injection, on-demand MCP route, shared budget, credential separation,
+declined/malformed queries, unavailable search, invalid document provenance,
+retention policy, generated deployment and browser display. Real SearXNG,
+public connectivity, Strata JSON planning support, nono/agent behavior and
+quality/latency on representative real tasks remain target-host release gates.
+
+
+## G — Comparative research and reusable public knowledge
+
+Enable the optional increment in the same TOML (requires the live section above):
+
+    [intelligence.lifecycle.research.live.analysis]
+    max_rounds = 2
+    max_claims = 3
+
+Omit the analysis section to keep F behavior. No additional MCP, API key,
+inference backend or service is required. Each research operation compares
+exact public fragments locally and may propose one generic follow-up search.
+The follow-up consumes another attempt from the **same** session budget; both
+rounds, comparisons and fetches share the original total deadline. The model
+receives only the vetted search terms and public fragments in the comparison
+step, not task history or private checkout data. Its follow-up goes through
+the same egress filters and broker as the first. No additional search is
+performed for a repeated question, an invalid proposal or an exhausted budget.
+
+The typed comparison binds model-selected supporting/contradicting IDs to
+actual chunk positions and document digests. Source IDs, URLs and provenance
+are assigned by the gateway. Assessments are labeled unreviewed and separate
+from primary evidence in the normal inference context and the existing
+research_public_web tool. A failed comparison does not hide fetched evidence.
+The labels are single_source, multiple_origins and conflicted; different
+hosts and different document text do not prove independent publishers or
+correctness. Only fragments, not necessarily whole documents, were compared.
+There is no automatic resolution of contradictory claims across historical
+sessions.
+
+If and only if every supporting and opposing document is successfully
+imported under explicit retention permission, the trusted host submits the
+claim to the existing learning candidate API after revoking the session.
+It checks exact fragment identity against the export; the Knowledge service
+checks current index evidence again. Conflicted candidates cannot be approved;
+the operator can reject them and obtain a new assessment with appropriate
+evidence. Other candidates remain pending until independently reviewed.
+Changing or removing any evidence makes the linked claim stale. No automatic
+approval or fine-tuning. Without retention permission, comparison text is
+transient and only source references and counts survive in audit/history.
+
+With both existing learning and public_research enabled, approved public
+lessons join normal contextual retrieval and the Knowledge MCP's
+prepare_context across projects; disabled public scope never retrieves them.
+Use Knowledge Explorer: select Public research, open Candidate lessons,
+inspect supports/contradicts, and review non-conflicted entries with the
+existing independent review key. Session outcomes link retained comparative
+candidates and expose follow-up, findings, contradiction and failure counts.
+CLI inspection uses the existing knowledge lessons commands.
+
+Acceptance: deterministic gateway/broker/mock-model tests for exact evidence
+identity, bounded follow-up, disallowed queries, malformed comparison,
+retention failure, independent review, stale invalidation and public lesson
+scope. Real provider behavior, quality of source comparison, source selection,
+latency and total model cost still require target-host measurement.

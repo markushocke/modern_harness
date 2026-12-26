@@ -24,14 +24,15 @@
 - [x] Hybrid dense/BM25 retrieval, lexical symbols, syntax-aware chunks, incremental indexing and model-versioned collections.
 - [x] Prior retrieval, syntax and REST tests passed in CI at a3581e7.
 - [x] Local worker MCP incremental repository indexing using the shared CLI manifest and serialized local sync.
-- [ ] Repository identities, scoped retrieval and automatic change tracking.
+- [x] Per-installation checkout identities and scoped retrieval (legacy preserved).
+- [ ] Automatic change tracking.
 - [ ] Crash-safe source replacement, writer coordination and index recovery.
 - [ ] Real embedding and repository retrieval evaluation, token-aware chunking, optional semantic symbol resolution.
 
 ## L5 — Tools and memory
 - [x] Authenticated REST and MCP tools; explicit SQLite memory.
 - [x] Local worker MCP write tool for explicitly approved project notes.
-- [ ] Live OpenCode V2 acceptance for local write tools.
+- [ ] Live OpenCode V2 acceptance for the unified local Knowledge MCP.
 - [ ] MCP network/auth acceptance and optional scoped authorization; document single-tenant boundary.
 - [ ] Backup/restore and memory lifecycle checks.
 
@@ -41,3 +42,174 @@
 - [ ] Record compatible version matrix, security review and release checklist.
 
 Checked items denote implemented repository work unless an explicit validation result is stated. Real engine and hardware tests are not implied.
+
+
+## W — All-in-one worker and Knowledge Explorer
+
+- [x] W1: validated worker TOML, direct Strata profile, optional trusted V2 agent configuration.
+- [x] W2: systemd user service plan, readiness checks, rollback, managed stop/status/logs.
+- [x] W3: unified local `harness_knowledge` MCP with eleven named tools; scope IDs, authenticated REST inventory and notes, legacy preservation.
+- [x] W4: hardened nono launcher, generated provider configuration, standalone agent and Unix IPC canary; no unsandboxed fallback.
+- [x] W5: diagnostic commands for real models, embeddings and sandboxed stdio MCP; local synthetic regression coverage.
+- [ ] W6: real worker/NAS hardware, systemd, Strata, exporter and nono/OpenCode acceptance, including actual tool calling and effective sandbox grants.
+- [x] Knowledge Explorer: stored-source inventory, scoped search/inspection, provenance, notes and explicit removals, CLI parity.
+- [ ] Scale inventory with a durable source catalogue; backup/restore and operator deployment acceptance.
+- [ ] Autonomous external research/ingestion and source evaluation (separate milestone).
+
+## W7 — OpenCode-specific LAN frontend
+
+- [x] W7.1: dedicated foreground OpenCode server under the existing hardened nono profile.
+- [x] W7.2: opt-in private IP/hostname bind (single validated address, pinned QR) and source subnet filter, bounded connect-only Unix bridge; optional TLS.
+- [x] W7.3: per-instance authenticated native pairing, automatic QR and `harness pair`; no shared background service.
+- [x] W7.4: native terminal attachment to the same LAN server/session, isolated client-only nono with blocked external networking, no gateway credential; no unsandboxed fallback.
+- [x] W7.5 implementation: lifecycle ownership and signal cleanup, atomic session state, stale-session rejection, active-stream regression, live native pairing/token/replay diagnostic and hardware acceptance instructions.
+- [ ] W7.5 release gate: run the documented [actual worker and mobile acceptance](docs/worker-managed.md#w75-acceptance-actual-worker-and-device). Synthetic tests do not prove the real nono/OpenCode/app integration.
+
+## K — Code intelligence and autonomous knowledge
+
+Design and research: [Intelligence roadmap](docs/intelligence-roadmap.md).
+Implemented pilot and remaining release gates: [Intelligence pilot](docs/intelligence-pilot.md), [second integration increment](docs/intelligence-next.md), [managed knowledge lifecycle](docs/knowledge-lifecycle.md).
+
+- [x] Named multi-checkout workspaces, individual nono grants, global OpenCode base and workspace-scoped MCP tools (real sandbox acceptance pending).
+- [ ] K1: opt-in filtered Serena stdio integration, entrypoint pin checks and tool health implemented; explicit versioned upstream installation and hashed lock implemented; real C++/nono acceptance pending.
+- [ ] K2: scoped SCIP import, local graph MCP and stale snapshot refusal implemented; optional pinned offline generation on session start/end implemented; real compiler output and CGC/CBM comparison pending.
+- [ ] K3: opt-in startup sync, unchanged-file parse avoidance and bounded task context and retrieval benchmark implemented; query-triggered coalesced refresh and SCIP invalidation implemented; consolidated task retrieval and final session refresh implemented; file watcher and real benchmark runs pending.
+- [ ] K4: isolated public research broker, public-address/redirect validation, explicit provenance ingestion and imported-source MCP search implemented; fixed operator-source/topic refresh and agent topic-ID queue implemented; real broker/SearXNG deployment and document conversion pending.
+- [ ] K5: scoped candidate evidence, manual review, persisted-snapshot invalidation, CLI and Explorer implemented; explicit local model extraction and independent review token implemented; changed/checkpointed-source session-end extraction and exact active-candidate de-duplication implemented; validated test evidence linkage and real model acceptance pending.
+- [ ] K6: gold-location retrieval benchmark and explicit offline nono build/test verification with fresh JUnit, input fingerprints and private reports implemented; automatic enrolled primary/changed-owner gates and per-stage lifecycle reports implemented; controlled repeated model runs, validated lesson linkage, visual feedback and target-worker verification pending.
+- [ ] K7: opt-in worker configuration, pin validation, status/agent --check and pilot instructions implemented; versioned installer and rollback/backup instructions implemented; one-command opt-in lifecycle, diagnostic status and session lock implemented; real upgrade and hardware gates pending.
+
+
+## A — Client-independent Intelligence Gateway
+
+Implementation and activation: [Intelligence Gateway](docs/intelligence-gateway.md).
+This is a generic API layer, not an OpenCode-only task orchestrator.
+
+- [x] A1 implementation: fixed local API front of LiteLLM on existing port 4000, bounded request surface, authenticated forwarding, SSE/HTTP error preservation and cancellation; real loopback provider-fixture transport test.
+- [x] A2 implementation: independent host registration credential, scoped short-lived bearer from approved checkout identities and local model; deterministic request eligibility and private query shaping.
+- [x] A3 implementation: one query embedding across approved ranks, optional reviewed/public references, bounded injection/relative provenance, fail-open with explicit outcome, exact-prefix tool-loop cache.
+- [ ] A1–A3 target release gate: actual NAS Compose, Strata and OpenCode (including live tool calls and effective nono credential denial); model context/latency and retrieval quality.
+- [ ] A4: imported public retrieval and optional curated phrase/gap matching, bounded topic-ID handoff into existing host research lifecycle implemented; richer gap analysis and real broker/egress acceptance pending.
+- [ ] A5: context and transport counters implemented; trustworthy agent task/verification events and structured result analysis pending.
+- [ ] A6: reuse existing changed/evidence-bound pending learning, not completion-based auto approval; link reviewed lessons to verified outcomes and reuse evidence.
+- [ ] A7: scoped reference report/gateway-check, Prometheus and Grafana dashboard implemented; repeated comparative real task benchmarks, historical Explorer quality metrics and release review pending.
+
+## D — Canonical distributed deployment
+
+- D1 inventory: logical service registry, stable owners and dependency graph.
+- D2 canonical configuration: one strict TOML, host placement, derived URLs,
+  explicit private network acknowledgement and separate credential files.
+- D3 local planner/lifecycle: plan/render/apply/status/doctor/logs/down; native
+  systemd and generated Compose; explicit installation, local ownership manifest.
+- D4 migration: non-overwriting legacy worker import and selected literal
+  credential import; stable container/project/volume identities, existing
+  data volume requirement by default; no automatic data movement.
+- D5 remove active legacy Compose/.env templates and redundant setup scripts;
+  retain legacy input parser only for migration. Guide and examples in docs/deployment.md.
+- D6 configuration/security/migration/lifecycle tests and generated Compose CI.
+  Actual Docker/Strata/nono/LAN acceptance remains a target-host gate.
+
+## E — Consolidation and completion of existing K/A capabilities
+
+- E1 repair-aware incremental synchronization and authoritative scoped catalogue;
+  startup/query/end refresh. Transactional crash isolation and watcher are implemented in I1.
+- E2/E3 shared batched hybrid retrieval, explicit lexical lane, relevant historical
+  reviewed lessons, optional current SCIP candidate hints and Serena guidance;
+  local execution boundary preserved. Real producer/model acceptance pending.
+- E4/E5 host-observed outcome links existing candidate IDs, injected references
+  and actual unchanged-snapshot verification results; opt-in independent-key
+  publication and bounded retry. No automatic approval or task-success inference.
+- E6 freshness denial and recovery retain historical observations; no arbitrary
+  public egress or autonomous weight training.
+- E7 exact-answer same-model paired benchmark, privacy-preserving saved reports;
+  controlled coding/build-success comparison implemented in I3; real user gold runs pending.
+- E8 Explorer and CLI session history, scoped counts and linked lesson inspection.
+  See [consolidation](docs/consolidation.md) for activation and limits.
+- D7 and real K/A release gates still require target-host acceptance.
+
+## F — Dynamic live research
+
+- F1: explicit deployment and scoped-session opt-in; trusted local query planner,
+  minimization, deny checks and independent broker credential implemented.
+  Free-form model queries cannot guarantee DLP; strict local mode remains default.
+- F2: same-turn bounded public retrieval and provenance injection, cancellation,
+  fail-open behavior and turn reuse; source/URL/byte safety remains broker-owned.
+- F3: on-demand live research through existing sandboxed Knowledge MCP, shared
+  attempt budget; no additional external agent grants or direct broker access.
+- F4: host-owned optional retention with source permission, compact source and
+  outcome observability in existing CLI, Explorer and Prometheus.
+- F5: single TOML activation, probe and deterministic integration/negative tests.
+  Actual SearXNG/Strata/nono latency and quality gates remain open. No unrestricted
+  confidential-data egress, browser/PDF crawling, or automatically approved claims.
+
+See [live research](docs/live-research.md).
+
+
+## G — Autonomous public knowledge deepening
+
+- G1: typed public source comparison with exact indexed fragment identities;
+  supporting and contradicting evidence separate from model judgments.
+- G2: at most one follow-up query within the existing shared search/time budget;
+  same broker boundary, local model, and scoped MCP/inference entry points.
+- G3: retain findings only when all referenced documents are permitted and
+  imported; reuse the candidate/review/staleness lifecycle. Conflict blocks
+  approval; no automatically trusted knowledge.
+- G4: approved public findings reusable across projects only with learning
+  and public scope enabled; Explorer evidence and session candidate links.
+- G5: deterministic integration and negative tests; real Strata/SearXNG/nono
+  quality and latency remain deployment acceptance gates.
+
+See [comparative research](docs/live-research.md#g--comparative-research-and-reusable-public-knowledge).
+
+
+## I — Reliability and observed quality
+
+- I1: owned filesystem watcher, durable per-source visibility journal and
+  crash/recovery tests. One owning Knowledge process; coordinated storage backup.
+- I2: evidence quality summary and independent conflict correction preserving
+  the original evidence, atomic rejection/revision and separate approval.
+- I3: same-model, paired controlled coding benchmark with disposable fixtures,
+  actual build/JUnit gates, frozen input digests and private saved reports.
+  Target-host runs and demonstrated improvements remain open.
+
+See [reliability and measured coding](docs/intelligence-hardening.md).
+
+## H — Optional Funes session memory
+
+- H1: explicit operator-pinned local release installation and optional model prewarm.
+- H2: isolated managed OpenCode V2 session store, bounded append-only extraction,
+  checksum receipts and nono-offline maintenance at managed session boundaries.
+- H3: restricted local `session_memory` MCP and sibling scope denial canary.
+- H4: single TOML opt-in, existing lifecycle/history and Explorer aggregate status.
+- H5: bounded recall in task context and independent gold recall benchmark.
+  Real binary/schema/model, nono and two-session target-host acceptance are open;
+  no upstream cloud hooks, global-history import or automatic knowledge approval.
+
+See [Funes session memory](docs/session-memory.md).
+
+
+## H6 / D8 — Declarative Intelligence dependency installation
+
+- Canonical desired tool versions; owner-agent-only explicit installation
+  via deploy apply --install; no network install during normal work.
+- Upstream verified Funes artifact and synthetic model prewarm, pinned uv
+  bootstrap and hash-locked Serena package environment. Existing host
+  clangd or verified standalone archive, no sudo or system OS changes.
+- Atomic, private host-local runtime receipts, integrity checking, idempotent
+  reapply, safe failed upgrades and create-only optional project preparation.
+- Real release/model downloads, real compiler navigation and
+  nono integration remain target-worker acceptance gates.
+
+See [managed Intelligence tools](docs/managed-intelligence-tools.md).
+
+## D9 — Local lifecycle and explicit legacy adoption
+
+- Managed/external/omitted monitoring configuration remains one topology;
+  tests cover all three Grafana modes.
+- Local manifest-scoped start/stop/restart with dependent-service acknowledgement,
+  local dependency checks, no cascading changes, rebuilds or downloads.
+- Local migration inventory, explicit adoption of matching legacy Compose
+  mounts/native fingerprints, selected legacy retirement without deletion;
+  unknown listeners are operator-owned. No remote takeover or forced shutdown.
+- Deterministic unit tests; real Compose/systemd adoption, shutdown and
+  restart on deployment hosts remain acceptance gates.

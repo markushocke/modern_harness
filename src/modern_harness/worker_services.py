@@ -1,0 +1,161 @@
+"""Host-side lifecycle via systemd user transient services; no custom supervisor."""
+from dataclasses import dataclass, field
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+import httpx
+from filelock import FileLock
+
+PREFIX = "modern-harness-"
+NAMES = ("strata", "embedding", "node-exporter", "gpu-exporter")
+
+
+def executable(name):
+    result = shutil.which(os.path.expanduser(name))
+    if not result:
+        raise ValueError(f"Executable not found: {name}")
+    return str(Path(result).absolute())
+
+
+@dataclass(frozen=True)
+class Service:
+    name: str
+    argv: tuple[str, ...]
+    health: str
+    timeout: int
+    env: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def unit(self):
+        return PREFIX + self.name + ".service"
+
+    @property
+    def fingerprint(self):
+        return hashlib.sha256(json.dumps([self.argv, self.health, self.env], sort_keys=True).encode()).hexdigest()
+
+
+def plan(config):
+    result = [Service("strata", (executable(config.inference.executable), "serve", "--profile", config.inference.profile),
+                      config.inference.url + "/health", config.inference.startup_timeout)] if config.manages("strata") else []
+    if config.embedding.enabled and config.manages("embedding"):
+        e = config.embedding
+        result.append(Service("embedding", (sys.executable, "-m", "uvicorn", "modern_harness.embedding:app",
+                              "--host", e.bind, "--port", str(e.port)), e.url + "/health", e.startup_timeout,
+                              {"EMBED_MODEL": e.model, "EMBED_THREADS": str(e.threads)}))
+    for name, cfg in (("node-exporter", config.monitoring.node), ("gpu-exporter", config.monitoring.gpu)):
+        if cfg.enabled and config.manages(name):
+            result.append(Service(name, (executable(cfg.executable), *cfg.args), cfg.url + "/metrics", 30))
+    return result
+
+
+def state_dir():
+    return Path(os.getenv("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "modern-harness/worker"
+
+
+class Services:
+    def __init__(self, state=None, runner=subprocess.run, probe=None):
+        self.state = Path(state or state_dir())
+        self.state.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.runner = runner
+        self.probe = probe or self._probe
+
+    def _run(self, argv, **kwargs):
+        return self.runner(argv, text=True, **kwargs)
+
+    def active(self, unit):
+        result = self._run(["systemctl", "--user", "is-active", unit], capture_output=True)
+        if result.returncode not in (0, 3, 4):
+            raise RuntimeError(f"Cannot query systemd user service {unit}: {result.stderr.strip()}")
+        return result.stdout.strip() in ("active", "activating", "reloading")
+
+    @staticmethod
+    def _probe(url):
+        with httpx.Client(timeout=3, trust_env=False) as http:
+            return http.get(url).is_success
+
+    def wait(self, service):
+        deadline = time.monotonic() + service.timeout
+        while True:
+            if not self.active(service.unit):
+                raise RuntimeError(f"{service.unit} exited; inspect harness deploy logs")
+            try:
+                if self.probe(service.health):
+                    return
+            except httpx.HTTPError:
+                pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError(f"{service.unit} health timeout at {service.health}")
+            time.sleep(1)
+
+    def _marker(self, name):
+        return self.state / (name + ".sha256")
+
+    def _verify_active(self, service):
+        marker = self._marker(service.name)
+        if not marker.exists() or marker.read_text() != service.fingerprint:
+            raise RuntimeError(f"{service.unit} already active with unknown/different config; inspect and stop explicitly")
+
+    def validate_existing(self, services):
+        """Check active legacy/current unit fingerprints before recording a new manifest."""
+        with FileLock(str(self.state / "lock"), timeout=60):
+            for service in services:
+                if self.active(service.unit):
+                    self._verify_active(service)
+
+    def up(self, services):
+        with FileLock(str(self.state / "lock"), timeout=60):
+            started = []
+            try:
+                for s in services:
+                    marker = self._marker(s.name)
+                    if self.active(s.unit):
+                        self._verify_active(s)
+                    else:
+                        # Refuse to adopt an unrelated service answering on the expected port.
+                        try:
+                            occupied = self.probe(s.health)
+                        except httpx.HTTPError:
+                            occupied = False
+                        if occupied:
+                            raise RuntimeError(f"{s.health} already answers; stop unmanaged backend first")
+                        argv = ["systemd-run", "--user", "--collect", "--unit=" + s.unit,
+                                "--property=Restart=on-failure", "--property=KillMode=control-group",
+                                "--property=TimeoutStopSec=90", "--property=WorkingDirectory=" + str(Path.home())]
+                        argv.extend("--setenv=" + k + "=" + v for k, v in s.env.items())
+                        self._run([*argv, "--", *s.argv], check=True, capture_output=True)
+                        started.append(s)
+                        marker.write_text(s.fingerprint)
+                    self.wait(s)
+            except BaseException:
+                for s in reversed(started):
+                    if not self._run(["systemctl", "--user", "stop", s.unit], capture_output=True).returncode:
+                        self._marker(s.name).unlink(missing_ok=True)
+                raise
+            return [{"unit": s.unit, "health": s.health, "active": True} for s in services]
+
+    def down(self, names=NAMES):
+        failures = []
+        with FileLock(str(self.state / "lock"), timeout=60):
+            for name in reversed(names):
+                marker = self._marker(name)
+                if marker.exists():
+                    unit = PREFIX + name + ".service"
+                    if self.active(unit) and self._run(["systemctl", "--user", "stop", unit], capture_output=True).returncode:
+                        failures.append(unit)
+                    else:
+                        marker.unlink(missing_ok=True)
+        if failures:
+            raise RuntimeError("Unable to stop: " + ", ".join(failures))
+
+    def status(self, names=NAMES):
+        return [{"unit": PREFIX + n + ".service", "managed": self._marker(n).exists(),
+                 "active": self.active(PREFIX + n + ".service")} for n in names]
+
+    def logs(self, names=NAMES):
+        return self._run(["journalctl", "--user", "-n", "100", "--no-pager",
+                          *[arg for n in names for arg in ("-u", PREFIX + n + ".service")]]).returncode

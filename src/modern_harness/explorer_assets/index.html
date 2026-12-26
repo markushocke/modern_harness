@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Knowledge Explorer · Modern Harness</title>
+  <link rel="stylesheet" href="/explorer/style.css">
+  <script defer src="/explorer/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div><span class="brand">MODERN HARNESS</span><h1>Knowledge Explorer</h1></div>
+    <div class="top-actions"><span id="connection" class="pill">Not connected</span><button id="logout" hidden>Disconnect</button></div>
+  </header>
+  <main>
+    <section id="login" class="login panel">
+      <h2>Connect to knowledge</h2>
+      <p>Access persisted repository fragments and saved notes using your server API key. The key stays in this tab's memory.</p>
+      <form id="login-form"><label for="key">Harness API key</label><div class="inline"><input id="key" type="password" required autocomplete="off"><button type="submit" class="primary">Connect</button></div></form>
+    </section>
+    <div id="notice" role="status" aria-live="polite"></div>
+    <section id="workspace" hidden>
+      <section class="summary" aria-label="Knowledge inventory">
+        <article class="panel metric"><span>Checkout groups</span><strong id="groups">—</strong></article>
+        <article class="panel metric"><span>Sources</span><strong id="source-count">—</strong></article>
+        <article class="panel metric"><span>Fragments</span><strong id="fragment-count">—</strong></article>
+        <article class="panel metric"><span>Saved notes</span><strong id="note-count">—</strong></article>
+      </section>
+      <div class="toolbar"><label for="scope">Checkout</label><select id="scope"><option value="">All checkouts</option></select><button id="refresh">Refresh</button><span id="collection"></span></div>
+      <nav class="tabs" aria-label="Explorer views">
+        <button id="tab-sources" class="selected" aria-pressed="true">Sources</button>
+        <button id="tab-search" aria-pressed="false">Search</button>
+        <button id="tab-notes" aria-pressed="false">Notes</button>
+        <button id="tab-lessons" aria-pressed="false">Lessons</button>
+        <button id="tab-outcomes" aria-pressed="false">Session outcomes</button>
+      </nav>
+      <section id="sources-view" class="columns">
+        <article class="panel list-panel">
+          <div class="section-header"><div><h2>Indexed sources</h2><p id="sources-meta"></p></div></div>
+          <div id="sources" class="results" aria-label="Source list"></div>
+          <div class="pagination"><button id="sources-prev">Previous</button><span id="sources-page"></span><button id="sources-next">Next</button></div>
+        </article>
+        <article class="panel detail-panel">
+          <div class="section-header"><div><h2 id="detail-title">Stored fragments</h2><p id="detail-meta">Select a source to inspect its persisted text.</p></div><button id="remove-source" class="danger" hidden>Remove source</button></div>
+          <dl id="provenance"></dl>
+          <div id="fragments"></div>
+          <div id="fragment-pagination" class="pagination" hidden><button id="fragments-prev">Previous</button><span id="fragments-page"></span><button id="fragments-next">Next</button></div>
+        </article>
+      </section>
+      <section id="search-view" class="panel" hidden>
+        <h2>Search knowledge</h2>
+        <form id="search-form" class="toolbar"><select id="mode" aria-label="Search mode"><option value="search">Hybrid search</option><option value="symbol">Exact symbol</option></select><input id="query" placeholder="Search indexed content" aria-label="Search query" required><button class="primary">Search</button></form>
+        <p id="search-meta"></p><div id="search-results"></div>
+      </section>
+      <section id="notes-view" class="panel" hidden>
+        <h2>Saved notes</h2>
+        <form id="note-form" class="toolbar"><input id="note-query" placeholder="Filter note text" aria-label="Filter note text"><button class="primary">Filter</button></form>
+        <p id="notes-meta"></p><div id="notes"></div>
+        <div class="pagination"><button id="notes-prev">Previous</button><span id="notes-page"></span><button id="notes-next">Next</button></div>
+      </section>
+      <section id="lessons-view" class="panel" hidden>
+        <h2>Candidate lessons</h2>
+        <p>Source-bound proposals, reviewed separately from saved notes. Approval does not prove a claim or train the model.</p>
+        <div class="toolbar"><label for="review-key">Operator review key</label><input id="review-key" type="password" autocomplete="off" placeholder="Required for approval or rejection"></div>
+        <p id="lessons-meta"></p><div id="lessons"></div>
+        <div class="pagination"><button id="lessons-prev">Previous</button><span id="lessons-page"></span><button id="lessons-next">Next</button></div>
+      </section>
+      <section id="outcomes-view" class="panel" hidden>
+        <h2>Session outcomes</h2>
+        <p>Host-recorded events, not model self-reports. Injected lessons are not proof of model use or correctness. Verification covers only enrolled checks and the observed snapshot.</p>
+        <p id="outcomes-meta"></p>
+        <div id="outcomes"></div>
+        <div class="pagination"><button id="outcomes-prev">Previous</button><span id="outcomes-page"></span><button id="outcomes-next">Next</button></div>
+      </section>
+    </section>
+  </main>
+  <footer>Stored snapshots, not live files. Checkout identity is a retrieval scope, not an access-control boundary.</footer>
+</body>
+</html>
