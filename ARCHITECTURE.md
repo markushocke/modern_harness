@@ -94,3 +94,13 @@ OpenAI-compatible and backend-independent; Funes is not a gateway service.
 The server stores aggregate session observations only, not a Funes replica.
 Curated conflict resolution remains an independent reviewer operation.
 See [hardening](docs/intelligence-hardening.md) and [session memory](docs/session-memory.md).
+
+
+### Optional native dependency reconciliation
+
+The canonical topology accepts desired Funes and Serena declarations.
+Deployment on the agent owner resolves verified native tool installations
+into the existing narrow runtime contracts, commits a private per-host
+receipt, and never modifies the shared TOML. Tool installation generations
+are separate from services, checkout state and session transcripts.
+No agent or ordinary daily service startup downloads packages or models.

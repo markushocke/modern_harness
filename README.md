@@ -30,7 +30,7 @@ See [deployment setup and migration](docs/deployment.md) first. Examples:
 pip install '.[worker]'
 harness deploy plan
 harness deploy use-host compute
-harness deploy apply --install  # initial Compose build/pull where needed
+harness deploy apply --install  # initial Compose build/pull and declared agent tools
 harness work .
 ```
 
@@ -110,3 +110,13 @@ OpenCode session indexing and bounded historical recall; normal startup
 remains `harness work`. No Funes cloud publishing or additional server
 placement. See [setup, privacy and acceptance](docs/session-memory.md).
 Live model/host acceptance and improvement measurements remain outstanding.
+
+
+## Declarative Intelligence tool installation
+
+Declare optional Funes/Serena versions in `harness.toml` and run
+`harness deploy apply --install` on the agent host. Release checks,
+local caches, hash-locked Serena environment, optional verified clangd
+archive and transactional host receipts are managed automatically;
+ordinary work never installs anything. See
+[managed intelligence tools](docs/managed-intelligence-tools.md).

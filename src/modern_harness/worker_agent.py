@@ -160,6 +160,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
             from .intelligence import validate_navigation
             installation, clangd, _ = validate_navigation(spec, selection, cache)
             command.extend(["--read", str(installation), "--read-file", str(clangd)])
+            if spec.clangd_root:
+                command.extend(["--read", spec.clangd_root])
         for host in domains:
             command.extend(["--allow-domain", host])
     if cfg.intelligence.session_memory is not None and attach_socket is None and not (verification or graph_build or refresh):

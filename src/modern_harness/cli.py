@@ -83,7 +83,8 @@ def main():
         from .worker_agent import managed_cache
         from .workspaces import resolve
         try:
-            cfg, config_path = load_config(args.config)
+            skip = ("session_memory", "semantic_navigation") if args.action in ("setup", "funes-setup") else ()
+            cfg, config_path = load_config(args.config, skip_tools=skip)
             selection = resolve(cfg, args.project, args.workspace, args.repository)
             if args.action == "lifecycle-status":
                 from .lifecycle import latest_report

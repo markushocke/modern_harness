@@ -7,7 +7,22 @@ unrelated projects, cloud sync, or upstream agent hooks are installed.
 
 ## Enable on the OpenCode worker
 
-Use the trusted upstream Funes release artifact for the worker architecture
+The normal installation is declarative:
+
+```toml
+[intelligence.session_memory]
+enabled = true
+version = "1.14.0"
+```
+
+```sh
+harness deploy apply --install
+```
+
+Harness verifies the upstream tagged release and prepares the local models
+on the agent placement. See [managed intelligence tools](managed-intelligence-tools.md).
+For a manually downloaded artifact or an offline installation, use the
+trusted upstream Funes release artifact for the worker architecture
 and verify its expected SHA-256 from a trusted source independently. This
 installation is deliberately not a remote script execution. For example
 (replace the three local artifact inputs with the real release values):

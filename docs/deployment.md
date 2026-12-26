@@ -68,7 +68,9 @@ to their actual consumers. This single-tenant stack is not for public exposure.
    On native-only compute, `harness deploy apply` suffices if dense and sparse embedding models are already cached; otherwise use `--install` once. Apply compute and
    storage in dependency order; for more distributed layouts consult the plan
    and apply upstream hosts first. `--install` explicitly pulls/builds local
-   Compose images; without it Compose never pulls/builds. A saved Strata
+   Compose images; without it Compose never pulls/builds. On the agent placement,
+   it also installs the optional declared [Intelligence tools](managed-intelligence-tools.md)
+   (Funes and Serena/clangd) and prepares their local dependencies. A saved Strata
    profile is verified using `strata serve --profile ... --plan`. An existing
    wildcard listener requires `inference.allow_wildcard_listener = true` plus
    private-network acknowledgement and actual firewall restrictions.
@@ -94,7 +96,7 @@ harness status
 harness doctor
 harness logs knowledge
 harness deploy apply           # reconcile local config, existing images only
-harness deploy apply --install # explicit update/build
+harness deploy apply --install # explicit update/build and declared tools
 harness down                   # local owned manifest only; never down -v
 ```
 

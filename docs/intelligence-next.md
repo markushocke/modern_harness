@@ -210,3 +210,12 @@ zero tests, malformed or stale JUnit, failed or skipped cases are not accepted.
 The runner deliberately does not auto-approve lessons based on a report.
 No real target-worker nono run has yet been performed. Controlled repeated
 model editing runs, model-token accounting and visual benchmarks remain open.
+
+
+## Declarative tool provisioning
+
+For new configurations, use the optional desired version tables in
+[managed Intelligence tools](managed-intelligence-tools.md) and
+`harness deploy apply --install`. Manual setup remains available for
+existing pinned installations and offline imports. A genuine compilation
+database remains the project's responsibility.

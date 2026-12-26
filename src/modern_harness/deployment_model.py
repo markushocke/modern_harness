@@ -10,7 +10,9 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
-from .worker_config import Agent, Intelligence, WorkspaceConfig, WorkerConfig, Strict
+from .worker_config import Agent, Intelligence, WorkspaceConfig, WorkerConfig, Strict, SemanticNavigation
+from .session_memory import SessionMemorySpec
+from .tool_contracts import FunesDeclaration, SerenaDeclaration
 
 
 @dataclass(frozen=True)
@@ -219,6 +221,13 @@ class PrometheusSettings(Strict):
         return value
 
 
+class DeploymentIntelligence(Intelligence):
+    # Desired install declarations are topology-only; WorkerConfig sees only
+    # resolved, installed runtime contracts.
+    session_memory: FunesDeclaration | SessionMemorySpec | None = None
+    semantic_navigation: SerenaDeclaration | SemanticNavigation | None = None
+
+
 class Topology(Strict):
     deployment: Deployment = Field(default_factory=Deployment)
     hosts: dict[str, Host] = Field(min_length=1, max_length=32)
@@ -231,7 +240,7 @@ class Topology(Strict):
     node: ExporterSettings = Field(default_factory=lambda: ExporterSettings(executable="node_exporter"))
     gpu: ExporterSettings = Field(default_factory=lambda: ExporterSettings(executable="nvidia_gpu_exporter"))
     agent: Agent = Field(default_factory=Agent)
-    intelligence: Intelligence = Field(default_factory=Intelligence)
+    intelligence: DeploymentIntelligence = Field(default_factory=DeploymentIntelligence)
     workspaces: dict[str, WorkspaceConfig] = Field(default_factory=dict)
 
     @field_validator("placement", mode="before")
@@ -272,6 +281,10 @@ class Topology(Strict):
             for need in self.dependencies(name):
                 if need not in self.placement:
                     raise ValueError(f"{name} requires placement of {need}")
+        if "agent" not in self.placement and any(
+                isinstance(tool, (FunesDeclaration, SerenaDeclaration)) and tool.enabled
+                for tool in (self.intelligence.session_memory, self.intelligence.semantic_navigation)):
+            raise ValueError("Managed Intelligence tools require an agent placement")
         if "inference" in self.placement and self.runtime("inference") == "systemd" and self.inference.backend != "strata":
             raise ValueError("Managed inference is Strata; other engines use external runtime")
         aliases = self.aliases()
@@ -428,7 +441,7 @@ class Topology(Strict):
                 visit(name)
         return ordered
 
-    def worker_config(self, host):
+    def worker_config(self, host, *, resolve_tools=True, skip_tools=()):
         """In-memory projection consumed by existing narrow native/agent code."""
         if host not in self.hosts:
             raise ValueError(f"Unknown local host: {host}")
@@ -451,6 +464,9 @@ class Topology(Strict):
             monitoring[n] = {"executable": spec.executable, "args": args, "enabled": n in self.placement,
                              "url": self.url(n) if n in self.placement else f"http://127.0.0.1:{SERVICES[n].port}"}
         intel = self.intelligence.model_dump(mode="json")
+        from .managed_tools import ManagedTools, TYPES
+        tools = ManagedTools(self, host).resolve(skip=skip_tools) if resolve_tools else {name: None for name in TYPES}
+        intel.update({name: spec.model_dump(mode="json") if spec else None for name, spec in tools.items()})
         if self.intelligence.lifecycle.research:
             intel["lifecycle"]["research"]["broker"] = self.url("research", "agent") if "agent" in self.placement else self.url("research")
         return WorkerConfig.model_validate({
@@ -466,7 +482,8 @@ class Topology(Strict):
     def describe(self, host=None):
         if host is not None and host not in self.hosts:
             raise ValueError(f"Unknown host: {host}")
-        return {"project": self.deployment.project, "services": [
+        from .managed_tools import declarations
+        return {"project": self.deployment.project, "intelligence_tools": [tool for tool in declarations(self) if host is None or tool["host"] == host], "services": [
             {"service": n, "host": self.placement[n].host, "runtime": self.runtime(n),
              "endpoint": self.url(n) if n != "agent" and (self.runtime(n) != "compose" or self.published(n)) else None,
              "published": self.published(n), "volume": self.volume(n),

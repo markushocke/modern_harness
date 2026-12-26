@@ -90,12 +90,21 @@ output = 8192
 # See docs/live-research.md for storage permissions, privacy and setup.
 
 
-# Optional Funes local session memory (enable via harness intelligence funes-setup).
-# No service placement: worker-local pinned tool and scoped state.
+# Optional agent-host tooling. Install once with harness deploy apply --install.
+# No separate service placement and no download during normal work.
 # [intelligence.session_memory]
-# allow_local_transcripts = true
-# executable = "/path/to/verified/funes"
-# executable_sha256 = "<verified release SHA-256>"
+# enabled = true
 # version = "1.14.0"
-# model_cache = "/path/to/dedicated/prewarmed/model-cache"
-# See docs/session-memory.md for opt-in, privacy and target-host acceptance.
+# sha256 = "<optional independent binary SHA-256>"
+
+# [intelligence.semantic_navigation]
+# enabled = true
+# version = "2.1.0"
+# clangd = "clangd-18"
+# python = "/usr/bin/python3"
+# prepare_project = true # create only missing config, requires real compile_commands.json
+# Optional verified standalone Linux x86_64 clangd:
+# [intelligence.semantic_navigation.clangd_release]
+# version = "18.1.3"
+# archive_sha256 = "<verified archive SHA-256>"
+# See docs/managed-intelligence-tools.md for installation and privacy.

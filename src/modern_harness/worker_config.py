@@ -229,11 +229,22 @@ class SemanticNavigation(Strict):
     executable_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     clangd: str
     clangd_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    clangd_root: str | None = None
+    clangd_tree_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     version: str = Field(min_length=1, max_length=100)
     config: str
     dependency_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     require_compilation_database: bool = True
+    prepare_project: bool = False
     timeout: int = Field(default=120, ge=10, le=300)
+
+    @model_validator(mode="after")
+    def clangd_bundle(self):
+        if bool(self.clangd_root) != bool(self.clangd_tree_sha256):
+            raise ValueError("Managed clangd requires a root and complete tree digest")
+        if self.clangd_root and (not Path(self.clangd_root).is_absolute() or not Path(self.clangd).is_relative_to(Path(self.clangd_root))):
+            raise ValueError("Managed clangd must be in its explicit absolute installation root")
+        return self
 
     @field_validator("installation", "executable", "clangd", "config")
     @classmethod
@@ -311,13 +322,13 @@ class WorkerConfig(Strict):
         return self
 
 
-def load_config(path=None):
+def load_config(path=None, *, skip_tools=()):
     from .deployment_model import load_topology, local_host
     topology, path = load_topology(path or os.getenv("HARNESS_CONFIG") or default_config())
     host = local_host(topology)
     if "agent" not in topology.placement or topology.placement["agent"].host != host:
         raise ValueError("Run agent/intelligence commands on the placed agent host")
-    return topology.worker_config(host), path
+    return topology.worker_config(host, skip_tools=skip_tools), path
 
 
 def load_legacy_config(path):

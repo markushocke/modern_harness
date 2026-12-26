@@ -186,3 +186,18 @@ See [reliability and measured coding](docs/intelligence-hardening.md).
   no upstream cloud hooks, global-history import or automatic knowledge approval.
 
 See [Funes session memory](docs/session-memory.md).
+
+
+## H6 / D8 — Declarative Intelligence dependency installation
+
+- Canonical desired tool versions; owner-agent-only explicit installation
+  via deploy apply --install; no network install during normal work.
+- Upstream verified Funes artifact and synthetic model prewarm, pinned uv
+  bootstrap and hash-locked Serena package environment. Existing host
+  clangd or verified standalone archive, no sudo or system OS changes.
+- Atomic, private host-local runtime receipts, integrity checking, idempotent
+  reapply, safe failed upgrades and create-only optional project preparation.
+- Real release/model downloads, real compiler navigation and
+  nono integration remain target-worker acceptance gates.
+
+See [managed Intelligence tools](docs/managed-intelligence-tools.md).

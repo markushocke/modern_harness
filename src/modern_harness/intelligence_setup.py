@@ -47,9 +47,12 @@ def dependency_digest(installation):
 def run_host(argv, *, cwd):
     # Explicit setup only. Do not execute commands from repository configuration
     # or inherit model/research/SSH credentials into dependency subprocesses.
-    names = ("PATH", "HOME", "USER", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR",
-             "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
+    names = ("PATH", "LANG", "LC_ALL", "SSL_CERT_FILE", "SSL_CERT_DIR")
     env = {name: os.environ[name] for name in names if name in os.environ}
+    home = Path(cwd) / ".install-home"
+    home.mkdir(mode=0o700, exist_ok=True)
+    env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), UV_CACHE_DIR=str(home / "cache"),
+               PATH="/usr/local/bin:/usr/bin:/bin")
     subprocess.run(argv, cwd=cwd, env=env, check=True, timeout=1800)
 
 
@@ -88,31 +91,16 @@ def atomic_config(config_path, spec, original, *, section="semantic_navigation")
         Path(filename).unlink(missing_ok=True)
 
 
-def setup(config_path, selection: Selection, cache, *, version=DEFAULT_SERENA_VERSION,
-          clangd="clangd-18", python="/usr/bin/python3", enable=True, prepare_project=False,
-          tools_root=None, runner=run_host):
+def install_serena(tools_root, *, version=DEFAULT_SERENA_VERSION, clangd="clangd-18",
+                   python="/usr/bin/python3", uv="uv", runner=run_host, clangd_root=None,
+                   clangd_tree_sha256=None):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Use an explicit Serena release x.y.z")
-    config_path = outside(config_path, selection, cache)
-    original = config_path.read_bytes()
-    clangd = executable(clangd)
-    python = executable(python)
-    uv = executable("uv")
-    for path in (clangd, python, uv):
-        outside(path, selection, cache)
-    tools_root = outside(tools_root or Path.home() / ".local/share/modern-harness/tools/serena", selection, cache)
+    clangd, python, uv = executable(clangd), executable(python), executable(uv)
+    tools_root = Path(tools_root).expanduser().resolve()
     tools_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if tools_root.stat().st_mode & 0o077:
         raise ValueError("Managed Serena tools directory must be private (0700)")
-    project = selection.cwd / ".serena/project.yml"
-    if enable:
-        if not (selection.cwd / "compile_commands.json").is_file():
-            raise ValueError("Generate the real compile_commands.json first; setup does not run CMake")
-        if not project.exists() and not prepare_project:
-            raise ValueError("Prepare .serena/project.yml or pass --prepare-project")
-        if prepare_project and not project.exists():
-            if selection.get().access != "write" or not project.parent.resolve().is_relative_to(selection.cwd):
-                raise ValueError("Cannot create Serena project configuration outside a writable checkout")
     # Unique directory, never overwrite a functioning installation. Python venv
     # entrypoint scripts embed their absolute path; do not rename the venv later.
     root = Path(tempfile.mkdtemp(prefix=version + "-", dir=tools_root))
@@ -149,11 +137,73 @@ def setup(config_path, selection: Selection, cache, *, version=DEFAULT_SERENA_VE
         spec = SemanticNavigation(installation=str(installation), executable=str(serena),
                                   executable_sha256=sha256(serena), clangd=clangd,
                                   clangd_sha256=sha256(clangd), version=version, config=str(config),
-                                  dependency_sha256=dependency_digest(installation))
+                                  dependency_sha256=dependency_digest(installation),
+                                  clangd_root=clangd_root, clangd_tree_sha256=clangd_tree_sha256)
         (root / "manifest.json").write_text(json.dumps({
             "navigation": spec.model_dump(mode="json"), "lock_sha256": sha256(lock),
             "python": python, "python_sha256": sha256(python)
         }, indent=2))
+        shutil.rmtree(root / ".install-home", ignore_errors=True)
+        return spec, root, lock
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+
+
+def prepare_navigation_project(spec, selection):
+    """Explicit declarative opt-in, create-only, never run CMake or change settings."""
+    if spec is None or not spec.prepare_project:
+        return
+    project = selection.cwd / ".serena/project.yml"
+    if project.exists():
+        return
+    if (selection.get().access != "write" or project.parent.is_symlink() or project.is_symlink()
+            or not project.parent.resolve().is_relative_to(selection.cwd)):
+        raise ValueError("Cannot create Serena project configuration outside a writable checkout")
+    from .intelligence import validate_compilation_database
+    validate_compilation_database(selection)
+    project.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix=".project-", dir=project.parent)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            yaml.safe_dump({"project_name": selection.primary, "language_servers": ["cpp"], "read_only": True}, stream)
+        # Commit with create-only semantics; an existing project config wins.
+        try:
+            os.link(temp, project, follow_symlinks=False)
+        except FileExistsError:
+            pass
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def setup(config_path, selection: Selection, cache, *, version=DEFAULT_SERENA_VERSION,
+          clangd="clangd-18", python="/usr/bin/python3", enable=True, prepare_project=False,
+          tools_root=None, runner=run_host):
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Use an explicit Serena release x.y.z")
+    config_path = outside(config_path, selection, cache)
+    original = config_path.read_bytes()
+    clangd = executable(clangd)
+    python = executable(python)
+    uv = executable("uv")
+    for path in (clangd, python, uv):
+        outside(path, selection, cache)
+    tools_root = outside(tools_root or Path.home() / ".local/share/modern-harness/tools/serena", selection, cache)
+    tools_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if tools_root.stat().st_mode & 0o077:
+        raise ValueError("Managed Serena tools directory must be private (0700)")
+    project = selection.cwd / ".serena/project.yml"
+    if enable:
+        if not (selection.cwd / "compile_commands.json").is_file():
+            raise ValueError("Generate the real compile_commands.json first; setup does not run CMake")
+        if not project.exists() and not prepare_project:
+            raise ValueError("Prepare .serena/project.yml or pass --prepare-project")
+        if prepare_project and not project.exists():
+            if selection.get().access != "write" or not project.parent.resolve().is_relative_to(selection.cwd):
+                raise ValueError("Cannot create Serena project configuration outside a writable checkout")
+    spec, root, lock = install_serena(tools_root, version=version, clangd=clangd,
+                                      python=python, runner=runner)
+    try:
         if enable:
             # Create only the explicitly requested project file, never overwrite local settings.
             if not project.exists():

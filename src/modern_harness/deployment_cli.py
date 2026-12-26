@@ -32,7 +32,7 @@ def configure(sub):
         if name == "render":
             p.add_argument("--output", required=True)
         if name == "apply":
-            p.add_argument("--install", action="store_true", help="Explicitly pull/build Compose images")
+            p.add_argument("--install", action="store_true", help="Explicitly install declared agent tools/models and pull/build Compose images")
         if name == "logs":
             p.add_argument("service")
         if name == "use-host":
@@ -144,6 +144,7 @@ def run(args):
             else:
                 result = getattr(c, command)()
     print(json.dumps(result, indent=2))
-    if command == "doctor" and any(v == "unreachable" or v.startswith("HTTP 5") for v in result["endpoint_checks"].values()):
+    if command == "doctor" and (any(v == "unreachable" or v.startswith("HTTP 5") for v in result["endpoint_checks"].values())
+            or any(t["status"] == "install_required" for t in result["local_intelligence_tools"].values())):
         return 1
     return 0

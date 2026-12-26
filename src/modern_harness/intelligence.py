@@ -45,6 +45,16 @@ def validate_navigation(spec: SemanticNavigation, selection: Selection, cache: P
             raise ValueError("Tool executable is inside writable managed cache")
     if sha256(exe) != spec.executable_sha256 or sha256(clangd) != spec.clangd_sha256:
         raise ValueError("Code intelligence executable digest mismatch; requalify the pinned installation")
+    if spec.clangd_root:
+        from .clangd_install import tree_digest
+        bundle = Path(spec.clangd_root).resolve(strict=True)
+        if str(bundle) != spec.clangd_root or not clangd.is_relative_to(bundle):
+            raise ValueError("Invalid clangd bundle root")
+        if any(bundle.is_relative_to(other) or other.is_relative_to(bundle)
+               for other in (cache, *(c.root for c in selection.checkouts))):
+            raise ValueError("Clangd installation overlaps writable state")
+        if tree_digest(bundle) != spec.clangd_tree_sha256:
+            raise ValueError("Managed clangd resource tree digest mismatch")
     if spec.dependency_sha256 is not None:
         from .intelligence_setup import dependency_digest
         if dependency_digest(root) != spec.dependency_sha256:
@@ -58,18 +68,22 @@ def validate_navigation(spec: SemanticNavigation, selection: Selection, cache: P
         raise ValueError("Expected bounded Serena configuration file")
     check_serena_config(spec, config, selection.cwd)
     if spec.require_compilation_database:
-        db = selection.cwd / "compile_commands.json"
-        if not db.is_file() or not any(db.resolve().is_relative_to(c.root) for c in selection.checkouts):
-            raise ValueError("Configure real compile_commands.json in the approved checkout root before enabling Serena")
-        if db.stat().st_size > 64 * 1024 * 1024:
-            raise ValueError("Compilation database exceeds 64 MiB pilot limit")
-        entries = json.loads(db.read_text())
-        if not isinstance(entries, list) or not entries or any(
-            not isinstance(e, dict) or not {"directory", "file"} <= e.keys()
-            or not ("arguments" in e or "command" in e) for e in entries
-        ):
-            raise ValueError("Invalid or empty compilation database")
+        validate_compilation_database(selection)
     return root, clangd, config
+
+
+def validate_compilation_database(selection):
+    db = selection.cwd / "compile_commands.json"
+    if not db.is_file() or not any(db.resolve().is_relative_to(c.root) for c in selection.checkouts):
+        raise ValueError("Configure real compile_commands.json in the approved checkout root before enabling Serena")
+    if db.stat().st_size > 64 * 1024 * 1024:
+        raise ValueError("Compilation database exceeds 64 MiB pilot limit")
+    entries = json.loads(db.read_text())
+    if not isinstance(entries, list) or not entries or any(
+        not isinstance(e, dict) or not {"directory", "file"} <= e.keys()
+        or not ("arguments" in e or "command" in e) for e in entries
+    ):
+        raise ValueError("Invalid or empty compilation database")
 
 
 def check_serena_config(spec, config, project):

@@ -42,6 +42,8 @@ class Controller:
         self.state = private_dir(root / topology.deployment.project / self.host)
         self.manifest = self.state / "manifest.json"
         self.runner = runner
+        from .managed_tools import ManagedTools
+        self.tools = ManagedTools(topology, self.host, state=self.state)
         self.native = native or Services(runner=runner)
         self.names = [n for n in topology.order() if topology.placement[n].host == self.host and topology.runtime(n) in ("compose", "systemd")]
         self.units = [SERVICES[n].container for n in self.names if topology.runtime(n) == "systemd"]
@@ -85,7 +87,7 @@ class Controller:
         return result.stdout if capture else None
 
     def native_plan(self):
-        cfg = self.topology.worker_config(self.host)
+        cfg = self.topology.worker_config(self.host, resolve_tools=False)
         services = plan(cfg)
         if "strata" in self.units:
             t = self.topology
@@ -135,6 +137,9 @@ class Controller:
                 self.env(group, keys=True)
                 self.compose(group, "config", "--quiet", keys=True, capture=True)
             native = self.native_plan()
+            # Daily work has already resolved its selected worker config. It
+            # never installs, and may explicitly opt out of session memory.
+            tooling = {} if daily else self.tools.apply(install=install)
             if install and "embedding" in self.units:
                 try:
                     from .embedding import prepare
@@ -158,7 +163,7 @@ class Controller:
                 self.compose(group, *args, keys=True)
             if old and old != manifest:
                 self.prune(old)
-            return {"host": self.host, "native": result, "compose": [g["group"] for g in manifest["groups"]],
+            return {"host": self.host, "native": result, "compose": [g["group"] for g in manifest["groups"]], "intelligence_tools": tooling,
                     "note": "Compose waits for health checks where defined, otherwise running state"}
 
     def prune(self, manifest):
@@ -182,6 +187,7 @@ class Controller:
         old = self.previous()
         result = self.topology.describe()
         result.update(host=self.host, applied=bool(old), current=bool(old and old["revision"] == self.revision))
+        result["local_intelligence_tools"] = self.tools.status()
         result["local_native"] = self.native.status(self.units) if self.units else []
         result["local_compose"] = {}
         for group in old["groups"] if old else []:

@@ -96,14 +96,13 @@ def run(args):
     if args.cmd == "lan-check":
         from .opencode_lan import lan_check
         return lan_check(args.ca_file)
-    cfg, path = load_config(args.config)
+    cfg, path = load_config(args.config, skip_tools=("session_memory",) if args.no_session_memory else ())
     if args.lan and cfg.agent.lan is None:
         raise ValueError("Configure [agent.lan] in harness.toml before enabling --lan")
     load_key("HARNESS_API_KEY")
     selection = resolve(cfg, args.project, args.workspace, args.repository)
-    if args.no_session_memory and cfg.intelligence.session_memory is not None:
-        cfg = cfg.model_copy(deep=True)
-        cfg.intelligence.session_memory = None
+    from .intelligence_setup import prepare_navigation_project
+    prepare_navigation_project(cfg.intelligence.semantic_navigation, selection)
     from .lifecycle_config import selected_live_policy
     research = cfg.intelligence.lifecycle.research
     if research and research.live and (getattr(args, "no_live_research", False)
