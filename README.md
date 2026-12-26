@@ -4,119 +4,106 @@
 
 **One local AI platform. Any agent. Your models and your knowledge.**
 
-[Step-by-step setup](docs/setup.md) · [Quick start](#quick-start) · [Architecture](ARCHITECTURE.md) · [Server](deployments/server/README.md) · [Worker](deployments/worker/README.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
+[Quick install](#quick-install) · [Setup](#setup) · [Run](#run) · [Architecture](ARCHITECTURE.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
 
 </div>
 
-## Overview
+## Architecture
 
-Modern Harness connects any OpenAI-compatible application to local inference,
-persistent knowledge, and monitoring. The Intelligence Gateway enriches
-eligible requests with scoped repository context; LiteLLM routes to the
-configured inference API. Knowledge uses hybrid retrieval and a local MCP.
+```mermaid
+flowchart LR
+    A["OpenCode + MCP<br/>nono sandbox"] --> G[Intelligence Gateway]
+    C[Other API clients] --> G
+    A --> K[Knowledge]
+    G --> R[LiteLLM]
+    R --> I[Strata / OpenAI-compatible inference]
+    G --> K
+    K --> Q[Qdrant + local knowledge storage]
+    K --> E[Embedding service]
+    G -.-> W[Research broker / SearXNG]
+    X[Knowledge Explorer] --> K
+```
 
-All services are placed independently on named machines in one
-`~/.config/modern-harness/harness.toml`. A single machine or a distributed
-deployment uses the same service graph. OpenCode and its local MCP run in
-the hardened nono sandbox; privileged service control stays on the host.
+- **Gateway:** one OpenAI-compatible `/v1` API; optional scoped context enrichment.
+- **Knowledge:** incremental code indexing, hybrid search, explicit memory, reviewed lessons and source inspection.
+- **Agent:** OpenCode and local `harness_knowledge` MCP inside nono; optional `code_semantic_navigation` (Serena/clangd), `code_dependency_graph` (SCIP) and `session_memory` (Funes) MCPs.
+- **Operations:** host-owned systemd services and Docker Compose; optional monitoring and web UIs. Existing external services can be reused.
 
-## Quick start
+## Quick install
 
-See [deployment setup and migration](docs/deployment.md) first. Examples:
-[distributed](deployments/harness.example.toml) and
-[single-host](deployments/harness.single.example.toml).
+On each managed host, from a trusted Harness checkout (Python 3.11+):
 
 ```bash
-pip install '.[worker]'
+python3 -m venv ~/.local/share/modern-harness/venv
+source ~/.local/share/modern-harness/venv/bin/activate
+pip install '.[worker]'  # pip install . on Compose-only hosts
+```
+
+Required where selected: Docker Compose v2; Strata with an existing saved model profile; OpenCode V2 and nono on the agent host. On the agent host, install the [nono profile](docs/worker-managed.md#setup) once:
+
+```bash
+install -Dm600 deployments/worker/nono-harness-opencode.json ~/.config/nono/profiles/harness-opencode.json
+```
+
+Harness manages declared optional tools and embedding models, not the native prerequisites or Strata weights.
+
+## Setup
+
+One `~/.config/modern-harness/harness.toml` defines all hosts, services, placement, models and optional features. Choose:
+
+| Setup | Configuration |
+| --- | --- |
+| All-in-one | [Single-host example](deployments/harness.single.example.toml) |
+| Distributed / external services | [Multi-host example](deployments/harness.example.toml) |
+
+Copy the chosen example for a new setup; configure real addresses, private binds and the inference profile. Use the same TOML on every host. Global OpenCode settings: `~/.config/modern-harness/opencode.json(c)`.
+
+```bash
+install -Dm600 deployments/harness.single.example.toml ~/.config/modern-harness/harness.toml
+# Edit harness.toml before applying; select this machine's logical host ID.
+harness deploy use-host local
 harness deploy plan
-harness deploy use-host compute
-harness deploy apply --install  # initial Compose build/pull and declared agent tools
-harness work .
+harness key set api
+harness key set gateway     # independent scoped-intelligence key
+harness key set inference   # backend API key
+harness deploy apply --install
+harness deploy status
 ```
 
-Save keys once with `harness key set`; old private key files are reused.
-After initial setup, `harness work .` is the normal developer entry point.
-For the OpenCode app: `harness work . --lan`, `harness pair`,
-`harness attach`. See [managed worker](docs/worker-managed.md).
-Global OpenCode settings remain outside the checkout.
+Reuse existing keys where available; in distributed setups, set keys on the required hosts and apply upstream hosts first. `--install` explicitly builds/pulls images, prepares embedding models and installs declared optional agent tools. Regular startup performs no such downloads. For existing installations, migrate rather than overwrite: [deployment, keys and migration](docs/deployment.md).
+
+Enable features in the same TOML as needed:
+
+- `[gateway] intelligence = true`: automatic repository context for enrolled agents.
+- `[intelligence.lifecycle] enabled = true`: managed indexing, task context, verification and candidate lessons ([lifecycle](docs/knowledge-lifecycle.md)).
+- Optional [Funes and Serena/clangd](docs/managed-intelligence-tools.md), [public research](docs/live-research.md) and [monitoring / external services](docs/deployment.md).
+
+## Run
+
+From an approved project checkout on the agent host:
 
 ```bash
-harness status
-harness doctor
-harness logs knowledge
-harness knowledge stats
-harness models
+harness work .                            # Start local services and sandboxed OpenCode
+harness work --workspace example          # Configured multi-repository workspace
+harness work . --lan                      # Alternative: OpenCode app / LAN server
+# In another terminal while the LAN server runs:
+harness pair                              # Fresh pairing QR code
+harness attach                            # Terminal UI for the running LAN session
 ```
 
-The OpenAI-compatible endpoint is the placed gateway URL + `/v1`.
-Knowledge Explorer is the placed knowledge URL + `/explorer`.
-See [Knowledge](docs/knowledge.md) and [Explorer](docs/knowledge-explorer.md).
+Configure `[workspaces.*]` and `[agent.lan]` before using those options; see the [agent guide](docs/worker-managed.md). The regular entry point is `harness work .`; services on other hosts are managed locally on those hosts.
+
+| Inspect / operate | Command or URL |
+| --- | --- |
+| Health | `harness status`, `harness doctor` |
+| Sandbox and MCP | `harness agent . --check` |
+| Logs | `harness logs knowledge` |
+| Knowledge | `harness knowledge stats`, `harness knowledge repositories` |
+| Models | `harness models` |
+| Knowledge Explorer | Knowledge URL + `/explorer` |
+| Client API | Gateway URL + `/v1` |
+| Reconcile / stop local services | `harness deploy apply`, `harness down` |
 
 ## Status
 
-Initial implementation, not a production release. Hybrid dense/BM25 retrieval, lexical symbol lookup, explicit memory, unified local knowledge MCP, managed worker CLI and Knowledge Explorer are included; retrieval quality validation, complete AI tracing, real engine-switch, nono/OpenCode and distributed deployment acceptance remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md). Do not expose this single-tenant stack publicly.
-
-#LocalAI #MCP #RAG #SelfHosted #Observability
-
-## Intelligence Gateway
-
-The same OpenAI-compatible URL now routes through a local intelligence
-middleware before internal LiteLLM. Opt in with `gateway.intelligence = true`
-and an independent host registration key; `harness work .` automatically
-registers the selected checkout, indexes it and enriches eligible model
-requests with bounded repository knowledge and optional reviewed/public
-references. Tool continuations reuse the reference block without altering
-tool ordering. Ordinary API key clients and internal inference requests
-remain unaugmented. See [gateway upgrade, usage and acceptance plan](docs/intelligence-gateway.md).
-Actual Strata/OpenCode/nono acceptance and autonomous research/learning
-quality gates are still open.
-
-## Managed knowledge lifecycle
-
-Optional startup and query-triggered indexing, bounded task context, versioned Serena setup, filtered navigation, compiler-produced SCIP import, isolated operator-driven public research, and evidence-bound candidate extraction with independent review, plus an offline build/test evidence gate. See [setup and acceptance](docs/intelligence-next.md) and the [pilot](docs/intelligence-pilot.md). For one-command operation set `[intelligence.lifecycle] enabled = true` in harness.toml. The [managed knowledge lifecycle](docs/knowledge-lifecycle.md) connects preparation, scoped task checkpoints, offline verification, graph maintenance, curated broker research and pending lesson extraction to `harness work .`. Full target-machine K1–K7 acceptance remains open.
-
-## Consolidated intelligence (E)
-
-See [consolidation and operation](docs/consolidation.md): one scoped retrieval
-path, repair-aware incremental synchronization, current graph hints,
-trusted session outcomes in Explorer, and a paired same-model benchmark.
-No additional required services or MCP installations. Real target-host
-acceptance and repeated real coding-task gold runs remain open.
-
-## Live public research
-
-Opt-in scoped automatic gap planning and same-turn public evidence injection,
-plus on-demand research through the existing sandboxed Knowledge MCP. No
-static topic catalogue is required for discovery. The independent broker
-retains its public-only network boundary; private deployments keep live
-research disabled. Optional operator-approved source retention reuses the
-Knowledge index and Explorer. Optional comparative analysis adds bounded
-follow-up queries, source-linked public lesson candidates and conflict-aware
-review; approved current findings can be reused across projects. See [live research activation, privacy and
-acceptance](docs/live-research.md).
-
-
-## Reliability and local session memory
-
-The managed agent reconciles approved file changes during terminal and LAN
-sessions; Knowledge publishes source generations atomically and recovers
-interrupted writes. Public source conflicts can be resolved through explicit
-evidence-preserving revisions and independent review. An offline paired
-coding benchmark measures actual build/JUnit results with and without scoped
-gateway context. See [reliability and measured coding](docs/intelligence-hardening.md).
-
-An optional pinned local Funes CLI adds the `session_memory` MCP, scoped
-OpenCode session indexing and bounded historical recall; normal startup
-remains `harness work`. No Funes cloud publishing or additional server
-placement. See [setup, privacy and acceptance](docs/session-memory.md).
-Live model/host acceptance and improvement measurements remain outstanding.
-
-
-## Declarative Intelligence tool installation
-
-Declare optional Funes/Serena versions in `harness.toml` and run
-`harness deploy apply --install` on the agent host. Release checks,
-local caches, hash-locked Serena environment, optional verified clangd
-archive and transactional host receipts are managed automatically;
-ordinary work never installs anything. See
-[managed intelligence tools](docs/managed-intelligence-tools.md).
+In development; not production-ready. Real host/model/sandbox acceptance and measured coding-quality improvements remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md) and [coding benchmarks](docs/intelligence-hardening.md). Single-tenant: use a trusted private network with firewall restrictions; do not expose the stack publicly.
