@@ -112,7 +112,7 @@ This is a generic API layer, not an OpenCode-only task orchestrator.
 ## E — Consolidation and completion of existing K/A capabilities
 
 - E1 repair-aware incremental synchronization and authoritative scoped catalogue;
-  startup/query/end refresh. Transactional crash isolation and watcher remain open.
+  startup/query/end refresh. Transactional crash isolation and watcher are implemented in I1.
 - E2/E3 shared batched hybrid retrieval, explicit lexical lane, relevant historical
   reviewed lessons, optional current SCIP candidate hints and Serena guidance;
   local execution boundary preserved. Real producer/model acceptance pending.
@@ -122,7 +122,7 @@ This is a generic API layer, not an OpenCode-only task orchestrator.
 - E6 freshness denial and recovery retain historical observations; no arbitrary
   public egress or autonomous weight training.
 - E7 exact-answer same-model paired benchmark, privacy-preserving saved reports;
-  actual user gold cases and repeated coding/build-success comparison pending.
+  controlled coding/build-success comparison implemented in I3; real user gold runs pending.
 - E8 Explorer and CLI session history, scoped counts and linked lesson inspection.
   See [consolidation](docs/consolidation.md) for activation and limits.
 - D7 and real K/A release gates still require target-host acceptance.
@@ -160,3 +160,29 @@ See [live research](docs/live-research.md).
   quality and latency remain deployment acceptance gates.
 
 See [comparative research](docs/live-research.md#g--comparative-research-and-reusable-public-knowledge).
+
+
+## I — Reliability and observed quality
+
+- I1: owned filesystem watcher, durable per-source visibility journal and
+  crash/recovery tests. One owning Knowledge process; coordinated storage backup.
+- I2: evidence quality summary and independent conflict correction preserving
+  the original evidence, atomic rejection/revision and separate approval.
+- I3: same-model, paired controlled coding benchmark with disposable fixtures,
+  actual build/JUnit gates, frozen input digests and private saved reports.
+  Target-host runs and demonstrated improvements remain open.
+
+See [reliability and measured coding](docs/intelligence-hardening.md).
+
+## H — Optional Funes session memory
+
+- H1: explicit operator-pinned local release installation and optional model prewarm.
+- H2: isolated managed OpenCode V2 session store, bounded append-only extraction,
+  checksum receipts and nono-offline maintenance at managed session boundaries.
+- H3: restricted local `session_memory` MCP and sibling scope denial canary.
+- H4: single TOML opt-in, existing lifecycle/history and Explorer aggregate status.
+- H5: bounded recall in task context and independent gold recall benchmark.
+  Real binary/schema/model, nono and two-session target-host acceptance are open;
+  no upstream cloud hooks, global-history import or automatic knowledge approval.
+
+See [Funes session memory](docs/session-memory.md).

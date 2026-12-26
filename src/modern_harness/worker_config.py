@@ -244,15 +244,20 @@ class SemanticNavigation(Strict):
         return str(path)
 
 
+from .session_memory import SessionMemorySpec
+
+
 class Intelligence(Strict):
     # Explicit opt-in; disabled installations do not expose any new MCP.
     auto_index: bool = False
+    watch_files: bool = True
     task_context: bool = False
     code_graph: bool = False
     public_research: bool = False
     learning: bool = False
     refresh_interval_seconds: int = Field(default=0, ge=0, le=3600)
     semantic_navigation: SemanticNavigation | None = None
+    session_memory: SessionMemorySpec | None = None
     lifecycle: Lifecycle = Field(default_factory=Lifecycle)
 
     @model_validator(mode="after")

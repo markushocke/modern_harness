@@ -51,6 +51,7 @@ record(Outcome(session_id=uuid.uuid4(), primary=rid, repositories=[rid],
                        "public_candidates": [public_candidate["id"]],
                        "live_references": [{"source": "https://docs.example.org/cpp/cancellation",
                                             "digest": "b" * 64, "retrieved_at": datetime.now(timezone.utc)}]},
+              session_memory={"status":"ok","sessions":2,"new_turns":3,"edited_sessions":0,"truncated":False},
               candidates=[{"repository_id": rid, "lesson_id": candidate["id"]}]))
 service.Knowledge=lambda:k
 sock=socket.socket()
@@ -104,6 +105,7 @@ with sync_playwright() as p:
     page.get_by_role("button", name="Inspect lesson").first.click()
     expect(page.locator("#outcomes pre").first).to_contain_text("Synthetic lesson")
     expect(page.locator("#outcomes")).to_contain_text("1 conflicted")
+    expect(page.locator("#outcomes")).to_contain_text("Local session memory: ok · 2 sessions · 3 new turns")
     page.locator("#outcomes li").filter(has_text="Public research candidate").get_by_role("button", name="Inspect lesson").click()
     expect(page.locator("#outcomes")).to_contain_text("Synthetic contested claim")
     expect(page.locator("#outcomes")).to_contain_text("CONTRADICTS")
@@ -126,6 +128,18 @@ with sync_playwright() as p:
     expect(page.locator("#lessons")).to_contain_text("Contradictory evidence")
     expect(page.locator("#lessons")).to_contain_text("CONTRADICTS")
     expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(0)
+    expect(page.locator("#lessons")).to_contain_text("1 supporting")
+    page.get_by_text("Resolve contradictory evidence", exact=True).click()
+    resolution = page.locator("#lessons .resolution")
+    resolution.get_by_label("Revised claim").fill("Revised synthetic claim with conditions")
+    resolution.get_by_label("Reason for this correction").fill("The second document qualifies the scope.")
+    resolution.locator("select").nth(0).select_option("supports")
+    resolution.locator("select").nth(1).select_option("qualifies")
+    page.locator("#review-key").fill(os.environ["HARNESS_REVIEW_KEY"])
+    resolution.get_by_role("button", name="Create pending revision").click()
+    expect(page.locator("#lessons")).to_contain_text("Revised synthetic claim with conditions")
+    expect(page.locator("#lessons")).to_contain_text("Operator resolution of #")
+    expect(page.get_by_role("button", name="Approve", exact=True)).to_have_count(1)
     for panel in page.locator("#workspace .panel:visible").all():
         bounds = panel.bounding_box()
         assert bounds and bounds["x"] >= 0 and bounds["x"] + bounds["width"] <= 391

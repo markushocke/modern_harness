@@ -249,8 +249,64 @@ async function lessons() {
         multiple_origins: "Multiple origins (independence not verified)",
         conflicted: "Contradictory evidence — approval blocked"}[lesson.assessment];
       box.append(el("p", description));
+      const q = lesson.evidence_quality;
+      if (q) box.append(el("p", q.sources + " sources · " + q.origins + " origins · " +
+        q.distinct_digests + " distinct document digests · " + q.supports + " supporting · " +
+        q.contradicts + " opposing · " + q.qualifies + " qualifying"));
+      if (lesson.resolution) box.append(el("p", "Operator resolution of #" + lesson.resolution.previous_id +
+        ": " + lesson.resolution.rationale));
     }
     box.append(el("p", "Knowledge scope: " + lesson.repository_id), evidence);
+    if (lesson.status === "pending" && lesson.assessment === "conflicted") {
+      const details = el("details", undefined, "resolution");
+      details.append(el("summary", "Resolve contradictory evidence"));
+      const form = el("form");
+      const claimLabel = el("label", "Revised claim");
+      const claim = el("textarea");
+      claim.value = lesson.claim;
+      claim.required = true;
+      claim.maxLength = 4000;
+      claimLabel.append(claim);
+      const rationaleLabel = el("label", "Reason for this correction");
+      const rationale = el("textarea");
+      rationale.required = true;
+      rationale.minLength = 10;
+      rationale.maxLength = 2000;
+      rationaleLabel.append(rationale);
+      form.append(claimLabel, rationaleLabel);
+      const relations = lesson.evidence.map(row => {
+        const label = el("label", row.source + ":" + row.line + " (" + row.relation + ")");
+        const select = el("select");
+        select.append(new Option("Select relation to revised claim", ""),
+          new Option("Supports", "supports"), new Option("Qualifies", "qualifies"));
+        select.required = true;
+        label.append(select);
+        form.append(label);
+        return select;
+      });
+      const submit = el("button", "Create pending revision");
+      submit.type = "submit";
+      form.append(submit);
+      form.onsubmit = event => {
+        event.preventDefault();
+        if (!confirm("Reject the original claim and submit a new pending revision?")) return;
+        action(async () => {
+          const reviewKey = $("review-key").value;
+          $("review-key").value = "";
+          if (!reviewKey) throw new Error("Enter the independent operator review key.");
+          const body = {claim: claim.value, rationale: rationale.value,
+            evidence: lesson.evidence.map((row, i) => ({source: row.source, line: row.line,
+              offset: row.offset, digest: row.digest, relation: relations[i].value}))};
+          const result = await api("/learning/candidates/" + encodeURIComponent(lesson.id) + "/resolve",
+            {method:"POST", headers:{"X-Harness-Review-Key":reviewKey}, body:JSON.stringify(body)});
+          if (!result.transitioned) throw new Error("The candidate cannot be resolved in its current state.");
+          await lessons();
+          notice("Pending revision #" + result.id + " created; separate approval required.");
+        });
+      };
+      details.append(form);
+      box.append(details);
+    }
     return box;
   });
   $("lessons").replaceChildren(...items);
@@ -287,6 +343,11 @@ async function outcomes() {
         (live.findings || 0) + " findings · " + (live.conflicted || 0) + " conflicted · " +
         (live.retained_findings || 0) + " retained · " +
         ((live.analysis_failures || 0) + (live.finding_retention_failures || 0)) + " failures"));
+    }
+    if (item.session_memory) {
+      const m = item.session_memory;
+      box.append(el("p", "Local session memory: " + m.status + " · " + m.sessions + " sessions · " +
+        m.new_turns + " new turns · " + m.edited_sessions + " edited sessions not re-indexed" + (m.truncated ? " · bounded/truncated" : "")));
     }
     const proof = el("ul");
     if (gateway) for (const ref of (gateway.live_references || [])) {

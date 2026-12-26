@@ -207,7 +207,7 @@ def _lessons(data, rid, query):
             from .learning_contracts import Candidate
             try:
                 candidate = Candidate.model_validate({key: row.get(key) for key in
-                    ("repository_id", "kind", "model", "claim", "evidence")})
+                    ("repository_id", "kind", "model", "claim", "evidence", "resolution")})
             except ValueError:
                 continue
             if candidate.assessment() == "conflicted":

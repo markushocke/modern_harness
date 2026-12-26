@@ -13,6 +13,9 @@ def configure(parser):
     review = sub.add_parser("review", help="Approve or reject a pending candidate (operator only)")
     review.add_argument("id", type=int)
     review.add_argument("decision", choices=["approved", "rejected"])
+    resolve = sub.add_parser("resolve", help="Submit operator-revised public conflict as new pending candidate")
+    resolve.add_argument("id", type=int)
+    resolve.add_argument("file")
     lessons = sub.add_parser("lessons", help="Inspect candidate lessons and evidence freshness")
     lessons.add_argument("--repository-id")
     lessons.add_argument("--offset", type=int, default=0)
@@ -46,12 +49,19 @@ def run(args):
             if path.stat().st_size > 64_000:
                 raise ValueError("Candidate JSON too large")
             data = request(http, "POST", "/learning/candidates", json=json.loads(path.read_text()))
-        elif cmd == "review":
+        elif cmd in ("review", "resolve"):
             review_key = os.getenv("HARNESS_REVIEW_KEY") or getpass.getpass("Independent operator review key: ")
             if not review_key:
                 raise ValueError("Review key required")
-            data = request(http, "POST", f"/learning/candidates/{args.id}/review",
-                           json={"decision": args.decision}, headers={"X-Harness-Review-Key": review_key})
+            if cmd == "resolve":
+                path = Path(args.file)
+                if path.stat().st_size > 64_000:
+                    raise ValueError("Resolution JSON too large")
+                body = json.loads(path.read_text())
+            else:
+                body = {"decision": args.decision}
+            data = request(http, "POST", f"/learning/candidates/{args.id}/{cmd}",
+                           json=body, headers={"X-Harness-Review-Key": review_key})
         elif cmd == "outcomes":
             data = request(http, "GET", "/intelligence/outcomes", params={**params, "offset": args.offset, "limit": args.limit})
         elif cmd == "lessons":

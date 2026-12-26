@@ -88,3 +88,14 @@ output = 8192
 # max_rounds = 2
 # max_claims = 3
 # See docs/live-research.md for storage permissions, privacy and setup.
+
+
+# Optional Funes local session memory (enable via harness intelligence funes-setup).
+# No service placement: worker-local pinned tool and scoped state.
+# [intelligence.session_memory]
+# allow_local_transcripts = true
+# executable = "/path/to/verified/funes"
+# executable_sha256 = "<verified release SHA-256>"
+# version = "1.14.0"
+# model_cache = "/path/to/dedicated/prewarmed/model-cache"
+# See docs/session-memory.md for opt-in, privacy and target-host acceptance.

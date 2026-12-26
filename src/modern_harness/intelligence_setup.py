@@ -60,14 +60,14 @@ def executable(path):
     return str(Path(resolved).resolve(strict=True))
 
 
-def atomic_config(config_path, spec, original):
+def atomic_config(config_path, spec, original, *, section="semantic_navigation"):
     """Preserve comments; refuse concurrent config changes; 0600 replacement."""
     if config_path.read_bytes() != original:
         raise ValueError("worker.toml changed during setup; installation not enabled")
     doc = tomlkit.parse(original.decode("utf-8"))
     if "intelligence" not in doc:
         doc["intelligence"] = tomlkit.table()
-    doc["intelligence"]["semantic_navigation"] = spec.model_dump(mode="json", exclude_none=True)
+    doc["intelligence"][section] = spec.model_dump(mode="json", exclude_none=True)
     data = tomlkit.dumps(doc)
     parsed = tomlkit.parse(data).unwrap()
     if "hosts" in parsed:

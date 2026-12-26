@@ -239,3 +239,38 @@ def test_host_session_exports_then_revokes_then_proposes_and_links(tmp_path, mon
         assert len(calls) == 1
     assert audits[0]["public_candidates"] == [8]
     assert audits[0]["live_research"]["retained_findings"] == 1
+
+
+def test_conflict_correction_requires_retained_evidence_and_second_review(tmp_path, monkeypatch):
+    from modern_harness.learning import resolve_conflict
+    from modern_harness.learning_contracts import ResolveConflict
+    monkeypatch.setenv("MEMORY_DB", str(tmp_path / "memory.db"))
+    monkeypatch.setenv("EMBED_DIM", "2")
+    k = Knowledge(QdrantClient(":memory:"), lambda texts, query=False: [
+        {"index": i, "embedding": [1., 0.], "sparse": {"indices": [1], "values": [1.]}}
+        for i, _ in enumerate(texts)])
+    docs = [doc(), doc(SECOND, text="Cancellation needs explicit stop checks.")]
+    for d in docs:
+        provenance = PublicProvenance(**d.model_dump(exclude={"text", "retrieved_at"}),
+            retrieved_at=d.retrieved_at.isoformat(), license_note="Reviewed storage")
+        meta = SourceMetadata(repository_id=PUBLIC_RESEARCH_ID, repository_name="Public research",
+            repository_root="public-research", relative_path=d.canonical_url, digest=d.text_sha256, public_source=provenance)
+        k.replace(d.canonical_url, list(chunks(d.canonical_url, d.text)), meta)
+    previous = finding(docs, conflicting=True)
+    old = propose(k, previous)["id"]
+    revised = ResolveConflict(claim="Cancellation applies with explicit stop checks.",
+        rationale="The opposing source qualifies the scope of the claim.",
+        evidence=[previous.evidence[0], previous.evidence[1].model_copy(update={"relation": "qualifies"})])
+    with pytest.raises(ValueError):
+        resolve_conflict(k, old, revised.model_copy(update={"evidence": revised.evidence[:1]}))
+    result = resolve_conflict(k, old, revised)
+    assert result["transitioned"] and result["status"] == "pending"
+    assert get(k, old)["status"] == "rejected"
+    item = get(k, result["id"])
+    assert item["resolution"]["previous_id"] == old
+    assert item["assessment"] == "single_source"
+    assert approved(k, PUBLIC_RESEARCH_ID)["items"] == []
+    assert review(k, result["id"], "approved")["transitioned"]
+    assert [i["id"] for i in approved(k, PUBLIC_RESEARCH_ID)["items"]] == [result["id"]]
+    k.remove_source(docs[1].canonical_url, PUBLIC_RESEARCH_ID)
+    assert get(k, result["id"])["status"] == "stale"

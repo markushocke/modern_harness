@@ -90,6 +90,15 @@ def merged_config(base, cfg, session=None, *, checkpoint=False, live_check=False
         servers[GRAPH_NAME] = {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "_code_graph"],
                                "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
                                "environment": {"HARNESS_WORKSPACE": "{env:HARNESS_WORKSPACE}"}}
+    from .session_memory import NAME as MEMORY_NAME
+    servers.pop(MEMORY_NAME, None)
+    if cfg.intelligence.session_memory is not None:
+        if session is None:
+            raise ValueError("Session memory requires the managed session")
+        servers[MEMORY_NAME] = {"type": "local", "command": [sys.executable, "-I", "-m",
+            "modern_harness.cli", "_session_memory_mcp", str(session / "session-memory.json")],
+            "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False}
+        servers["harness_knowledge"]["environment"]["HARNESS_FUNES_CONFIG"] = str(session / "session-memory.json")
     return config
 
 
@@ -121,31 +130,31 @@ def privileged_ipc_paths():
             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=()):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=(), memory_index=False, memory_probe=None):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
-    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket, verification, graph_build)) > 1:
+    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket, verification, graph_build, memory_index)) > 1:
         raise ValueError("Choose exactly one agent execution mode")
     if graph_tools and not graph_build:
         raise ValueError("Graph tool grants are restricted to offline graph generation")
     cache = managed_cache()
     command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
                "--isolate", "net,loopback", "--read", str(config_dir)]
-    if attach_socket is None and not (verification or graph_build):
+    if attach_socket is None and not (verification or graph_build or memory_index):
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         command.extend(["--allow", str(cache)])
     else:
         # Attached terminals and offline verification need no gateway routes.
         command.append("--block-net")
     for root in selection.writable:
-        command.extend(["--allow", str(root)])
+        command.extend(["--read" if memory_index else "--allow", str(root)])
     for root in selection.readonly:
         command.extend(["--read", str(root)])
     for p in (Path(sys.prefix), Path(__file__).parent, *map(Path, agent.read)):
         path = p.expanduser().resolve()
         command.extend(["--read-file" if path.is_file() else "--read", str(path)])
-    if attach_socket is None and not (verification or graph_build):
+    if attach_socket is None and not (verification or graph_build or memory_index):
         spec = cfg.intelligence.semantic_navigation
         if spec is not None:
             from .intelligence import validate_navigation
@@ -153,6 +162,10 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
             command.extend(["--read", str(installation), "--read-file", str(clangd)])
         for host in domains:
             command.extend(["--allow-domain", host])
+    if cfg.intelligence.session_memory is not None and attach_socket is None and not (verification or graph_build or refresh):
+        from .session_memory import validate
+        exe, models, memory_root = validate(cfg.intelligence.session_memory, selection, cache)
+        command.extend(["--read-file", str(exe), "--read", str(models), "--allow", str(memory_root)])
     if graph_build:
         for path in graph_tools:
             command.extend(["--read-file", str(path)])
@@ -161,6 +174,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     # this invocation, so never persist it (or grant a broader parent path).
     for path in (Path(canary_path), *privileged_ipc_paths()):
         command.extend(["--suppress-save-prompt", str(path)])
+    if memory_probe:
+        command.extend(["--suppress-save-prompt", memory_probe])
     if cfg.deployment_host:
         from .credentials import FILES, key_path
         for name in FILES:
@@ -168,7 +183,7 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
                 command.extend(["--suppress-save-prompt", str(key_path(name))])
         if cfg.privileged_socket:
             command.extend(["--suppress-save-prompt", cfg.privileged_socket])
-    if cfg.server.intelligence and not (verification or graph_build or refresh or attach_socket):
+    if cfg.server.intelligence and not (verification or graph_build or refresh or attach_socket or memory_index):
         from .credentials import key_path
         command.extend(["--suppress-save-prompt", str(key_path("HARNESS_GATEWAY_ADMIN_KEY"))])
     sock = lan_socket or attach_socket
@@ -176,7 +191,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         # Exactly one CONNECT-only Unix socket. Network namespace stays enabled.
         command.extend(["--allow-unix-socket", str(sock)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
-    tail = (["_verify", str(Path(config_dir) / "verification.json")] if verification else
+    tail = (["_session_memory_index", str(Path(config_dir) / "session-memory.json")] if memory_index else
+            ["_verify", str(Path(config_dir) / "verification.json")] if verification else
             ["_graph_build", str(Path(config_dir) / "graph-build.json")] if graph_build else
             ["_agent_refresh"] if refresh else ["_agent_check"] if check else ["_agent_start", executable(agent.executable)])
     if lan_socket is not None:
@@ -259,6 +275,12 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
     if require_key and cfg.intelligence.semantic_navigation is not None:
         from .intelligence import validate_navigation
         validate_navigation(cfg.intelligence.semantic_navigation, selection, cache)
+    if require_key and cfg.intelligence.session_memory is not None:
+        from .session_memory import validate
+        memory_parent = state_dir() / "session-memory"
+        if any(memory_parent.is_relative_to(Path(p).expanduser().resolve()) for p in cfg.agent.read):
+            raise ValueError("Read grants must not expose other workspace session memories")
+        validate(cfg.intelligence.session_memory, selection, cache)
     if require_key and not os.environ.get("HARNESS_API_KEY"):
         raise ValueError("Export HARNESS_API_KEY before starting the agent")
     return selection
@@ -274,9 +296,12 @@ def runtime_env(*, with_key=False):
     return {name: value for name, value in os.environ.items() if name in names}
 
 
-def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=False, checkpoint_id=None, audit_callback=None):
+def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=False, checkpoint_id=None, audit_callback=None, memory_callback=None):
     if refresh_only and (check or lan):
         raise ValueError("Refresh-only is a distinct launch mode")
+    if refresh_only and cfg.intelligence.session_memory is not None:
+        cfg = cfg.model_copy(deep=True)
+        cfg.intelligence.session_memory = None
     selection = validate_launch(cfg, config_path, project)
     root = selection.cwd
     key = os.environ.get("HARNESS_API_KEY")
@@ -299,6 +324,10 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
         config_dir = Path(temp)
         from .intelligence import prepare_session
         intelligence_path = prepare_session(cfg.intelligence, selection, config_dir, managed_cache())
+        memory_path = memory_root = None
+        if cfg.intelligence.session_memory is not None and not refresh_only:
+            from .session_memory import prepare
+            memory_path, memory_root = prepare(cfg.intelligence.session_memory, selection, managed_cache(), config_dir)
         generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None, live_check=check_live)
         file = config_dir / "opencode.json"
         file.write_text(json.dumps(generated, indent=2))
@@ -319,6 +348,9 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                    HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0",
                    HARNESS_CODE_GRAPH="1" if cfg.intelligence.code_graph else "0",
                    HARNESS_NAVIGATION="1" if cfg.intelligence.semantic_navigation is not None else "0")
+        if memory_path is not None:
+            env["HARNESS_FUNES_CONFIG"] = str(memory_path)
+            env["XDG_DATA_HOME"] = str(memory_root / "opencode-data")
         if cfg.deployment_host:
             from .credentials import FILES, key_path
             env["HARNESS_PRIVATE_FILE_PROBES"] = json.dumps([str(key_path(n)) for n in FILES
@@ -342,13 +374,35 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             env["HARNESS_LIVE_RESEARCH_ENABLED"] = "1"
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
-        with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary:
+        from .session_memory import scope_canary
+        with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary, scope_canary(memory_root) as memory_probe:
             path = str(Path(canary_dir) / "host.sock")
             canary.bind(path)
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
+            if memory_probe:
+                env["HARNESS_MEMORY_FILE_PROBE"] = memory_probe
+            def memory_maintenance():
+                if memory_path is None:
+                    return None
+                clean = runtime_env(with_key=False)
+                clean.update(HARNESS_WORKSPACE=selection.encode(), HARNESS_CACHE_DIR=str(managed_cache()),
+                             HARNESS_IPC_CANARY=path, HARNESS_MEMORY_FILE_PROBE=memory_probe)
+                try:
+                    command = sandbox_command(cfg, selection, config_dir, canary_path=path, memory_index=True, memory_probe=memory_probe)
+                    result = subprocess.run(command, cwd=root, env=clean, stdout=subprocess.PIPE,
+                                            timeout=780, check=True)
+                    if len(result.stdout) > 16000:
+                        raise ValueError("Session-memory report too large")
+                    from .outcomes import SessionMemoryObservation
+                    return SessionMemoryObservation.model_validate_json(result.stdout).model_dump()
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    print("Session memory maintenance failed; existing memory preserved.", file=sys.stderr)
+                    return {"status": "failed", "sessions": 0, "new_turns": 0, "edited_sessions": 0, "truncated": False}
+            if memory_path is not None and not check:
+                memory_maintenance()  # recover completed prior transcripts after an interrupted run
             if refresh_only:
-                return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, refresh=True), cwd=root, env=env)
+                return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, refresh=True, memory_probe=memory_probe), cwd=root, env=env)
             if lan:
                 from .opencode_lan import run_lan, run_owned
                 if check or cfg.agent.lan is None:
@@ -358,16 +412,22 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                 # preflight with no LAN socket grant, not a host-side indexer.
                 if cfg.intelligence.auto_index:
                     result = subprocess.call(sandbox_command(cfg, selection, config_dir,
-                                             canary_path=path, refresh=True), cwd=root, env=env)
+                                             canary_path=path, refresh=True, memory_probe=memory_probe), cwd=root, env=env)
                     if result:
                         return result
-                return run_owned(run_lan(cfg.agent.lan,
-                    lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge),
+                code = run_owned(run_lan(cfg.agent.lan,
+                    lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge, memory_probe=memory_probe),
                     root, env, context={"worker": cfg.model_dump(mode="json"),
                                         "config_path": str(config_path),
                                         "workspace": selection.encode(), "cwd": str(root)}))
-            return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check),
-                                   cwd=root, env=env)
+            else:
+                code = subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check, memory_probe=memory_probe),
+                                       cwd=root, env=env)
+            if memory_path is not None and not check:
+                observation = memory_maintenance()
+                if memory_callback is not None:
+                    memory_callback(observation)
+            return code
 
 
 async def _mcp_check():
@@ -425,15 +485,16 @@ def check_admin_file():
 def check_ipc():
     """Never send data to privileged daemons. A successful connect itself is a failure."""
     check_admin_file()
-    for path in json.loads(os.getenv("HARNESS_PRIVATE_FILE_PROBES", "[]")):
+    probe = os.getenv("HARNESS_MEMORY_FILE_PROBE")
+    for path in [*json.loads(os.getenv("HARNESS_PRIVATE_FILE_PROBES", "[]")), *([probe] if probe else [])]:
         try:
             fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         except OSError as exc:
             if exc.errno not in (errno.ENOENT, errno.EPERM, errno.EACCES):
-                raise RuntimeError("Cannot establish credential isolation") from None
+                raise RuntimeError("Cannot establish private host file isolation") from None
         else:
             os.close(fd)
-            raise RuntimeError("Sandbox can open a privileged deployment credential")
+            raise RuntimeError("Sandbox can open a private host file outside the selected scope")
     canary = os.environ.get("HARNESS_IPC_CANARY")
     if not canary:
         raise RuntimeError("Host IPC canary missing; start via harness agent/work")
@@ -465,6 +526,24 @@ def check_inside():
         # Use full URL to retain the /v1 base path with all httpx versions.
         models = request(http, "GET", os.environ["HARNESS_GATEWAY_URL"].rstrip("/") + "/models")
     tools = asyncio.run(asyncio.wait_for(_mcp_check(), timeout=120))
+    memory = None
+    if os.getenv("HARNESS_FUNES_CONFIG"):
+        from .session_memory import load, MemoryReader
+        data, _ = load(os.environ["HARNESS_FUNES_CONFIG"])
+        memory = MemoryReader(data).status()
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        async def verify_memory():
+            params = StdioServerParameters(command=sys.executable, args=["-I", "-m", "modern_harness.cli",
+                        "_session_memory_mcp", os.environ["HARNESS_FUNES_CONFIG"]], env=dict(os.environ))
+            async with stdio_client(params) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    names = {t.name for t in (await session.list_tools()).tools}
+                    if names != {"recall", "get", "status"}:
+                        raise RuntimeError("Unexpected session memory tools")
+                    return sorted(names)
+        memory["tools"] = asyncio.run(asyncio.wait_for(verify_memory(), timeout=120))
     from .intelligence import session_settings, NAVIGATION_TOOLS
     navigation = None
     if session_settings().get("semantic_navigation"):
@@ -501,13 +580,19 @@ def check_inside():
                     return {"tools": sorted(names), "status": result.structuredContent}
         graph = asyncio.run(asyncio.wait_for(verify_graph(), timeout=120))
     print(json.dumps({"knowledge": knowledge, "gateway_models": [m["id"] for m in models["data"]],
-                      "mcp_tools": tools, "semantic_navigation_tools": navigation, "code_graph": graph, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),
+                      "mcp_tools": tools, "session_memory": memory, "semantic_navigation_tools": navigation, "code_graph": graph, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),
                       "sandbox_check": "passed"}, indent=2))
 
 
 def start_inside(agent):
     check_ipc()
-    from .intelligence import refresh_inside
+    from .intelligence import refresh_inside, session_settings
     refresh_inside()
-    # Do not involve a shell and do not leave the sandbox; exec inherits restrictions.
-    os.execv(agent, [agent, "--standalone"])
+    settings = session_settings()
+    if not (settings.get("auto_index") and settings.get("watch_files")):
+        os.execv(agent, [agent, "--standalone"])
+    from .index_watch import owned_watcher
+    # The foreground child shares the TUI's process group. On return or
+    # Ctrl-C, the owned watcher is always reaped.
+    with owned_watcher(True):
+        raise SystemExit(subprocess.call([agent, "--standalone"]))

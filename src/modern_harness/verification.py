@@ -60,7 +60,7 @@ def kill_group(proc):
     proc.wait()
 
 
-def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False, output=None):
+def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False, output=None, env=None):
     """Run argv without shell, bound elapsed time and streamed output, reap owned group."""
     started = time.monotonic()
     digest = hashlib.sha256()
@@ -69,7 +69,7 @@ def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False, out
     try:
         proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT if output is None else subprocess.DEVNULL,
-                                start_new_session=True, bufsize=0)
+                                start_new_session=True, bufsize=0, env=env)
     except OSError as exc:
         return {"exit_code": None, "duration_seconds": time.monotonic() - started,
                 "output_sha256": digest.hexdigest(), "output_bytes": 0,

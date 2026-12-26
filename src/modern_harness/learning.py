@@ -8,7 +8,7 @@ from qdrant_client import models
 
 from .knowledge import LOCK as KNOWLEDGE_LOCK
 from .memory import memory_db
-from .learning_contracts import Candidate, Evidence, Review
+from .learning_contracts import Candidate, Evidence, Review, ResolveConflict, ConflictResolution
 
 
 def now():
@@ -31,7 +31,7 @@ def table(db):
 def evidence_current(knowledge, candidate):
     knowledge.ensure()
     for evidence in candidate.evidence:
-        fields = knowledge.source_filter(evidence.source, candidate.repository_id).must
+        fields = [knowledge.visible_filter(evidence.source, candidate.repository_id)]
         for key in ("line", "offset", "digest"):
             fields.append(models.FieldCondition(key=key, match=models.MatchValue(value=getattr(evidence, key))))
         if knowledge.db.count(knowledge.collection, count_filter=models.Filter(must=fields), exact=True).count != 1:
@@ -40,6 +40,8 @@ def evidence_current(knowledge, candidate):
 
 
 def propose(knowledge, candidate):
+    if candidate.resolution is not None:
+        raise ValueError("Conflict resolutions require the independent reviewer endpoint")
     if not candidate.claim.strip():
         raise ValueError("Candidate claim cannot be blank")
     # Keep evidence checks and a single DB transition serialized with source replacement.
@@ -68,7 +70,15 @@ def materialize(knowledge, db, row):
     ):
         status = "stale"
         db.execute("UPDATE lessons SET status=? WHERE id=?", (status, lesson_id))
-    return {"id": lesson_id, "collection": collection, **candidate.model_dump(exclude_none=True),
+    quality = {}
+    if candidate.assessment():
+        from .research import public_url
+        quality = {"evidence_quality": {"sources": len({e.source for e in candidate.evidence}),
+            "origins": len({public_url(e.source)[0] for e in candidate.evidence}),
+            "distinct_digests": len({e.digest for e in candidate.evidence}),
+            **{relation: sum(e.relation == relation for e in candidate.evidence)
+               for relation in ("supports", "contradicts", "qualifies")}}}
+    return {"id": lesson_id, "collection": collection, **candidate.model_dump(exclude_none=True), **quality,
             **({"assessment": candidate.assessment()} if candidate.assessment() else {}), "status": status,
             "created_at": created_at, "reviewed_at": reviewed_at}
 
@@ -111,6 +121,35 @@ def review(knowledge, lesson_id, decision):
         else:
             item["transitioned"] = False
         return item
+
+
+def resolve_conflict(knowledge, lesson_id, body):
+    """Independently reviewed correction, preserving every original evidence identity.
+    The replacement remains pending. Original rejection and insertion are atomic.
+    """
+    with KNOWLEDGE_LOCK, memory_db() as db:
+        table(db)
+        row = db.execute("SELECT id,collection,record,status,created_at,reviewed_at FROM lessons WHERE id=?",
+                         (lesson_id,)).fetchone()
+        if row is None:
+            return None
+        original = materialize(knowledge, db, row)
+        if original["status"] != "pending" or original.get("assessment") != "conflicted":
+            return {"transitioned": False, "status": original["status"]}
+        previous = Candidate.model_validate_json(row[2])
+        if (not body.claim.strip() or body.claim.strip() == previous.claim.strip()
+                or not body.rationale.strip()
+                or {e.identity() for e in body.evidence} != {e.identity() for e in previous.evidence}):
+            raise ValueError("Revise the claim and preserve all original evidence with explicit relations")
+        candidate = Candidate(repository_id=previous.repository_id, kind="fact", claim=body.claim,
+            model="operator-resolution", evidence=sorted(body.evidence, key=lambda e: e.identity()),
+            resolution=ConflictResolution(previous_id=lesson_id, rationale=body.rationale))
+        if candidate.assessment() == "conflicted" or not evidence_current(knowledge, candidate):
+            raise ValueError("Resolution must address contradictions and bind current evidence")
+        result = db.execute("INSERT INTO lessons(repository_id,collection,record,status,created_at) VALUES (?,?,?,?,?)",
+            (candidate.repository_id, knowledge.collection, candidate.model_dump_json(exclude_none=True), "pending", now()))
+        db.execute("UPDATE lessons SET status='rejected',reviewed_at=? WHERE id=?", (now(), lesson_id))
+        return {"id": result.lastrowid, "status": "pending", "previous_id": lesson_id, "transitioned": True}
 
 
 def approved(knowledge, repository_id, query="", limit=10, *, ranked=False):

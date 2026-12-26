@@ -294,6 +294,11 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         report.data["gateway_audit"] = audit
         report.save()
 
+    def memory_callback(observation):
+        from .outcomes import SessionMemoryObservation
+        report.data["session_memory"] = SessionMemoryObservation.model_validate(observation).model_dump()
+        report.save()
+
     def finish(code, *, interrupted=False, failed=False):
         report.finish(code, interrupted=interrupted)
         if failed:
@@ -355,7 +360,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         report.save()
         exit_code = launch(cfg, config_path, selection, lan=lan,
                            checkpoint_id=report.id if (settings.learn_on_exit or (settings.research and (settings.research.topics or settings.research.live))) else None,
-                           audit_callback=audit_callback)
+                           audit_callback=audit_callback, memory_callback=memory_callback)
         report.data["stages"]["agent"].update(status="ok" if exit_code == 0 else "exited",
                                                exit_code=exit_code, completed_at=now())
         report.save()

@@ -33,7 +33,7 @@ def main():
     from . import research_cli
     research_cli.configure(sub.add_parser("research", help="Operator-only public research"))
     intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
-    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "history", "gateway-check", "benchmark-model"])
+    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "history", "gateway-check", "benchmark-model", "benchmark-code", "funes-setup", "benchmark-memory"])
     intelligence.add_argument("project", nargs="?")
     intelligence.add_argument("--workspace")
     intelligence.add_argument("--repository")
@@ -48,6 +48,11 @@ def main():
     intelligence.add_argument("--python", default="/usr/bin/python3")
     intelligence.add_argument("--prepare-project", action="store_true")
     intelligence.add_argument("--install-only", action="store_true")
+    intelligence.add_argument("--funes-binary", help="Local verified Funes release binary")
+    intelligence.add_argument("--funes-sha256", help="Expected release binary SHA-256")
+    intelligence.add_argument("--funes-version", default="1.14.0")
+    intelligence.add_argument("--funes-model-cache", help="Dedicated model-only cache")
+    intelligence.add_argument("--download-models", action="store_true", help="Explicit host-side synthetic Funes model prewarm")
     intelligence.add_argument("--live-research", action="store_true", help="Opt-in live research for gateway-check (no retention)")
     intelligence.add_argument("--query", help="Learning focus or gateway-check query")
     intelligence.add_argument("--idle-confirmed", action="store_true", help="Operator confirms model is idle")
@@ -60,6 +65,9 @@ def main():
     sub.add_parser("_code_graph", help=argparse.SUPPRESS)
     sub.add_parser("_semantic_navigation", help=argparse.SUPPRESS).add_argument("session")
     sub.add_parser("_agent_refresh", help=argparse.SUPPRESS)
+    sub.add_parser("_index_watch", help=argparse.SUPPRESS)
+    sub.add_parser("_session_memory_mcp", help=argparse.SUPPRESS).add_argument("spec")
+    sub.add_parser("_session_memory_index", help=argparse.SUPPRESS).add_argument("spec")
     args=parser.parse_args()
     if args.cmd in {"deploy", "key", "up", "down", "status", "logs", "doctor"}:
         try:
@@ -83,6 +91,33 @@ def main():
             elif args.action == "history":
                 from .lifecycle import history
                 result = history(selection, limit=args.limit)
+            elif args.action == "funes-setup":
+                if not args.funes_binary or not args.funes_sha256:
+                    raise ValueError("funes-setup requires --funes-binary and --funes-sha256")
+                from .session_memory_setup import setup
+                from .lifecycle import session_lock
+                with session_lock():
+                    result = setup(config_path, selection, managed_cache(), binary=args.funes_binary,
+                                   sha256=args.funes_sha256, version=args.funes_version,
+                                   model_cache=args.funes_model_cache, download_models=args.download_models,
+                                   enable=not args.install_only)
+            elif args.action == "benchmark-memory":
+                if not args.cases:
+                    raise ValueError("benchmark-memory requires --cases")
+                from .session_memory import benchmark
+                from .lifecycle import session_lock
+                with session_lock():
+                    result = benchmark(cfg, config_path, selection, args.cases)
+            elif args.action == "benchmark-code":
+                if not args.cases:
+                    raise ValueError("benchmark-code requires --cases")
+                from .coding_benchmark import compare, load_cases
+                from .lifecycle import session_lock
+                cases, folder = load_cases(args.cases)
+                with session_lock():
+                    result = compare(cfg, config_path, selection, managed_cache(), cases, folder,
+                                     repetitions=args.repetitions, max_tokens=args.max_tokens,
+                                     idle_confirmed=args.idle_confirmed)
             elif args.action == "benchmark-model":
                 if not args.cases:
                     raise ValueError("benchmark-model requires --cases")
@@ -159,6 +194,12 @@ def main():
     if args.cmd == "_code_graph":
         from .code_graph import run
         return run()
+    if args.cmd in ("_session_memory_mcp", "_session_memory_index"):
+        from .session_memory import run_mcp, run_maintenance
+        return (run_mcp if args.cmd == "_session_memory_mcp" else run_maintenance)(args.spec)
+    if args.cmd == "_index_watch":
+        from .index_watch import run
+        return run()
     if args.cmd == "_agent_refresh":
         from .worker_agent import check_ipc
         from .intelligence import refresh_inside
@@ -179,7 +220,11 @@ def main():
         try:
             check_ipc()
             fn = serve_inside if args.cmd == "_agent_lan" else attach_inside
-            raise SystemExit(run_owned(fn(args.executable, args.socket)))
+            from .index_watch import owned_watcher
+            from .intelligence import session_settings
+            settings = session_settings() if args.cmd == "_agent_lan" else {}
+            with owned_watcher(bool(settings.get("auto_index") and settings.get("watch_files"))):
+                raise SystemExit(run_owned(fn(args.executable, args.socket)))
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
     if args.cmd == "_agent_start":

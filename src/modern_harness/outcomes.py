@@ -73,6 +73,14 @@ class VerificationEvidence(Strict):
     tests: int = Field(gt=0)
 
 
+class SessionMemoryObservation(Strict):
+    status: Literal["ok", "partial", "failed"]
+    sessions: int = Field(ge=0, le=100)
+    new_turns: int = Field(ge=0, le=200000)
+    edited_sessions: int = Field(ge=0, le=100)
+    truncated: bool
+
+
 class Outcome(Strict):
     session_id: UUID
     primary: UUID
@@ -87,6 +95,7 @@ class Outcome(Strict):
     test_evidence: tuple[VerificationEvidence, ...] = Field(default=(), max_length=8)
     candidates: tuple[LessonRef, ...] = Field(default=(), max_length=30)
     gateway: GatewayAudit | None = None
+    session_memory: SessionMemoryObservation | None = None
 
     @model_validator(mode="after")
     def coherent(self):
@@ -246,4 +255,4 @@ def from_lifecycle(report, repositories, *, final_snapshot=None):
                    removed_sources=sum(x["removed"] for x in changes.values()),
                    verification=status, test_evidence=tuple(evidence) if status == "passed" else (),
                    candidates=tuple(LessonRef(repository_id=rid, lesson_id=i) for rid, i in sorted(refs)),
-                   gateway=report.get("gateway_audit"))
+                   gateway=report.get("gateway_audit"), session_memory=report.get("session_memory"))

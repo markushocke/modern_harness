@@ -27,6 +27,7 @@ def configure(sub):
         agent.add_argument("--repository", help="Start in this approved checkout instead of the workspace primary")
         agent.add_argument("--config")
         agent.add_argument("--no-live-research", action="store_true", help="Disable dynamic public research for this session; keep other lifecycle stages")
+        agent.add_argument("--no-session-memory", action="store_true", help="Disable Funes capture and recall for this invocation")
         agent.add_argument("--no-lifecycle", action="store_true", help="Skip automatic lifecycle stages for this invocation")
         mode = agent.add_mutually_exclusive_group()
         mode.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
@@ -100,6 +101,9 @@ def run(args):
         raise ValueError("Configure [agent.lan] in harness.toml before enabling --lan")
     load_key("HARNESS_API_KEY")
     selection = resolve(cfg, args.project, args.workspace, args.repository)
+    if args.no_session_memory and cfg.intelligence.session_memory is not None:
+        cfg = cfg.model_copy(deep=True)
+        cfg.intelligence.session_memory = None
     from .lifecycle_config import selected_live_policy
     research = cfg.intelligence.lifecycle.research
     if research and research.live and (getattr(args, "no_live_research", False)
@@ -129,7 +133,7 @@ def run(args):
             import uuid
             return launch(cfg, path, selection, check=True, checkpoint_id=uuid.uuid4().hex)
         return launch(cfg, path, selection, check=args.check, lan=args.lan)
-    if cfg.intelligence.lifecycle.enabled and not args.check:
+    if (cfg.intelligence.lifecycle.enabled or cfg.intelligence.session_memory is not None) and not args.check:
         # --no-lifecycle suppresses the maintenance stages, not the exclusion
         # of a concurrent agent during another session's local model learning.
         from .lifecycle import session_lock

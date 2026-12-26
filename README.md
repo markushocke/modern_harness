@@ -81,7 +81,7 @@ See [consolidation and operation](docs/consolidation.md): one scoped retrieval
 path, repair-aware incremental synchronization, current graph hints,
 trusted session outcomes in Explorer, and a paired same-model benchmark.
 No additional required services or MCP installations. Real target-host
-acceptance and repeated coding-task success benchmarks remain open.
+acceptance and repeated real coding-task gold runs remain open.
 
 ## Live public research
 
@@ -94,3 +94,19 @@ Knowledge index and Explorer. Optional comparative analysis adds bounded
 follow-up queries, source-linked public lesson candidates and conflict-aware
 review; approved current findings can be reused across projects. See [live research activation, privacy and
 acceptance](docs/live-research.md).
+
+
+## Reliability and local session memory
+
+The managed agent reconciles approved file changes during terminal and LAN
+sessions; Knowledge publishes source generations atomically and recovers
+interrupted writes. Public source conflicts can be resolved through explicit
+evidence-preserving revisions and independent review. An offline paired
+coding benchmark measures actual build/JUnit results with and without scoped
+gateway context. See [reliability and measured coding](docs/intelligence-hardening.md).
+
+An optional pinned local Funes CLI adds the `session_memory` MCP, scoped
+OpenCode session indexing and bounded historical recall; normal startup
+remains `harness work`. No Funes cloud publishing or additional server
+placement. See [setup, privacy and acceptance](docs/session-memory.md).
+Live model/host acceptance and improvement measurements remain outstanding.

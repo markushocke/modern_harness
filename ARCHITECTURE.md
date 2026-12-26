@@ -77,3 +77,20 @@ legacy llama-swap deployment is independent; do not co-run engines.
 The [Knowledge Explorer](docs/knowledge-explorer.md) is served by Knowledge at
 `/explorer` and uses the same authenticated inventory/search/notes APIs. Legacy
 unscoped data is retained. Checkout IDs are retrieval scopes, not authorization.
+
+
+## Reliable source visibility and local historical memory
+
+Knowledge owns the SQLite visibility journal and Qdrant staged source
+generations. All readers honor its committed visibility, including lesson
+freshness. Managed OpenCode's owned debounce watcher triggers the same
+reconciliation pathway as startup/query/exit, not a parallel index writer.
+
+Optional Funes lives on the OpenCode worker, scoped to the approved checkout
+selection. A pinned executable and prewarmed model cache are read-only;
+maintenance runs in an offline nono child before/after sessions, and a
+read-only MCP exposes local recall to the agent. The existing gateway remains
+OpenAI-compatible and backend-independent; Funes is not a gateway service.
+The server stores aggregate session observations only, not a Funes replica.
+Curated conflict resolution remains an independent reviewer operation.
+See [hardening](docs/intelligence-hardening.md) and [session memory](docs/session-memory.md).

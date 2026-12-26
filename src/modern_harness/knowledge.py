@@ -11,13 +11,14 @@ from .contracts import Fragment, SourceMetadata
 from .lexical import symbols
 from .context_policy import explicit_symbols
 from .contracts import PUBLIC_RESEARCH_ID
+from .source_transactions import SourceJournal, generation_filter, invisible
 
 LOCK = threading.RLock()
 OPERATIONS = Counter("harness_knowledge_operations_total", "Knowledge operations", ["operation", "outcome"])
 LATENCY = Histogram("harness_knowledge_duration_seconds", "Knowledge operation duration", ["operation"])
 
 class Knowledge:
-    def __init__(self, db=None, embedder=None):
+    def __init__(self, db=None, embedder=None, *, journal_path=None):
         connection = {"url": os.getenv("QDRANT_URL", "http://localhost:6333"), "timeout": 60}
         if os.getenv("QDRANT_API_KEY"):
             if not connection["url"].startswith("https://"):
@@ -31,6 +32,8 @@ class Knowledge:
         fingerprint = hashlib.sha256(f"{self.model}:{self.dimension}".encode()).hexdigest()[:12]
         self.collection = "knowledge_v2_" + fingerprint
         self.embedder = embedder or self._embed
+        self.journal = SourceJournal(journal_path, ephemeral=(db is not None and journal_path is None
+                                                                  and not os.getenv("MEMORY_DB")))
 
     def ensure(self):
         with LOCK:
@@ -72,6 +75,19 @@ class Knowledge:
             conditions.append(models.FieldCondition(key="repository_id", match=models.MatchValue(value=repository_id)))
         return models.Filter(must=conditions) if conditions else None
 
+    def visible_filter(self, source=None, repository_id=None):
+        base = self.source_filter(source, repository_id)
+        hidden = [invisible(self.source_filter, repo, name, generation, phase)
+                  for repo, name, generation, phase in self.journal.rows(self.collection, repository_id, source)]
+        return models.Filter(must=base.must if base else [], must_not=hidden) if hidden else base
+
+    def recover(self, repository=None, source=None):
+        """Remove only the invisible generation; journal deletion follows acknowledged cleanup."""
+        for repo, name, generation, phase in self.journal.rows(self.collection, repository, source):
+            self.db.delete(self.collection, models.FilterSelector(
+                filter=invisible(self.source_filter, repo, name, generation, phase)), wait=True)
+            self.journal.forget(self.collection, repo, name, generation)
+
     def replace(self, source: str, fragments: list[Fragment], metadata: SourceMetadata | None = None):
         # Prepare all vectors before modifying storage. Serialized writers/readers
         # prevent in-process observation of partially replaced sources.
@@ -80,29 +96,31 @@ class Knowledge:
                 self.ensure()
                 points = []
                 repo = metadata.repository_id if metadata else "legacy"
+                self.recover(repo, source)
+                generation = uuid.uuid4().hex
                 stored = {**metadata.model_dump(), "indexed_at": datetime.now(timezone.utc).isoformat()} if metadata else {}
                 for start in range(0, len(fragments), 16):
                     group = fragments[start:start + 16]
                     for f, vector in zip(group, self.vectors([f.text for f in group]), strict=True):
                         if f.source != source:
                             raise ValueError("Source mismatch")
-                        payload = {**f.model_dump(), **stored, "expected_fragments": len(fragments)}
+                        payload = {**f.model_dump(), **stored, "expected_fragments": len(fragments), "_generation": generation}
                         payload["symbols"] = symbols(f.text)
                         location = f"{source}:{f.line}:{f.offset}"
-                        point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{repo}:{location}" if metadata else location))
+                        point_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{repo}:{location}:{generation}"))
                         points.append(models.PointStruct(id=point_id, vector=vector, payload=payload))
                 if len({p.id for p in points}) != len(points):
                     raise ValueError("Duplicate fragment locations")
-                if points:
-                    self.db.upsert(self.collection, points, wait=True)
-                self.db.delete(
-                    self.collection,
-                    models.FilterSelector(filter=models.Filter(
-                        must=self.source_filter(source, repo).must,
-                        must_not=[models.HasIdCondition(has_id=[p.id for p in points])] if points else [],
-                    )),
-                    wait=True,
-                )
+                # Persist the exclusion before the first Qdrant mutation.
+                self.journal.begin(self.collection, repo, source, generation)
+                for start in range(0, len(points), 128):
+                    self.db.upsert(self.collection, points[start:start+128], wait=True)
+                stage = models.Filter(must=[*self.source_filter(source, repo).must, generation_filter(generation)])
+                if self.db.count(self.collection, count_filter=stage, exact=True).count != len(points):
+                    raise RuntimeError("Incomplete staged source")
+                # This SQLite transaction is the sole visibility switch.
+                self.journal.commit(self.collection, repo, source, generation)
+                self.recover(repo, source)
             except Exception:
                 OPERATIONS.labels("replace", "error").inc()
                 raise
@@ -110,7 +128,7 @@ class Knowledge:
 
     def _search_vector(self, vector, limit, source=None, repository_id=None):
         candidates = max(20, limit * 4)
-        filter_ = self.source_filter(source, repository_id)
+        filter_ = self.visible_filter(source, repository_id)
         prefetch = [models.Prefetch(query=vector["dense"], using="dense", filter=filter_, limit=candidates)]
         if vector["bm25"].indices:
             prefetch.append(models.Prefetch(query=vector["bm25"], using="bm25", filter=filter_, limit=candidates))
@@ -170,15 +188,15 @@ class Knowledge:
 
     @staticmethod
     def public_payload(payload):
-        return {k: v for k, v in (payload or {}).items() if k != "symbols"}
+        return {k: v for k, v in (payload or {}).items() if k not in ("symbols", "_generation")}
 
     def search_symbol(self, symbol, limit=10, source=None, repository_id=None):
         with LOCK, LATENCY.labels("symbol").time():
             self.ensure()
             conditions = [models.FieldCondition(key="symbols", match=models.MatchValue(value=symbol))]
-            filter_ = self.source_filter(source, repository_id)
+            filter_ = self.visible_filter(source, repository_id)
             if filter_:
-                conditions.extend(filter_.must)
+                conditions.append(filter_)
             points, _ = self.db.scroll(self.collection, scroll_filter=models.Filter(must=conditions), limit=limit, with_payload=True, with_vectors=False)
             OPERATIONS.labels("symbol", "ok").inc()
             return [self.public_payload(p.payload) for p in points]
@@ -200,7 +218,7 @@ class Knowledge:
             sources = {}
             fields = ["source", "repository_id", "repository_name", "repository_root",
                       "relative_path", "indexed_at", "digest", "public_source"]
-            for point in self._scroll(self.source_filter(repository_id=repository_id), fields):
+            for point in self._scroll(self.visible_filter(repository_id=repository_id), fields):
                 m = point.payload or {}
                 source = m.get("source")
                 if not source:
@@ -217,8 +235,9 @@ class Knowledge:
         """Compact scoped fingerprints, without loading source content or embedding."""
         with LOCK:
             self.ensure()
+            self.recover(repository_id)
             sources = {}
-            for point in self._scroll(self.source_filter(repository_id=repository_id),
+            for point in self._scroll(self.visible_filter(repository_id=repository_id),
                                       ["source", "digest", "expected_fragments"]):
                 payload = point.payload or {}
                 source = payload.get("source")
@@ -239,7 +258,7 @@ class Knowledge:
         """Return persisted fragments in source order (not a live filesystem read)."""
         with LOCK:
             self.ensure()
-            rows = [self.public_payload(p.payload) for p in self._scroll(self.source_filter(source, repository_id or "legacy"))]
+            rows = [self.public_payload(p.payload) for p in self._scroll(self.visible_filter(source, repository_id or "legacy"))]
             rows.sort(key=lambda f: (f["line"], f.get("offset", 0)))
             return {"total": len(rows), "items": rows[offset:offset+limit], "offset": offset}
 
@@ -248,7 +267,13 @@ class Knowledge:
             raise ValueError("Explicit checkout or legacy scope required")
         with LOCK:
             self.ensure()
-            filter_ = self.source_filter(source, repository_id)
+            filter_ = self.visible_filter(source, repository_id)
             count = self.db.count(self.collection, count_filter=filter_, exact=True).count
-            self.db.delete(self.collection, models.FilterSelector(filter=filter_), wait=True)
+            # Scope metadata is not needed for a delete; select the explicit
+            # repository without fabricating source metadata.
+            self.recover(repository_id, source)
+            generation = uuid.uuid4().hex
+            self.journal.begin(self.collection, repository_id, source, generation)
+            self.journal.commit(self.collection, repository_id, source, generation)
+            self.recover(repository_id, source)
             return {"removed_fragments": count}

@@ -110,7 +110,7 @@ def navigation_config(spec: SemanticNavigation, session: Path):
 
 
 def prepare_session(intelligence: Intelligence, selection: Selection, session: Path, cache: Path):
-    config = {"auto_index": intelligence.auto_index, "task_context": intelligence.task_context, "code_graph": intelligence.code_graph, "learning": intelligence.learning}
+    config = {"auto_index": intelligence.auto_index, "watch_files": intelligence.watch_files, "task_context": intelligence.task_context, "code_graph": intelligence.code_graph, "learning": intelligence.learning}
     if intelligence.semantic_navigation is not None:
         spec = intelligence.semantic_navigation
         _, _, source = validate_navigation(spec, selection, cache)
@@ -225,9 +225,10 @@ def refresh_inside():
 def status(cfg, selection, cache):
     spec = cfg.intelligence.semantic_navigation
     from .lifecycle_config import selected_live_policy
-    result = {"startup_index": cfg.intelligence.auto_index, "task_context": cfg.intelligence.task_context, "learning": cfg.intelligence.learning,
+    result = {"startup_index": cfg.intelligence.auto_index, "watch_files": cfg.intelligence.auto_index and cfg.intelligence.watch_files, "task_context": cfg.intelligence.task_context, "learning": cfg.intelligence.learning,
               "refresh_interval_seconds": cfg.intelligence.refresh_interval_seconds,
               "public_research": cfg.intelligence.public_research,
+              "session_memory": {"enabled": cfg.intelligence.session_memory is not None, "local_only": True},
               "live_research": selected_live_policy(cfg.intelligence.lifecycle, selection) is not None,
               "lifecycle": {"enabled": cfg.intelligence.lifecycle.enabled, "learn_on_exit": cfg.intelligence.lifecycle.learn_on_exit,
                             "project_profile": cfg.intelligence.lifecycle.for_root(selection.cwd) is not None,

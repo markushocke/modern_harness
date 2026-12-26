@@ -86,3 +86,47 @@ def test_relevant_older_lesson_not_hidden_by_recent_noise(tmp_path, monkeypatch)
     assert approved(k, RID, limit=3)["items"][0]["id"] == 24
     matched = approved(k, RID, "Explain cancellation", limit=3, ranked=True)
     assert [row["id"] for row in matched["items"]] == [1]
+
+
+def test_conflict_resolution_endpoint_requires_independent_key(tmp_path, monkeypatch):
+    from modern_harness.contracts import PUBLIC_RESEARCH_ID, PublicProvenance
+    monkeypatch.setenv("HARNESS_API_KEY", "synthetic-key-for-test-only")
+    monkeypatch.setenv("HARNESS_REVIEW_KEY", "separate-review-test-only")
+    monkeypatch.setenv("MEMORY_DB", str(tmp_path / "memory.db"))
+    monkeypatch.setenv("EMBED_DIM", "2")
+    knowledge = Knowledge(QdrantClient(":memory:"), lambda texts, query=False: [
+        {"index": i, "embedding": [1., 0.], "sparse": {"indices": [1], "values": [1.]}}
+        for i, _ in enumerate(texts)])
+    from hashlib import sha256
+    from datetime import datetime, timezone
+    evidence = []
+    for url, text, relation in [("https://a.example.org/doc", "Supported claim.", "supports"),
+                                 ("https://b.example.org/doc", "Qualified claim.", "contradicts")]:
+        digest = sha256(text.encode()).hexdigest()
+        provenance = PublicProvenance(requested_url=url, canonical_url=url,
+            retrieved_at=datetime.now(timezone.utc).isoformat(), content_type="text/plain",
+            raw_sha256=digest, text_sha256=digest, truncated=False, license_note="Synthetic data")
+        metadata = SourceMetadata(repository_id=PUBLIC_RESEARCH_ID, repository_name="Public research",
+            repository_root="public-research", relative_path=url, digest=digest, public_source=provenance)
+        knowledge.replace(url, [Fragment(source=url, text=text, line=1)], metadata)
+        evidence.append({"source":url,"line":1,"digest":digest,"relation":relation})
+    service = importlib.reload(importlib.import_module("modern_harness.service"))
+    monkeypatch.setattr(service, "Knowledge", lambda: knowledge)
+    body = {"repository_id":PUBLIC_RESEARCH_ID,"kind":"fact","claim":"Original claim","model":"manual","evidence":evidence}
+    auth = {"Authorization":"Bearer synthetic-key-for-test-only"}
+    reviewer = {**auth,"X-Harness-Review-Key":"separate-review-test-only"}
+    with TestClient(service.app) as http:
+        original = http.post("/learning/candidates",headers=auth,json=body)
+        assert original.status_code == 200
+        lesson = original.json()["id"]
+        path = f"/learning/candidates/{lesson}/resolve"
+        resolution = {"claim":"Revised claim with qualifications","rationale":"Opposing source limits this claim.",
+                      "evidence":[evidence[0],{**evidence[1],"relation":"qualifies"}]}
+        assert http.post(path,json=resolution).status_code == 401
+        assert http.post(path,headers=auth,json=resolution).status_code == 403
+        assert http.post(path,headers=reviewer,json={**resolution,"evidence":evidence[:1]}).status_code == 409
+        bypass = {**body,"evidence":resolution["evidence"],"resolution":{"previous_id":lesson,"rationale":resolution["rationale"]}}
+        assert http.post("/learning/candidates",headers=auth,json=bypass).status_code == 409
+        result = http.post(path,headers=reviewer,json=resolution)
+        assert result.status_code == 200 and result.json()["status"] == "pending"
+        assert http.post(path,headers=reviewer,json=resolution).status_code == 409

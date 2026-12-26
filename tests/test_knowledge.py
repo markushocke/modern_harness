@@ -91,3 +91,55 @@ def test_reconciliation_catalogue_detects_partial_fragment_loss_and_symbol_lane(
     records = {row["source"]: row for row in k.sync_state(scope)["sources"]}
     assert records["target.cpp"]["fragments"] == 1 and not records["target.cpp"]["consistent"]
     assert records["noise0.cpp"]["consistent"]
+
+
+def test_durable_source_visibility_after_interrupted_writes(tmp_path, monkeypatch):
+    from uuid import uuid4
+    import pytest
+    from modern_harness.contracts import SourceMetadata
+    monkeypatch.setenv("EMBED_DIM", "3")
+    db = QdrantClient(":memory:")
+    def reopen():
+        return Knowledge(db=db, embedder=fake_embeddings, journal_path=tmp_path / "sources.sqlite")
+    k = reopen()
+    scope = str(uuid4())
+    source = "a.cpp"
+    meta = SourceMetadata(repository_id=scope, repository_name="repo", repository_root="/fixture",
+                          relative_path=source, digest="a"*64)
+    old = [Fragment(source=source, text="old_symbol", line=1),
+           Fragment(source=source, text="old_tail", line=2)]
+    new = [Fragment(source=source, text="new_symbol", line=1)]
+    k.replace(source, old, meta)
+    upsert = db.upsert
+    def interrupted(*a, **kw):
+        upsert(*a, **kw)
+        raise RuntimeError("staging interrupted")
+    monkeypatch.setattr(db, "upsert", interrupted)
+    with pytest.raises(RuntimeError):
+        k.replace(source, new, meta.model_copy(update={"digest": "b"*64}))
+    k = reopen()
+    assert [r["text"] for r in k.inspect_source(source, scope)["items"]] == ["old_symbol", "old_tail"]
+    assert not k.search_symbol("new_symbol", repository_id=scope)
+    assert len(k.search("old", repository_id=scope)) == 2
+    monkeypatch.setattr(db, "upsert", upsert)
+    assert k.sync_state(scope)["sources"][0]["consistent"]
+    assert db.count(k.collection, exact=True).count == 2
+    delete = db.delete
+    def cleanup_failed(*a, **kw):
+        raise RuntimeError("cleanup interrupted")
+    monkeypatch.setattr(db, "delete", cleanup_failed)
+    with pytest.raises(RuntimeError):
+        k.replace(source, new, meta.model_copy(update={"digest": "b"*64}))
+    k = reopen()
+    assert [r["text"] for r in k.inspect_source(source, scope)["items"]] == ["new_symbol"]
+    assert not k.search_symbol("old_symbol")
+    assert k.inventory(scope)[0]["digest"] == "b"*64
+    monkeypatch.setattr(db, "delete", delete)
+    assert k.sync_state(scope)["sources"][0]["fragments"] == 1
+    monkeypatch.setattr(db, "delete", cleanup_failed)
+    with pytest.raises(RuntimeError):
+        k.remove_source(source, scope)
+    assert reopen().inspect_source(source, scope)["total"] == 0
+    monkeypatch.setattr(db, "delete", delete)
+    assert reopen().sync_state(scope)["sources"] == []
+    assert db.count(k.collection, exact=True).count == 0

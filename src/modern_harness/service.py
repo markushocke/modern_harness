@@ -209,6 +209,19 @@ def get_candidate(lesson_id: int):
         raise HTTPException(404, "Candidate not found")
     return result
 
+@app.post("/learning/candidates/{lesson_id}/resolve", dependencies=[Depends(authorize), Depends(authorize_review)])
+def resolve_candidate(lesson_id: int, body: learning.ResolveConflict):
+    try:
+        result = learning.resolve_conflict(Knowledge(), lesson_id, body)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if result is None:
+        raise HTTPException(404, "Candidate not found")
+    if not result["transitioned"]:
+        raise HTTPException(409, "Candidate is not a current pending conflict")
+    return result
+
+
 @app.post("/learning/candidates/{lesson_id}/review", dependencies=[Depends(authorize), Depends(authorize_review)])
 def review_candidate(lesson_id: int, body: learning.Review):
     item = learning.review(Knowledge(), lesson_id, body.decision)

@@ -45,7 +45,7 @@ def route_context(groups, primary, max_chars, ranks=3):
 
 class WorkerKnowledge:
     def __init__(self, workspace: Path, url: str, key: str, *, state: Path | None = None,
-                 transport: httpx.BaseTransport | None = None, selection: Selection | None = None, refresh_interval=0, trust_env=True, graph_enabled=False, navigation_enabled=False):
+                 transport: httpx.BaseTransport | None = None, selection: Selection | None = None, refresh_interval=0, trust_env=True, graph_enabled=False, navigation_enabled=False, session_memory=None):
         self.workspace = workspace.resolve()
         self.selection = selection
         self.url = url.rstrip("/")
@@ -58,6 +58,7 @@ class WorkerKnowledge:
         self.trust_env = trust_env
         self.graph_enabled = graph_enabled
         self.navigation_enabled = navigation_enabled
+        self.session_memory = session_memory
 
     def client(self):
         return client(self.url, self.key, self.transport, trust_env=self.trust_env)
@@ -141,6 +142,15 @@ class WorkerKnowledge:
                 if len(json.dumps(result, ensure_ascii=False)) > max_chars - 20:
                     result[name].pop()
                     result["truncated"] = True
+        if self.session_memory is not None:
+            try:
+                past = self.session_memory.recall(query[:1000], limit=2)
+                if len(json.dumps({**result, "session_memory": past}, ensure_ascii=False)) <= max_chars:
+                    result["session_memory"] = past
+                else:
+                    result["truncated"] = True
+            except (ValueError, RuntimeError, OSError):
+                result["session_memory"] = {"status": "unavailable"}
         return result
 
     def refresh_if_due(self):
@@ -341,12 +351,17 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
 
 
 def run() -> None:
+    memory = None
+    if os.getenv("HARNESS_FUNES_CONFIG"):
+        from .session_memory import load, MemoryReader
+        data, _ = load(os.environ["HARNESS_FUNES_CONFIG"])
+        memory = MemoryReader(data)
     worker = WorkerKnowledge(Path.cwd(), os.getenv("HARNESS_URL", "http://127.0.0.1:8001"),
                              os.environ["HARNESS_API_KEY"],
                              selection=decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()),
                              refresh_interval=int(os.getenv("HARNESS_REFRESH_INTERVAL", "0")),
                              graph_enabled=os.getenv("HARNESS_CODE_GRAPH") == "1",
-                             navigation_enabled=os.getenv("HARNESS_NAVIGATION") == "1")
+                             navigation_enabled=os.getenv("HARNESS_NAVIGATION") == "1", session_memory=memory)
     checkpoint = topic_queue = None
     topic_ids = ()
     if os.getenv("HARNESS_CHECKPOINT_ID"):
