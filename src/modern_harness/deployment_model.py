@@ -40,7 +40,7 @@ SERVICES = {
     "gateway": Definition("compose", "intelligence_gateway", 4000, deps=("routing", "knowledge"), publish=True),
     "node": Definition("systemd", "node-exporter", 9100, health="/metrics"),
     "gpu": Definition("systemd", "gpu-exporter", 9835, health="/metrics"),
-    "searxng": Definition("external", "searxng", 8080, health="/"),
+    "searxng": Definition("compose", "searxng", 8080, 8888, volume="searxng", health="/", group="research"),
     "research": Definition("compose", "public-research", 8002, deps=("searxng",), publish=True, group="research"),
     "prometheus": Definition("compose", "prometheus", 9090, publish=True, volume="prometheus", health="/-/ready"),
     "grafana": Definition("compose", "grafana", 3000, deps=("prometheus",), publish=True, volume="grafana", health="/api/health"),
@@ -49,7 +49,8 @@ SERVICES = {
     "agent": Definition("foreground", "agent", deps=("gateway", "knowledge")),
 }
 VOLUME_TARGETS = {"qdrant": "/qdrant/storage", "knowledge": "/data", "prometheus": "/prometheus",
-                  "grafana": "/var/lib/grafana", "webui": "/app/backend/data", "phoenix": "/data"}
+                  "grafana": "/var/lib/grafana", "webui": "/app/backend/data", "phoenix": "/data",
+                  "searxng": "/var/cache/searxng"}
 CORE = ("inference", "embedding", "qdrant", "knowledge", "routing", "gateway")
 METRICS = {"inference": "/metrics", "node": "/metrics", "gpu": "/metrics",
            "knowledge": "/metrics/", "gateway": "/metrics/"}
@@ -301,6 +302,9 @@ class Topology(Strict):
             pass
         if "research" in self.placement and self.runtime("research") == "compose" and not self.deployment.research_egress:
             raise ValueError("Managed research requires deployment.research_egress=true and an independently restricted egress network")
+        if "searxng" in self.placement and self.runtime("searxng") == "compose":
+            if "research" not in self.placement or self.runtime("research") != "compose":
+                raise ValueError("Managed SearXNG requires a managed research broker")
         if self.intelligence.lifecycle.research:
             if "research" not in self.placement:
                 raise ValueError("Lifecycle research requires a placed research broker")
@@ -352,7 +356,12 @@ class Topology(Strict):
         return self
 
     def runtime(self, name):
-        return self.placement[name].runtime or SERVICES[name].runtime
+        p = self.placement[name]
+        # Preserve older SearXNG declarations that supplied a URL without an
+        # explicit runtime. An owned engine derives its endpoint like all others.
+        if name == "searxng" and p.runtime is None and p.url:
+            return "external"
+        return p.runtime or SERVICES[name].runtime
 
     def dependencies(self, name):
         if self.runtime(name) == "external":

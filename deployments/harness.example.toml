@@ -1,7 +1,7 @@
 # The same file on each host. Values are examples, not real machines.
 # For all-in-one use the single-host example instead.
 [deployment]
-# research_egress = true # only with independent public-only broker firewall
+# research_egress = true # only with independent public-only broker/search firewall
 project = "modern_harness"
 default_host = "storage"
 private_network = true # operator-enforced private network/firewall
@@ -78,6 +78,8 @@ output = 8192
 # host = "storage"
 # [placement.searxng]
 # host = "storage"
+# runtime = "compose" # default; internal-only when colocated with broker
+# For an external instance instead, replace runtime and add url:
 # runtime = "external"
 # url = "https://search.example.internal"
 # [intelligence.lifecycle.research.live]

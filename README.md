@@ -45,7 +45,7 @@ Required where selected: Docker Compose v2; Strata with an existing saved model 
 install -Dm600 deployments/worker/nono-harness-opencode.json ~/.config/nono/profiles/harness-opencode.json
 ```
 
-Harness manages declared optional tools and embedding models, not the native prerequisites or Strata weights.
+Harness manages declared optional tools, embedding models and optional SearXNG/Research Broker containers, not the native prerequisites or Strata weights.
 
 ## Setup
 

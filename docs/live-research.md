@@ -6,8 +6,9 @@ separate Research Broker. No new service, port, database or agent framework.
 
 ## Activation with the canonical TOML
 
-SearXNG remains a separately provisioned search engine with JSON search enabled.
-Place the broker on any suitable host; example for the distributed topology:
+Harness can provision SearXNG with JSON search enabled in the separate research
+Compose project. Place the broker and engine on any suitable hosts; colocate
+them to avoid publishing the search engine. Example:
 
     [deployment]
     # merge into your existing section:
@@ -19,8 +20,7 @@ Place the broker on any suitable host; example for the distributed topology:
 
     [placement.searxng]
     host = "storage"
-    runtime = "external"
-    url = "https://search.example.internal"
+    runtime = "compose" # default; no manual Docker setup
 
     [gateway]
     intelligence = true
@@ -39,10 +39,19 @@ Place the broker on any suitable host; example for the distributed topology:
     # private_terms = ["internal-product-name", "private-repository-name"]
 
 Merge sections; do not duplicate them. The placement host name is logical and
-must exist in hosts. Use the existing SearXNG URL, not the example address.
-The managed broker requires operator-enforced egress/firewall isolation (including
-DNS, IPv6, private/metadata networks) as in intelligence-next.md. An external
-broker must honor the same authenticated /search and /fetch contracts.
+must exist in hosts. Harness renders JSON-enabled search settings, creates a
+persistent cache volume and an independent 0600 service-local secret in the
+owner's deployment state, and uses the existing apply/status/logs/start/stop/down
+lifecycle. The colocated broker uses `http://searxng:8080`; separated managed
+hosts use the advertised DNS name and private port 8888 (or `port` override).
+Restrict a separated search listener to the broker; it is not authenticated.
+No port is published for a colocated engine. For an existing independently
+operated instance, use `runtime = "external"` and its `url` instead.
+The managed broker **and search engine** require operator-enforced
+egress/firewall isolation (including DNS, IPv6, private/metadata networks)
+as in intelligence-next.md; allow only necessary service-to-service traffic.
+`research_egress = true` acknowledges that policy, not firewall installation.
+An external broker must honor the same authenticated /search and /fetch contracts.
 
 Use the existing independent research key: harness key set research on the
 broker owner and gateway owner (same value, skip if already saved there).
@@ -51,6 +60,9 @@ differ from both ordinary API and gateway administrator keys. Upgrade the
 trusted non-editable package and rebuild/apply on the owners affected by
 the changed deployment: broker, Gateway, and Knowledge (new Explorer),
 using harness deploy apply --install. Existing volumes/keys stay in place.
+`harness deploy logs searxng` shows managed engine logs on its owner.
+Health checks verify local readiness without issuing public search queries;
+the gateway-check below verifies actual research.
 On the agent host update the package and use the same TOML. Daily entry point:
 harness work . (or harness work . --lan).
 

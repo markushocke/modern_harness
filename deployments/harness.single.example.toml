@@ -1,5 +1,5 @@
 [deployment]
-# research_egress = true # only with independent public-only broker firewall
+# research_egress = true # only with independent public-only broker/search firewall
 default_host = "local"
 private_network = true
 
@@ -31,6 +31,8 @@ output = 8192
 # host = "local"
 # [placement.searxng]
 # host = "local"
+# runtime = "compose" # default; internal-only when colocated with broker
+# For an external instance instead, replace runtime and add url:
 # runtime = "external"
 # url = "https://search.example.internal"
 # [intelligence.lifecycle.research.live]

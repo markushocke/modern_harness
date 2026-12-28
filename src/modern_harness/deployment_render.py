@@ -12,7 +12,8 @@ from .network_bind import private_ipv4
 IMAGES = {"routing": "ghcr.io/berriai/litellm:main-stable",
           "qdrant": "qdrant/qdrant:v1.14.1",
           "prometheus": "prom/prometheus:v3.4.0", "grafana": "grafana/grafana:12.0.0",
-          "webui": "ghcr.io/open-webui/open-webui:main", "phoenix": "arizephoenix/phoenix:latest"}
+          "webui": "ghcr.io/open-webui/open-webui:main", "phoenix": "arizephoenix/phoenix:latest",
+          "searxng": "docker.io/searxng/searxng:latest"}
 OWN_IMAGE = "modern-harness:local"
 BUILT = {"gateway", "knowledge", "research"}
 
@@ -36,10 +37,10 @@ def _mount(source, target, *, volume=False):
             **({} if volume else {"read_only": True, "bind": {"create_host_path": False}})}
 
 
-def _health(path, port):
+def _health(path, port, *, python="python"):
     # Own images and LiteLLM contain Python. No curl/wget assumption on
     # vendor Qdrant/Prometheus/Grafana images; those get container state only.
-    return {"test": ["CMD", "python", "-c",
+    return {"test": ["CMD", python, "-c",
                      f"import urllib.request; urllib.request.urlopen('http://127.0.0.1:{port}{path}',timeout=3).close()"],
             "interval": "5s", "timeout": "4s", "retries": 30, "start_period": "10s"}
 
@@ -92,7 +93,7 @@ def render(topology, host, folder, source=None, *, bindings=None):
             if topology.published(n):
                 svc["ports"] = [{"host_ip": private_ipv4(bindings[n]), "published": str(topology.port(n)),
                                  "target": d.port, "protocol": "tcp"}]
-            deps = {SERVICES[dep].container: {"condition": "service_healthy" if dep in BUILT or dep == "routing"
+            deps = {SERVICES[dep].container: {"condition": "service_healthy" if dep in BUILT or dep in ("routing", "searxng")
                                              else "service_started"}
                     for dep in topology.dependencies(n) if dep in members}
             if deps:
@@ -210,6 +211,18 @@ def render(topology, host, folder, source=None, *, bindings=None):
                 env = {"PHOENIX_WORKING_DIR": "/data"}
                 # OTLP is deliberately not auto-published; no tracing client
                 # integration exists yet, and the HTTP service is independent.
+            elif n == "searxng":
+                # The image owns /etc/searxng and its cache. Use the supported
+                # alternate settings path so the entrypoint never chowns our
+                # read-only generated config. The secret is injected at apply.
+                path = folder / "searxng.yaml"
+                _write_yaml(path, {"use_default_settings": True,
+                                   "search": {"formats": ["html", "json"]},
+                                   "server": {"limiter": False, "public_instance": False}})
+                target = "/etc/harness-searxng/settings.yml"
+                mounts.append(_mount(path, target))
+                env = {"SEARXNG_SETTINGS_PATH": target, "SEARXNG_SECRET": key("SEARXNG_SECRET")}
+                svc["healthcheck"] = _health("/healthz", d.port, python="/usr/local/searxng/.venv/bin/python")
             elif n == "research":
                 env = {"HARNESS_RESEARCH_KEY": key("HARNESS_RESEARCH_KEY"), "SEARXNG_URL": topology.url("searxng", n)}
                 svc.update(command=["uvicorn", "modern_harness.research_service:app", "--host", "0.0.0.0",

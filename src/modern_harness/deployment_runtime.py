@@ -73,9 +73,12 @@ class Controller:
         env = {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "LANG", "LC_ALL", "DOCKER_CONFIG") if k in os.environ}
         if keys:
             for name in group["required"] + group["optional"]:
-                credentials.load_key(name, required=name in group["required"])
-                if os.environ.get(name):
-                    value = os.environ[name]
+                if name in credentials.GENERATED_KEYS:
+                    value = credentials.generated_key(self.state, name)
+                else:
+                    credentials.load_key(name, required=name in group["required"])
+                    value = os.environ.get(name)
+                if value:
                     if any(c.isspace() for c in value) or "$" in value:
                         raise ValueError(f"Invalid credential format: {name}")
                     env[name] = value
@@ -99,7 +102,7 @@ class Controller:
             # Sudo resets the environment by default. Allow only the specific
             # Compose credentials already selected by env(), not the entire
             # environment or user Docker client config. Names only in argv.
-            names = sorted(credentials.FILES.keys() & env.keys())
+            names = sorted((credentials.FILES.keys() | credentials.GENERATED_KEYS.keys()) & env.keys())
             if names:
                 prefix.append("--preserve-env=" + ",".join(names))
             cmd = prefix + ["--"] + cmd

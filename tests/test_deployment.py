@@ -75,6 +75,121 @@ def test_research_is_separate_and_external_grafana(tmp_path):
     assert "grafana" not in core.compose["services"]
 
 
+
+def managed_research_data():
+    data = topology().model_dump(mode="json")
+    data["deployment"]["research_egress"] = True
+    data["placement"].update(searxng={"host": "storage"}, research={"host": "storage"})
+    return data
+
+
+def test_managed_searxng_colocated(tmp_path):
+    t = Topology.model_validate(managed_research_data())
+    core, research = render(t, "storage", tmp_path, ROOT)
+    assert t.runtime("searxng") == "compose"
+    assert t.url("searxng", "research") == "http://searxng:8080"
+    assert not t.published("searxng")
+    assert "searxng" not in core.compose["services"]
+    search = research.compose["services"]["searxng"]
+    broker = research.compose["services"]["public-research"]
+    assert "ports" not in search
+    assert search["environment"]["SEARXNG_SECRET"] == "${SEARXNG_SECRET:-}"
+    assert "SEARXNG_SECRET" not in core.required_keys
+    assert research.required_keys == {"HARNESS_RESEARCH_KEY", "SEARXNG_SECRET"}
+    assert broker["environment"]["SEARXNG_URL"] == "http://searxng:8080"
+    assert "SEARXNG_SECRET" not in broker["environment"]
+    assert broker["depends_on"] == {"searxng": {"condition": "service_healthy"}}
+    assert search["healthcheck"]["test"][:2] == ["CMD", "/usr/local/searxng/.venv/bin/python"]
+    assert "/healthz" in search["healthcheck"]["test"][-1]
+    assert research.compose["volumes"]["searxng"] == {"name": "modern_harness_searxng"}
+    config = yaml.safe_load((tmp_path / "searxng.yaml").read_text())
+    assert config["search"]["formats"] == ["html", "json"]
+    assert config["server"] == {"limiter": False, "public_instance": False}
+    assert search["volumes"][1]["read_only"]
+    assert search["volumes"][1]["target"] == search["environment"]["SEARXNG_SETTINGS_PATH"]
+
+
+def test_managed_searxng_separate_and_external_compatibility(tmp_path):
+    data = managed_research_data()
+    data["placement"]["searxng"]["host"] = "compute"
+    t = Topology.model_validate(data)
+    search, = render(t, "compute", tmp_path / "compute")
+    assert search.compose["services"]["searxng"]["ports"] == [
+        {"host_ip": "192.168.10.10", "published": "8888", "target": 8080, "protocol": "tcp"}]
+    assert search.required_keys == {"SEARXNG_SECRET"}
+    _, broker = render(t, "storage", tmp_path / "storage", ROOT)
+    assert broker.compose["services"]["public-research"]["environment"]["SEARXNG_URL"] == "http://compute.example.internal:8888"
+    assert broker.required_keys == {"HARNESS_RESEARCH_KEY"}
+    data["placement"]["searxng"] = {"host": "compute", "url": "https://search.example.internal"}
+    t = Topology.model_validate(data)
+    assert t.runtime("searxng") == "external"  # previous implicit runtime
+    assert render(t, "compute", tmp_path / "external") == []
+    assert t.url("searxng", "research") == "https://search.example.internal"
+
+
+def test_managed_searxng_requires_owned_broker_and_egress():
+    data = managed_research_data()
+    data["deployment"]["research_egress"] = False
+    with pytest.raises(ValueError, match="research_egress"):
+        Topology.model_validate(data)
+    data["deployment"]["research_egress"] = True
+    del data["placement"]["research"]
+    with pytest.raises(ValueError, match="requires a managed research broker"):
+        Topology.model_validate(data)
+    data["placement"]["research"] = {"host": "storage", "runtime": "external", "url": "https://broker.example.internal"}
+    with pytest.raises(ValueError, match="requires a managed research broker"):
+        Topology.model_validate(data)
+
+
+def test_managed_searxng_key_scope_and_redeploy(tmp_path, monkeypatch):
+    data = managed_research_data()
+    data["hosts"]["storage"]["docker_sudo"] = True
+    t = Topology.model_validate(data)
+    monkeypatch.setenv("HARNESS_API_KEY", "fixture-api")
+    monkeypatch.setenv("INFERENCE_API_KEY", "fixture-inference")
+    monkeypatch.setenv("HARNESS_GATEWAY_ADMIN_KEY", "fixture-admin")
+    monkeypatch.setenv("HARNESS_RESEARCH_KEY", "fixture-research")
+    monkeypatch.setenv("SEARXNG_SECRET", "not-used-from-inherited-env")
+    calls = []
+    def runner(argv, **kwargs):
+        calls.append((argv, kwargs["env"]))
+        return SimpleNamespace(returncode=0, stdout="")
+    c = Controller(t, "storage", state=tmp_path, runner=runner, native=SimpleNamespace(down=lambda units: None))
+    c.apply(source=ROOT, install=True)
+    keyfile = c.state / "searxng.key"
+    secret = keyfile.read_text().strip()
+    assert len(secret) == 64 and keyfile.stat().st_mode & 0o777 == 0o600
+    assert secret != "not-used-from-inherited-env"
+    assert c.previous()["volumes"]["searxng"] == "modern_harness_searxng"
+    assert secret not in c.manifest.read_text()
+    for argv, env in calls:
+        assert secret not in " ".join(argv)
+        if "compose" in argv and "modern_harness-research" in argv:
+            assert env["SEARXNG_SECRET"] == secret
+            assert any(a.startswith("--preserve-env=") and "SEARXNG_SECRET" in a for a in argv)
+        else:
+            assert "SEARXNG_SECRET" not in env
+    first = c.previous()["groups"]
+    c.apply(source=ROOT)
+    assert c.previous()["groups"] == first
+    assert keyfile.read_text().strip() == secret
+    calls.clear()
+    c.down()
+    assert keyfile.read_text().strip() == secret
+    assert all("SEARXNG_SECRET" not in env for _, env in calls)
+    assert not any("--volumes" in argv or "-v" in argv for argv, _ in calls)
+
+
+def test_managed_searxng_key_rejects_insecure_file(tmp_path):
+    from modern_harness.credentials import generated_key
+    keyfile = tmp_path / "searxng.key"
+    keyfile.write_text("untrusted-key")
+    keyfile.chmod(0o644)
+    with pytest.raises(ValueError, match="private regular file"):
+        generated_key(tmp_path, "SEARXNG_SECRET")
+    assert keyfile.read_text() == "untrusted-key"
+
+
 def test_policy_validation_and_volume(tmp_path):
     data = topology().model_dump(mode="json")
     data["deployment"]["private_network"] = False

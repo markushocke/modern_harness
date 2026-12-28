@@ -22,7 +22,7 @@ no SSH, remote shell, Docker TCP socket or implicit installation.
 | webui | Compose / external | Gateway, persistent volume |
 | phoenix | Compose / external | Optional independent HTTP UI |
 | research | isolated Compose project / external | Explicit SearXNG, independent key and restricted egress |
-| searxng | external | Operator-managed search service |
+| searxng | isolated research Compose project / external | JSON search, persistent cache; internal by default when colocated |
 | agent | foreground | nono-protected OpenCode, gateway, knowledge |
 
 The topology is strict: missing dependencies, invalid IDs, port collisions,
@@ -358,7 +358,7 @@ variables are necessary. Configuration defines the topology, not secrets.
 ## Limits
 
 Deployment commands are local and do not install native prerequisites,
-certificate infrastructure, DNS or firewalls. SearXNG is external. Strata's
+certificate infrastructure, DNS or firewalls. SearXNG can be managed or external. Strata's
 saved model must be prepared; embedding preparation runs only with explicit --install. One placement per
 logical service; replicas, failover and remote orchestration are not
 implemented. Real Docker/nono/LAN/model acceptance must run on target hosts.

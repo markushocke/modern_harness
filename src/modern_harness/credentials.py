@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import stat
+import secrets
 import getpass
 import warnings
 
@@ -16,24 +17,41 @@ def key_path(name):
     return default_config().parent / FILES[name]
 
 
+def _read_private_key(path):
+    # Refuse symlinks, special files and group/world-readable credentials.
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as file:
+        st = os.fstat(file.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            raise ValueError(f"{path} must be a private regular file owned by the current user (chmod 600)")
+        key = file.read().strip()
+    if not key or any(c.isspace() for c in key):
+        raise ValueError(f"Invalid credential in {path}")
+    return key
+
+
 def load_key(name, *, required=True):
     if os.environ.get(name):
         return
-    path = key_path(name)
     try:
-        # Refuse symlinks, special files and group/world-readable credentials.
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as file:
-            st = os.fstat(file.fileno())
-            if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
-                raise ValueError(f"{path} must be a private regular file owned by the current user (chmod 600)")
-            key = file.read().strip()
+        os.environ[name] = _read_private_key(key_path(name))
     except FileNotFoundError:
         if required:
             raise ValueError(f"Set {name} or run harness key set --help") from None
-        return
-    if not key or any(c.isspace() for c in key):
-        raise ValueError(f"Invalid credential in {path}")
-    os.environ[name] = key
+
+
+# Generated service-local keys never become operator/API credentials.
+GENERATED_KEYS = {"SEARXNG_SECRET": "searxng.key"}
+
+
+def generated_key(state, name):
+    """Called under the deployment lifecycle lock; stable across generations."""
+    path = state / GENERATED_KEYS[name]
+    try:
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w") as file:
+            file.write(secrets.token_hex(32) + "\n")
+    except FileExistsError:
+        pass
+    return _read_private_key(path)
 
 
 def save_key(name):

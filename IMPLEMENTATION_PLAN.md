@@ -262,3 +262,18 @@ See [managed Intelligence tools](docs/managed-intelligence-tools.md).
   display committed sources; no server changes or migration required.
 - Synthetic cache, progress, failure, cancellation and startup regression
   gates; actual worker model, nono/QR and live indexing acceptance open.
+
+
+## D14 — Managed SearXNG
+
+- Optional host placement in the existing research Compose project, private
+  service DNS when colocated, private host binding for a separated broker.
+  Existing explicit or implicit external URL declarations remain supported.
+- JSON-enabled vendor configuration, persistent cache volume, automatically
+  generated independent per-deployment secret; no new agent capability or
+  manual engine installation. Existing operator egress and disclosure opt-in
+  remain mandatory, including search-engine egress restrictions.
+- Deterministic topology/render, credential, sudo and redeploy tests; CI
+  additionally starts the actual vendor image and checks local readiness and
+  effective JSON settings. Real public search and target firewall acceptance
+  remain operator target-host gates.

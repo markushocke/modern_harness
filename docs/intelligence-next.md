@@ -88,8 +88,8 @@ See [optional dynamic live research](live-research.md) for the later implementat
 
 Place the research service in its **separate** generated Compose project ([deployment](deployment.md)), with dedicated
 network/firewall rules, independent HARNESS_RESEARCH_KEY (at least 16 characters)
-and trusted SEARXNG_URL. SearXNG must be installed/configured separately with
-JSON search enabled. Bind broker to loopback by default; if remote, secure
+and trusted SEARXNG_URL. JSON-enabled SearXNG can now be provisioned by the
+same deployment or supplied as an external URL (see live-research.md). Bind broker to loopback by default; if remote, secure
 transport independently. Never give it checkout volumes or the Harness key;
 egress firewall must also prohibit internal networks/metadata and account for
 DNS, IPv6 and NAT policy. The broker validates every DNS answer and redirect,
