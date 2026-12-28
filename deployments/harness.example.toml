@@ -38,6 +38,7 @@ model = "coding"
 intelligence = true
 
 [embedding]
+# cache_dir = "~/models/embedding" # default: ~/.local/share/modern-harness/embedding
 model = "intfloat/multilingual-e5-large"
 dimension = 1024
 threads = 2

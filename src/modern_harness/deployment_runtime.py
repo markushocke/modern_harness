@@ -56,6 +56,9 @@ class Controller:
         # Preserve existing manifest revisions when upgrading or changing access.
         for host_config in data["hosts"].values():
             host_config.pop("docker_sudo", None)
+        # Cache location is native service configuration (fingerprinted in its env),
+        # not a Compose configuration change. Preserve pre-upgrade revisions.
+        data["embedding"].pop("cache_dir", None)
         # Live research changes the gateway environment and service graph;
         # ordinary agent/repository settings remain independent of deployment.
         research = topology.intelligence.lifecycle.research
@@ -292,7 +295,8 @@ class Controller:
                     from .embedding import prepare
                 except ImportError as exc:
                     raise ValueError("Install modern-harness[worker] on the embedding host") from exc
-                dimension = prepare(self.topology.embedding.model, self.topology.embedding.threads)
+                dimension = prepare(self.topology.embedding.model, self.topology.embedding.threads,
+                                    self.topology.embedding.cache_dir)
                 if dimension != self.topology.embedding.dimension:
                     raise ValueError("Prepared embedding model dimension does not match topology")
             for group in manifest["groups"]:

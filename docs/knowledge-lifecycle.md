@@ -17,7 +17,7 @@ enabled = true
 ```
 
 This enables existing startup indexing, bounded task context, a 60-second
-query-triggered refresh (or your explicitly configured nonzero interval), and
+background refresh (or your explicitly configured nonzero interval), and
 session-end learning from changed tracked files or explicit MCP checkpoints.
 The model is your configured local gateway coding alias. No additional key
 or agent commands are needed. As before, only authorize repositories suitable
@@ -37,7 +37,19 @@ harness work --workspace platform --lan
 `harness attach` and `harness pair` do not start a second lifecycle.
 `harness agent --check` checks the enabled MCP catalogue without running
 maintenance stages. `--no-lifecycle` skips the new stages for a session, not
-the existing opt-in indexing at agent startup.
+the existing opt-in background indexing.
+
+Inspect the actual worker-local progress (no server upgrade required):
+
+```sh
+harness index-status --workspace platform --watch
+```
+
+The local `harness_knowledge.index_status` MCP and statistics expose the last
+pass state and per-repository file counts. Until a pass completes, retrieval
+uses committed source snapshots and can be incomplete or stale. The Knowledge
+Explorer continues to show stored sources, not worker-local job progress.
+A failed or interrupted pass is visible and later reconciliation repairs it.
 
 ## Stages and ownership
 
@@ -55,7 +67,11 @@ the existing opt-in indexing at agent startup.
 4. Refresh explicitly curated public documents/topics when due through the
    separately deployed broker; only host-owned literal URLs/queries are sent.
 5. Capture bounded raw hashes of eligible tracked writable sources. OpenCode
-   launches in nono as before; initial indexing stays inside nono. Its
+   launches in nono without waiting for the initial indexing pass. The owned
+   background worker indexes the selected primary first, then other approved
+   repositories, one source request at a time; it coalesces filesystem events
+   and performs periodic refresh there, not in the query path. Pairing and
+   attach are available as soon as the authenticated LAN server is ready. Its
    `harness_knowledge.prepare_task` tool combines bounded cross-checkout code
    context, relevant current reviewed lessons and already imported public
    documents. OpenCode can also use Serena/SCIP, lexical or hybrid lookup.

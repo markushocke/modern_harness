@@ -12,6 +12,7 @@ from pydantic import Field, field_validator, model_validator
 from .worker_config import Agent, Intelligence, WorkspaceConfig, WorkerConfig, Strict, SemanticNavigation
 from .network_bind import bind_selector, loopback_selector, resolve_ipv4, local_ipv4_addresses, require_local_ipv4
 from .session_memory import SessionMemorySpec
+from .embedding_cache import validate_cache_setting
 from .tool_contracts import FunesDeclaration, SerenaDeclaration
 
 
@@ -170,6 +171,8 @@ class InferenceSettings(Strict):
 
 
 class EmbeddingSettings(Strict):
+    cache_dir: str | None = None  # local to the embedding owner
+    _cache = field_validator("cache_dir")(validate_cache_setting)
     model: str = "intfloat/multilingual-e5-large"
     dimension: int = Field(default=1024, ge=1, le=65536)
     threads: int = Field(default=2, ge=1, le=128)

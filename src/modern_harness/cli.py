@@ -212,7 +212,7 @@ def main():
     if args.cmd == "_semantic_navigation":
         from .intelligence import run_navigation
         return run_navigation(args.session)
-    if args.cmd in ("worker", "agent", "work", "pair", "attach", "lan-check"):
+    if args.cmd in ("worker", "agent", "work", "pair", "attach", "lan-check", "index-status"):
         try:
             raise SystemExit(worker_cli.run(args) or 0)
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
@@ -227,7 +227,7 @@ def main():
             from .index_watch import owned_watcher
             from .intelligence import session_settings
             settings = session_settings() if args.cmd == "_agent_lan" else {}
-            with owned_watcher(bool(settings.get("auto_index") and settings.get("watch_files"))):
+            with owned_watcher(bool(settings.get("auto_index"))):
                 raise SystemExit(run_owned(fn(args.executable, args.socket)))
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")

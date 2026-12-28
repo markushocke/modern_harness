@@ -11,6 +11,7 @@ import sys
 import time
 import httpx
 from filelock import FileLock
+from .embedding_cache import cache_path
 
 PREFIX = "modern-harness-"
 NAMES = ("strata", "embedding", "node-exporter", "gpu-exporter")
@@ -51,7 +52,8 @@ def plan(config):
         e = config.embedding
         result.append(Service("embedding", (sys.executable, "-m", "uvicorn", "modern_harness.embedding:app",
                               "--host", e.bind, "--port", str(e.port)), e.url + "/health", e.startup_timeout,
-                              {"EMBED_MODEL": e.model, "EMBED_THREADS": str(e.threads)}))
+                              {"EMBED_MODEL": e.model, "EMBED_THREADS": str(e.threads),
+                               "EMBED_CACHE_DIR": str(cache_path(e.cache_dir))}))
     for name, cfg in (("node-exporter", config.monitoring.node), ("gpu-exporter", config.monitoring.gpu)):
         if cfg.enabled and config.manages(name):
             result.append(Service(name, (executable(cfg.executable), *cfg.args), cfg.url + "/metrics", 30))

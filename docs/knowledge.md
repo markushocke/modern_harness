@@ -18,7 +18,8 @@ with your existing provider. The `harness_knowledge` local stdio server runs
 with the agent's permissions and uses authenticated REST via the same server.
 It exposes `index_repository`, `search`, `find_symbol`, `list_sources`,
 `inspect_source`, `search_notes`, `save_note`, `statistics`,
-`list_repositories`, `index_workspace` and `search_workspace`.
+`list_repositories`, `index_workspace`, `search_workspace` and worker-local
+`index_status`.
 The remote HTTP MCP remains compatible for other clients; the managed worker
 does not need it. Replace previous `harness` / `harness_worker` entries.
 An MCP initialization instruction describes explicit index and note policy;
@@ -29,7 +30,7 @@ checkout-scoped by default; named managed workspaces permit explicit approved
 repository aliases and grouped searches. Local CLI and Explorer offer all-checkout inspection.
 The persisted installation ID and checkout path identify new sources and notes.
 See [Knowledge Explorer](knowledge-explorer.md) for status, migration and limits.
-No automatic watcher or research ingestion is implemented.
+Optional managed background indexing and the file watcher are described in [Knowledge lifecycle](knowledge-lifecycle.md).
 
 ## Migration
 

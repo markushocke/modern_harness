@@ -91,7 +91,7 @@ harness pair                              # Fresh pairing QR code
 harness attach                            # Terminal UI for the running LAN session
 ```
 
-Configure `[workspaces.*]` and `[agent.lan]` before using those options; see the [agent guide](docs/worker-managed.md). The regular entry point is `harness work .`; services on other hosts are managed locally on those hosts.
+Configure `[workspaces.*]` and `[agent.lan]` before using those options; see the [agent guide](docs/worker-managed.md). The regular entry point is `harness work .`; services on other hosts are managed locally on those hosts. Enabled indexing runs in an owned background process inside nono rather than blocking OpenCode readiness. Embedding preparation and serving share a persistent local model cache.
 
 | Inspect / operate | Command or URL |
 | --- | --- |
@@ -99,6 +99,7 @@ Configure `[workspaces.*]` and `[agent.lan]` before using those options; see the
 | Sandbox and MCP | `harness agent . --check` |
 | Logs | `harness logs knowledge` |
 | Knowledge | `harness knowledge stats`, `harness knowledge repositories` |
+| Background index progress | `harness index-status --workspace example --watch` |
 | Models | `harness models` |
 | Knowledge Explorer | Knowledge URL + `/explorer` |
 | Client API | Gateway URL + `/v1` |

@@ -7,6 +7,7 @@ import tomllib
 from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .lifecycle_config import Lifecycle
+from .embedding_cache import validate_cache_setting
 from .network_bind import PRIVATE_NETWORKS, bind_selector, resolve_ipv4
 
 
@@ -89,6 +90,9 @@ class Embedding(Strict):
     threads: int = Field(default=2, ge=1, le=128)
     startup_timeout: int = Field(default=60, ge=1, le=1800)
     endpoint: str | None = None  # derived remote endpoint in runtime projection
+    cache_dir: str | None = None
+
+    _cache = field_validator("cache_dir")(validate_cache_setting)
 
     @field_validator("endpoint")
     @classmethod

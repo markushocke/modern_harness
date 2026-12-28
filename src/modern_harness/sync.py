@@ -6,12 +6,13 @@ from collections.abc import Callable
 import httpx
 from filelock import FileLock
 
-from .indexer import snapshots, fragments
+from .indexer import snapshots, fragments, source_paths
 from .repository import cache_dir, identity
 
 
 def sync_repository(client: httpx.Client, root: Path, *, force: bool = False, state: Path | None = None,
-                    on_change: Callable[[str], None] | None = None) -> dict:
+                    on_change: Callable[[str], None] | None = None,
+                    on_progress: Callable[[dict], None] | None = None) -> dict:
     root = root.resolve()
     if not root.is_dir():
         raise ValueError("Index requires a directory")
@@ -38,7 +39,13 @@ def sync_repository(client: httpx.Client, root: Path, *, force: bool = False, st
             remote[source] = row
         current = {}
         changed = repaired = 0
-        for source, digest, text in snapshots(root):
+        paths = source_paths(root)
+        def progress(total=None, removed=0):
+            if on_progress is not None:
+                on_progress({"total": len(paths) if total is None else total, "processed": len(current),
+                             "changed": changed, "unchanged": len(current) - changed, "removed": removed})
+        progress()
+        for source, digest, text in snapshots(root, paths=paths):
             old = previous.get(source, {})
             # A missing, mixed or partial source is repaired even when local
             # bytes match. Upgrade digest-only manifests without re-embedding
@@ -51,6 +58,7 @@ def sync_repository(client: httpx.Client, root: Path, *, force: bool = False, st
                  and stored.get("digest") == digest and stored.get("fragments") == old["fragments"]))
             if not force and matches:
                 current[source] = old
+                progress()
                 continue
             batch = [fragment.model_dump() for fragment in fragments(source, text)]
             if not force and old == digest and (
@@ -58,6 +66,7 @@ def sync_repository(client: httpx.Client, root: Path, *, force: bool = False, st
                     (stored is not None and stored.get("consistent") is True
                      and stored.get("digest") == digest and stored.get("fragments") == len(batch))):
                 current[source] = {"digest": digest, "fragments": len(batch)}
+                progress()
                 continue
             client.put("/knowledge/source", json={
                 "source": source, "metadata": {**repo, "relative_path": str(Path(source).relative_to(root)), "digest": digest},
@@ -66,6 +75,7 @@ def sync_repository(client: httpx.Client, root: Path, *, force: bool = False, st
             current[source] = {"digest": digest, "fragments": len(batch)}
             changed += 1
             repaired += int(cached and not matches)
+            progress()
             if on_change is not None:
                 on_change(source)
         # Reconcile only the authoritative local checkout scope. A recovered
@@ -89,6 +99,7 @@ def sync_repository(client: httpx.Client, root: Path, *, force: bool = False, st
         tmp = state.with_suffix(".tmp")
         tmp.write_text(json.dumps(data))
         tmp.replace(state)
+        progress(total=len(current), removed=len(removed))
         return {"repository": str(root), **repo, "collection": collection,
                 "changed": changed, "repaired": repaired, "removed": len(removed),
                 "unchanged": len(current) - changed, "total": len(current)}

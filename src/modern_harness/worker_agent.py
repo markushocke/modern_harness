@@ -73,7 +73,7 @@ def merged_config(base, cfg, session=None, *, checkpoint=False, live_check=False
     life = cfg.intelligence.lifecycle
     topic_ids = [t.id for t in life.research.topics] if life.research else []
     servers["harness_knowledge"] = local_mcp(cfg.server.knowledge, cfg.intelligence.task_context,
-                                           cfg.intelligence.learning, cfg.intelligence.refresh_interval_seconds,
+                                           cfg.intelligence.learning, 0 if cfg.intelligence.auto_index else cfg.intelligence.refresh_interval_seconds,
                                            cfg.intelligence.public_research, checkpoint, life.learn_on_exit, topic_ids,
                                            graph_enabled=cfg.intelligence.code_graph,
                                            navigation_enabled=cfg.intelligence.semantic_navigation is not None,
@@ -141,6 +141,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     cache = managed_cache()
     command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
                "--isolate", "net,loopback", "--read", str(config_dir)]
+    if selection.cwd in selection.writable and not memory_index:
+        command.append("--allow-cwd")
     if attach_socket is None and not (verification or graph_build or memory_index):
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         command.extend(["--allow", str(cache)])
@@ -261,6 +263,13 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
         if not base.is_file():
             raise ValueError(f"Global OpenCode config not found: {base}")
         trusted.append((base, "Base OpenCode config"))
+    # Native embedding weights must not overlap agent-writeable directories.
+    if cfg.embedding.enabled and cfg.manages("embedding"):
+        from .embedding_cache import cache_path
+        weights = cache_path(cfg.embedding.cache_dir).resolve()
+        for directory in (managed_cache(), *(c.root for c in selection.checkouts)):
+            if weights.is_relative_to(directory) or directory.is_relative_to(weights):
+                raise ValueError("Embedding cache must be outside approved checkouts and agent cache")
     # Neither the cache nor service state may overlap an approved checkout.
     cache = managed_cache()
     state = state_dir().resolve()
@@ -409,14 +418,8 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                 from .opencode_lan import run_lan, run_owned
                 if check or cfg.agent.lan is None:
                     raise ValueError("Configure [agent.lan]; --lan cannot be combined with --check")
-                # Large first-time ingest must finish before the LAN server's
-                # bounded readiness deadline starts. This is a separate nono
-                # preflight with no LAN socket grant, not a host-side indexer.
-                if cfg.intelligence.auto_index:
-                    result = subprocess.call(sandbox_command(cfg, selection, config_dir,
-                                             canary_path=path, refresh=True, memory_probe=memory_probe), cwd=root, env=env)
-                    if result:
-                        return result
+                # The sandbox owns its background indexer. LAN readiness and
+                # pairing no longer wait for the full initial source ingest.
                 code = run_owned(run_lan(cfg.agent.lan,
                     lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge, memory_probe=memory_probe),
                     root, env, context={"worker": cfg.model_dump(mode="json"),
@@ -588,10 +591,9 @@ def check_inside():
 
 def start_inside(agent):
     check_ipc()
-    from .intelligence import refresh_inside, session_settings
-    refresh_inside()
+    from .intelligence import session_settings
     settings = session_settings()
-    if not (settings.get("auto_index") and settings.get("watch_files")):
+    if not settings.get("auto_index"):
         os.execv(agent, [agent, "--standalone"])
     from .index_watch import owned_watcher
     # The foreground child shares the TUI's process group. On return or

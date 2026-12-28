@@ -100,6 +100,19 @@ Docker uses the target user's client configuration, not the invoking user's
 changed. Docker access is root-equivalent: do not grant it to the agent.
 Switching this execution setting alone does not require service recreation.
 
+## Persistent embedding cache
+
+The embedding owner uses `~/.local/share/modern-harness/embedding` by default.
+Both explicit model preparation and offline serving use the same path. Optionally
+set `cache_dir = "~/models/embedding"` under `[embedding]` on an updated owner.
+Keep it outside all agent-writable workspaces and caches. On first
+`deploy apply --install`, a reusable owner-controlled legacy FastEmbed cache
+(default `/tmp/fastembed_cache`) is copied into the persistent directory; the
+original is retained. Only missing model files need downloading. The existing
+service fingerprint causes a managed embedding restart; no database or
+server/container migration is required. Leave the optional new field out of
+an older server's TOML until its Harness package is upgraded.
+
 ## New setup
 
 1. Install the package on each managed machine (`pip install '.[worker]'` on

@@ -1,6 +1,7 @@
 """Worker and agent entry points, shared host configuration."""
 import json
 import os
+import time
 import httpx
 from .worker_config import load_config
 from .credentials import load_key, save_key
@@ -32,6 +33,12 @@ def configure(sub):
         mode = agent.add_mutually_exclusive_group()
         mode.add_argument("--check", action="store_true", help="Check gateway and MCP from inside nono instead of starting OpenCode")
         mode.add_argument("--lan", action="store_true", help="OpenCode foreground server with explicitly configured LAN ingress")
+    progress = sub.add_parser("index-status", help="Inspect worker-local background index progress")
+    progress.add_argument("project", nargs="?")
+    progress.add_argument("--workspace")
+    progress.add_argument("--repository")
+    progress.add_argument("--config")
+    progress.add_argument("--watch", action="store_true", help="Display progress as it changes")
     sub.add_parser("pair", help="Generate an OpenCode app QR code for the active sandboxed LAN session")
     sub.add_parser("attach", help="Attach a sandboxed terminal client to the active LAN server")
     lan_check = sub.add_parser("lan-check", help="Verify actual LAN pairing, token access and replay denial")
@@ -96,6 +103,27 @@ def run(args):
     if args.cmd == "lan-check":
         from .opencode_lan import lan_check
         return lan_check(args.ca_file)
+    if args.cmd == "index-status":
+        from .index_progress import Progress
+        cfg, _ = load_config(args.config, skip_tools=("session_memory", "semantic_navigation"))
+        selection = resolve(cfg, args.project, args.workspace, args.repository)
+        progress = Progress(selection, cfg.server.knowledge)
+        if not args.watch:
+            print(json.dumps(progress.read(), indent=2))
+            return 0
+        previous = None
+        try:
+            while True:
+                data = progress.read()
+                if data != previous:
+                    summary = ", ".join(f"{n}: {r['processed']}/{r['total'] if r['total'] is not None else '?'} ({r['state']})"
+                                         for n, r in data["repositories"].items())
+                    watcher = " (file watcher failed)" if data.get("watcher") == "failed" else ""
+                    print(f"{data['state']}: {summary}{watcher}", flush=True)
+                    previous = data
+                time.sleep(0.5)  # display polling only, never service readiness
+        except KeyboardInterrupt:
+            return 0
     cfg, path = load_config(args.config, skip_tools=("session_memory",) if args.no_session_memory else ())
     if args.lan and cfg.agent.lan is None:
         raise ValueError("Configure [agent.lan] in harness.toml before enabling --lan")

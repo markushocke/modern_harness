@@ -55,13 +55,18 @@ def eligible_source(root, path):
     return path.suffix.lower() in SUFFIXES and path.stat().st_size <= 5_000_000
 
 
-def snapshots(root):
+def source_paths(root):
     root = Path(root).resolve()
     if (root / ".git").exists():
         paths = [root / p for p in subprocess.check_output(["git", "-C", str(root), "ls-files", "-z"], text=True).split("\0") if p]
     else:
         paths = root.rglob("*")
-    for path in paths:
+    return [path for path in paths if eligible_source(root, path)]
+
+
+def snapshots(root, *, paths=None):
+    root = Path(root).resolve()
+    for path in source_paths(root) if paths is None else paths:
         if not eligible_source(root, path):
             continue
         if path.suffix.lower() == ".pdf":

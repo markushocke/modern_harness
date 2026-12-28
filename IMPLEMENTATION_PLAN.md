@@ -246,3 +246,19 @@ See [managed Intelligence tools](docs/managed-intelligence-tools.md).
 - Execution-only setting does not invalidate existing service revisions.
   Deterministic lifecycle and refusal tests; actual sudo/Compose acceptance
   on restricted hosts remains open.
+
+## D13 — Worker cache and nonblocking knowledge initialization
+
+- Persistent configurable dense/sparse FastEmbed cache shared by installation
+  and runtime; owner-controlled legacy cache import without deleting source.
+  Cache-only boot and unchanged server revision; explicit apply restarts
+  only the changed native embedding unit.
+- OpenCode readiness independent of initial indexing; owned nono background
+  writer for initial, watched and periodic reconciliation. One writer and
+  coalesced events, no query-triggered duplicate managed refresh.
+- Atomic worker-local per-repository counts and lifecycle state, CLI watch
+  and local MCP status. Previously committed snapshots remain usable, with
+  incomplete/stale state exposed locally. Existing Explorer continues to
+  display committed sources; no server changes or migration required.
+- Synthetic cache, progress, failure, cancellation and startup regression
+  gates; actual worker model, nono/QR and live indexing acceptance open.
