@@ -1,22 +1,9 @@
 {
   "mcp": {
     "servers": {
-      "harness": {
-        "type": "remote",
-        "url": "http://127.0.0.1:8001/mcp",
-        "oauth": false,
-        "protocol": "legacy",
-        "codemode": false,
-        "headers": {
-          "Authorization": "Bearer {env:HARNESS_API_KEY}"
-        }
-      },
-      "harness_worker": {
+      "harness_knowledge": {
         "type": "local",
-        "command": [
-          "harness",
-          "mcp"
-        ],
+        "command": ["harness", "mcp"],
         "cwd": ".",
         "protocol": "legacy",
         "codemode": false,

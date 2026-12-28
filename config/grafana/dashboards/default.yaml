@@ -1,6 +1,0 @@
-apiVersion: 1
-providers:
-  - name: Harness
-    type: file
-    options:
-      path: /dashboards

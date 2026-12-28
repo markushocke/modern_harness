@@ -1,0 +1,10 @@
+{
+  "extends": "nolabs-ai/opencode",
+  "meta": {
+    "name": "harness-opencode",
+    "version": "1.0.0",
+    "description": "OpenCode worker profile with default-deny pathname Unix socket mediation"
+  },
+  "linux": { "af_unix_mediation": "pathname" },
+  "security": { "capability_elevation": false }
+}

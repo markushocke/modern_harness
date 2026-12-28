@@ -8,3 +8,10 @@ models/
 
 worker.env
 llama-swap.local.yaml
+
+worker.toml
+opencode.jsonc
+harness.toml
+host-id
+compose.core.yaml
+compose.research.yaml
