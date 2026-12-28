@@ -11,7 +11,7 @@ import httpx
 from filelock import FileLock
 
 from . import credentials
-from .deployment_model import SERVICES, config_dir, local_host
+from .deployment_model import SERVICES, config_dir, local_host, resolve_local_bindings
 from .deployment_render import render
 from .worker_services import Services, plan, executable
 from . import deployment_migration
@@ -95,8 +95,10 @@ class Controller:
             raise RuntimeError(f"Local Docker {args[0]} {args[1]} failed (exit {result.returncode})")
         return result.stdout
 
-    def native_plan(self, units=None):
-        cfg = self.topology.worker_config(self.host, resolve_tools=False)
+    def native_plan(self, units=None, *, bindings=None):
+        if bindings is None:
+            bindings = resolve_local_bindings(self.topology, self.host, self.names)
+        cfg = self.topology.worker_config(self.host, resolve_tools=False, bindings=bindings)
         if units is not None:
             cfg.local_services = list(units)
         services = plan(cfg)
@@ -107,7 +109,7 @@ class Controller:
             effective = json.loads(p.stdout)["plan"]["effective"]
             actual = effective.get("host")
             if (effective.get("port") != t.port("inference") or
-                    (actual != t.bind("inference") and not (actual == "0.0.0.0" and
+                    (actual != bindings["inference"] and not (actual == "0.0.0.0" and
                      t.inference.allow_wildcard_listener and t.deployment.private_network))):
                 raise ValueError("Saved Strata profile listener does not match placement; adjust the profile or explicitly acknowledge its wildcard listener")
         return services
@@ -125,6 +127,9 @@ class Controller:
             volumes = {n: self.topology.volume(n) for n in self.names if self.topology.volume(n)}
             if old and any(volumes.get(n) != v for n, v in old.get("volumes", {}).items()):
                 raise ValueError("Persistent volume assignment changed; run deploy down and perform explicit data migration first")
+            bindings = resolve_local_bindings(self.topology, self.host, self.names)
+            if daily and old and old["revision"] == self.revision and old.get("bindings") != bindings:
+                raise ValueError("Local bind addresses changed or are not recorded; run harness deploy apply first")
             deployment_migration.require_adoption(self, old, adopt_existing and not daily)
             if daily and old and old["revision"] == self.revision:
                 manifest = old
@@ -135,9 +140,10 @@ class Controller:
                 if checkout is None and old:
                     checkout = old.get("source")
                 folder = Path(tempfile.mkdtemp(prefix="generation-", dir=self.state))
-                rendered = render(self.topology, self.host, folder, checkout)
+                rendered = render(self.topology, self.host, folder, checkout, bindings=bindings)
                 manifest = {"revision": self.revision, "names": self.names, "units": self.units,
                             "socket": self.topology.hosts[self.host].docker_socket, "volumes": volumes,
+                            "bindings": bindings,
                             "source": str(Path(checkout).expanduser().resolve()) if checkout else None,
                             "groups": [{"group": r.group, "project": r.project,
                                         "file": str(folder / ("compose." + r.group + ".yaml")),
@@ -148,7 +154,7 @@ class Controller:
             for group in manifest["groups"]:
                 self.env(group, keys=True)
                 self.compose(group, "config", "--quiet", keys=True, capture=True)
-            native = self.native_plan()
+            native = self.native_plan(bindings=bindings)
             if native:
                 self.native.validate_existing(native)
             # Daily work has already resolved its selected worker config. It
@@ -177,7 +183,7 @@ class Controller:
                 self.compose(group, *args, keys=True)
             if old and old != manifest:
                 self.prune(old)
-            return {"host": self.host, "native": result, "compose": [g["group"] for g in manifest["groups"]], "intelligence_tools": tooling,
+            return {"host": self.host, "bindings": bindings, "native": result, "compose": [g["group"] for g in manifest["groups"]], "intelligence_tools": tooling,
                     "note": "Compose waits for health checks where defined, otherwise running state"}
 
     def prune(self, manifest):
@@ -253,14 +259,18 @@ class Controller:
             deps = self._dependency_closure(service)
             local = [n for n in self.topology.order() if n in deps and n in self.names]
             unchecked = [n for n in self.topology.order() if n in deps and n not in self.names]
+            bindings = {}
             if action != "stop":
+                bindings = resolve_local_bindings(self.topology, self.host, self.names)
+                if old.get("bindings") != bindings:
+                    raise ValueError("Local bind addresses changed or are not recorded; run harness deploy apply first")
                 not_running = [n for n in local if not self._local_running(old, n)]
                 if not_running:
                     raise ValueError("Start local dependencies first: " + ", ".join(not_running))
             unit = SERVICES[service].container
             if self.topology.runtime(service) == "systemd":
                 self._native_owned(service)
-                services = self.native_plan([unit]) if action != "stop" else []
+                services = self.native_plan([unit], bindings=bindings) if action != "stop" else []
                 if services:
                     self.native.validate_existing(services)
                 if action != "start":
@@ -286,6 +296,7 @@ class Controller:
         old = self.previous()
         result = self.topology.describe()
         result.update(host=self.host, applied=bool(old), current=bool(old and old["revision"] == self.revision))
+        result["last_applied_bindings"] = old.get("bindings") if old else None
         result["local_intelligence_tools"] = self.tools.status()
         result["local_native"] = self.native.status(self.units) if self.units else []
         result["local_compose"] = {}

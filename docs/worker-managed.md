@@ -78,7 +78,7 @@ allow_http = true
 
 A hostname is resolved only when the LAN session starts. It must resolve to
 exactly one RFC1918 IPv4 host address in the configured subnet; ambiguous,
-wildcard, loopback and out-of-subnet addresses are rejected. The actual bind
+wildcard, loopback, nonlocal and out-of-subnet addresses are rejected. The actual bind
 and QR URL use that same pinned IP, so the phone does not require local DNS.
 
 The example explicitly opts into **unencrypted HTTP** on a trusted private LAN.

@@ -280,7 +280,7 @@ def test_storage_policy_and_gateway_host_retention(tmp_path, monkeypatch):
     assert audits[0]["live_research"]["retained"] == 1
 
 
-def test_config_render_and_mcp_catalogue(tmp_path):
+def test_config_render_and_mcp_catalogue(tmp_path, deployment_network):
     import asyncio
     from modern_harness.deployment_model import Topology, load_topology
     from modern_harness.deployment_render import render

@@ -9,6 +9,8 @@ from modern_harness.deployment_render import render
 from modern_harness.deployment_runtime import Controller
 from modern_harness.worker_services import Service
 
+pytestmark = pytest.mark.usefixtures("deployment_network")
+
 ROOT = Path(__file__).parents[1]
 QDRANT = "a" * 64
 GRAFANA = "b" * 64
@@ -91,7 +93,7 @@ def keys(monkeypatch):
 
 def controller(tmp_path, docker, native=None, t=None, host="storage"):
     c = Controller(t or topology(), host, state=tmp_path, runner=docker, native=native or Native())
-    c.native_plan = lambda units=None: [Service(n, ("/bin/fixture",), "http://localhost/health", 1)
+    c.native_plan = lambda units=None, *, bindings=None: [Service(n, ("/bin/fixture",), "http://localhost/health", 1)
                                        for n in (c.units if units is None else units)]
     return c
 

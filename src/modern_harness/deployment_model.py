@@ -1,6 +1,5 @@
 """Canonical deployment inventory and pure, host-relative service graph."""
 from dataclasses import dataclass
-import ipaddress
 import os
 from pathlib import Path
 import re
@@ -11,6 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from .worker_config import Agent, Intelligence, WorkspaceConfig, WorkerConfig, Strict, SemanticNavigation
+from .network_bind import bind_selector, loopback_selector, resolve_ipv4, local_ipv4_addresses, require_local_ipv4
 from .session_memory import SessionMemorySpec
 from .tool_contracts import FunesDeclaration, SerenaDeclaration
 
@@ -55,7 +55,6 @@ METRICS = {"inference": "/metrics", "node": "/metrics", "gpu": "/metrics",
 _ID = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 _ALIAS = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}")
 _HOST = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,251}[a-zA-Z0-9])?")
-_PRIVATE = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
 
 
 def config_dir():
@@ -70,13 +69,6 @@ def clean_path(value):
     if not isinstance(value, str) or not Path(value).expanduser().is_absolute() or "\0" in value or "$" in value:
         raise ValueError("Expected an absolute local path (or ~/...) without interpolation")
     return value
-
-
-def private_bind(value):
-    address = ipaddress.IPv4Address(value)
-    if not address.is_loopback and not any(address in net for net in _PRIVATE):
-        raise ValueError("Bind must be loopback or a specific RFC1918 IPv4 address, not a wildcard")
-    return str(address)
 
 
 def remote_address(value):
@@ -98,12 +90,15 @@ def endpoint(value):
 
 class Host(Strict):
     address: str
-    bind: str = "127.0.0.1"
+    bind: str | None = None  # defaults to the advertised address
     source: str | None = None  # optional local Harness checkout for explicit build/render
     docker_socket: str = "/var/run/docker.sock"
 
     _address = field_validator("address")(remote_address)
-    _bind = field_validator("bind")(private_bind)
+    @field_validator("bind")
+    @classmethod
+    def validate_bind(cls, value):
+        return bind_selector(value) if value is not None else None
 
     @field_validator("source", "docker_socket")
     @classmethod
@@ -123,7 +118,7 @@ class Placement(Strict):
     @field_validator("bind")
     @classmethod
     def bind_is_private(cls, value):
-        return private_bind(value) if value is not None else None
+        return bind_selector(value) if value is not None else None
 
     @field_validator("url")
     @classmethod
@@ -326,7 +321,7 @@ class Topology(Strict):
         for name, p in self.placement.items():
             if self.runtime(name) in ("foreground", "external"):
                 continue
-            if self.runtime(name) == "systemd" or self.published(name):
+            if self.listener(name):
                 key = (p.host, self.port(name))
                 if key in ports:
                     raise ValueError(f"Host port collision: {ports[key]} and {name} on {p.host}:{key[1]}")
@@ -336,14 +331,14 @@ class Topology(Strict):
                 if key in volumes:
                     raise ValueError(f"Duplicate persistent volume on {p.host}: {key[1]}")
                 volumes.add(key)
-            if (self.runtime(name) == "systemd" or self.published(name)) and not ipaddress.IPv4Address(self.bind(name)).is_loopback and not self.tls(name) and not self.deployment.private_network:
+            if self.listener(name) and not loopback_selector(self.bind(name)) and not self.tls(name) and not self.deployment.private_network:
                 raise ValueError(f"{name} uses private-network HTTP; explicitly acknowledge deployment.private_network")
             if self.needs_lan(name):
-                if ipaddress.IPv4Address(self.bind(name)).is_loopback:
+                if loopback_selector(self.bind(name)):
                     raise ValueError(f"{name} needs a non-loopback private bind on {p.host}")
                 if not self.tls(name) and not self.deployment.private_network:
                     raise ValueError(f"{name} uses private-network HTTP; explicitly acknowledge deployment.private_network")
-                if self.hosts[p.host].address in ("localhost", "127.0.0.1"):
+                if loopback_selector(self.hosts[p.host].address):
                     raise ValueError(f"{p.host} needs a reachable advertised address")
         if self.agent.lan and "agent" in self.placement:
             key = (self.placement["agent"].host, self.agent.lan.port)
@@ -390,13 +385,17 @@ class Topology(Strict):
         return (SERVICES[name].publish or self.needs_lan(name)
                 or any(not self.same_network(name, n) for n in self.consumers(name)))
 
+    def listener(self, name):
+        return self.runtime(name) == "systemd" or self.published(name)
+
     def port(self, name):
         d = SERVICES[name]
         return self.placement[name].port or d.published_port or d.port
 
     def bind(self, name):
         p = self.placement[name]
-        return p.bind or self.hosts[p.host].bind
+        owner = self.hosts[p.host]
+        return bind_selector(p.bind or owner.bind or owner.address)
 
     def tls(self, name):
         return name == "qdrant" and bool(self.qdrant.tls_cert)
@@ -410,7 +409,7 @@ class Topology(Strict):
         scheme = "https" if self.tls(name) else "http"
         if consumer and self.same_network(name, consumer) and not self.tls(name):
             return f"http://{SERVICES[name].container}:{SERVICES[name].port}"
-        address = "127.0.0.1" if ipaddress.IPv4Address(self.bind(name)).is_loopback else self.hosts[p.host].address
+        address = self.bind(name) if loopback_selector(self.bind(name)) else self.hosts[p.host].address
         return f"{scheme}://{address}:{self.port(name)}"
 
     def qdrant_remote(self):
@@ -443,18 +442,24 @@ class Topology(Strict):
                 visit(name)
         return ordered
 
-    def worker_config(self, host, *, resolve_tools=True, skip_tools=()):
+    def worker_config(self, host, *, resolve_tools=True, skip_tools=(), bindings=None):
         """In-memory projection consumed by existing narrow native/agent code."""
         if host not in self.hosts:
             raise ValueError(f"Unknown local host: {host}")
         local = [SERVICES[n].container for n in self.order()
                  if self.placement[n].host == host and self.runtime(n) == "systemd"]
+        bindings = bindings or {}
+        def native_url(name):
+            # Host-side health probes use the same pinned IP as the listener.
+            return f"http://{bindings[name]}:{self.port(name)}" if name in bindings else self.url(name)
         inf = self.inference.model_dump(exclude={"metrics_path", "metrics_auth", "allow_wildcard_listener"})
-        inf.update(url=self.url("inference") if "inference" in self.placement else "http://127.0.0.1:8080")
+        inf.update(url=native_url("inference") if "inference" in self.placement else "http://127.0.0.1:8080")
         emb = self.embedding.model_dump()
         emb.update(enabled="embedding" in self.placement)
         if "embedding" in self.placement:
-            emb.update(bind=self.bind("embedding"), port=self.port("embedding"), endpoint=self.url("embedding"))
+            emb.update(port=self.port("embedding"), endpoint=native_url("embedding"))
+            if self.runtime("embedding") == "systemd":
+                emb["bind"] = bindings.get("embedding") or self.bind("embedding")
         monitoring = {}
         for n in ("node", "gpu"):
             spec = getattr(self, n)
@@ -462,9 +467,9 @@ class Topology(Strict):
             if n in self.placement and self.runtime(n) == "systemd":
                 if any(arg.startswith("--web.listen-address") for arg in args):
                     raise ValueError(f"Configure {n} listener via placement, not exporter args")
-                args.insert(0, f"--web.listen-address={self.bind(n)}:{self.port(n)}")
+                args.insert(0, f"--web.listen-address={bindings.get(n) or self.bind(n)}:{self.port(n)}")
             monitoring[n] = {"executable": spec.executable, "args": args, "enabled": n in self.placement,
-                             "url": self.url(n) if n in self.placement else f"http://127.0.0.1:{SERVICES[n].port}"}
+                             "url": native_url(n) if n in self.placement else f"http://127.0.0.1:{SERVICES[n].port}"}
         intel = self.intelligence.model_dump(mode="json")
         from .managed_tools import ManagedTools, TYPES
         tools = ManagedTools(self, host).resolve(skip=skip_tools) if resolve_tools else {name: None for name in TYPES}
@@ -488,9 +493,32 @@ class Topology(Strict):
         return {"project": self.deployment.project, "intelligence_tools": [tool for tool in declarations(self) if host is None or tool["host"] == host], "services": [
             {"service": n, "host": self.placement[n].host, "runtime": self.runtime(n),
              "endpoint": self.url(n) if n != "agent" and (self.runtime(n) != "compose" or self.published(n)) else None,
-             "published": self.published(n), "volume": self.volume(n),
+             "published": self.published(n), "bind": self.bind(n) if self.listener(n) else None, "volume": self.volume(n),
              "dependencies": [{"service": d, "url": self.url(d, n)} for d in self.dependencies(n)]}
             for n in self.order() if host is None or self.placement[n].host == host]}
+
+
+def resolve_local_bindings(topology, host, names=None, *, verify_local=True):
+    """Resolve only this owner's actual listeners; never resolve other hosts.
+
+    Rendering is inspect-only and may use offline numeric fixture addresses.
+    Apply/start must verify every resolved address against local interfaces.
+    """
+    if host not in topology.hosts:
+        raise ValueError(f"Unknown local host: {host}")
+    selected = [n for n in (topology.order() if names is None else names)
+                if topology.placement[n].host == host and topology.listener(n)]
+    interfaces = local_ipv4_addresses() if selected and verify_local else None
+    cache, result = {}, {}
+    for n in selected:
+        selector = topology.bind(n)
+        if selector not in cache:
+            address = resolve_ipv4(selector)
+            if verify_local:
+                require_local_ipv4(address, interfaces)
+            cache[selector] = address
+        result[n] = cache[selector]
+    return result
 
 
 def load_topology(path=None):

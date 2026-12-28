@@ -213,7 +213,7 @@ def test_controller_calls_tool_installer_only_on_agent_host(tmp_path, monkeypatc
     t = topology()
     native = SimpleNamespace(up=lambda services: [])
     c = Controller(t, "compute", native=native)
-    c.native_plan = lambda: []  # never start real Strata or exporter
+    c.native_plan = lambda **kwargs: []  # never start real Strata or exporter
     c.units = []  # never download real embedding model in fixture
     c.names = []
     calls = []

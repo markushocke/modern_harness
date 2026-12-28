@@ -51,9 +51,9 @@ def configure(sub):
             p.add_argument("--from", dest="legacy", default=str(config_dir() / "worker.toml"))
             p.add_argument("--output", default=str(default_path()))
             p.add_argument("--worker-address", required=True)
-            p.add_argument("--worker-bind", required=True)
+            p.add_argument("--worker-bind", help="Optional IPv4/DNS override; defaults to worker address")
             p.add_argument("--server-address", required=True)
-            p.add_argument("--server-bind", required=True)
+            p.add_argument("--server-bind", help="Optional IPv4/DNS override; defaults to server address")
             p.add_argument("--project", required=True, help="Existing Compose project name")
             p.add_argument("--fresh", action="store_true", help="New empty deployment, not existing volumes")
             p.add_argument("--allow-strata-wildcard", action="store_true")
@@ -102,12 +102,15 @@ def migrate(args):
         broker = intel["lifecycle"]["research"].pop("broker")
         placement["research"] = {"host": "server", "runtime": "external", "url": broker}
     data = {"deployment": {"project": args.project, "private_network": True},
-            "hosts": {"worker": {"address": args.worker_address, "bind": args.worker_bind},
-                      "server": {"address": args.server_address, "bind": args.server_bind}},
+            "hosts": {"worker": {"address": args.worker_address},
+                      "server": {"address": args.server_address}},
             "placement": placement, "inference": backend, "embedding": emb,
             "gateway": {"model": legacy.server.model, "intelligence": legacy.server.intelligence,
                         "aliases": {legacy.server.model: legacy.inference.model_id}},
             "agent": old["agent"], "intelligence": intel, "workspaces": old["workspaces"], **exporters}
+    for host, override in (("worker", args.worker_bind), ("server", args.server_bind)):
+        if override is not None:
+            data["hosts"][host]["bind"] = override
     Topology.model_validate(data)
     output = Path(args.output).expanduser()
     output.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

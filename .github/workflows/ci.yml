@@ -12,15 +12,27 @@ jobs:
       - run: pytest -q
       - name: Validate generated Compose and Prometheus topology
         run: |
-          harness deploy render --config deployments/harness.example.toml --host storage --source . --output /tmp/harness-split
-          harness deploy render --config deployments/harness.single.example.toml --host local --source . --output /tmp/harness-single
+          # Reserved documentation names have no DNS in CI. Use explicit
+          # fixture binds for offline rendering; runtime DNS is unit-tested.
+          python - <<'PYCONFIG'
+          from pathlib import Path
+          import tomlkit
+          for source, output in (("harness.example.toml", "/tmp/harness-split.toml"),
+                                 ("harness.single.example.toml", "/tmp/harness-single.toml")):
+              config = tomlkit.parse((Path("deployments") / source).read_text())
+              for index, host in enumerate(config["hosts"].values(), 10):
+                  host["bind"] = f"192.168.10.{index}"
+              Path(output).write_text(tomlkit.dumps(config))
+          PYCONFIG
+          harness deploy render --config /tmp/harness-split.toml --host storage --source . --output /tmp/harness-split
+          harness deploy render --config /tmp/harness-single.toml --host local --source . --output /tmp/harness-single
           docker compose --env-file /dev/null -f /tmp/harness-split/compose.core.yaml config --quiet
           docker compose --env-file /dev/null -f /tmp/harness-single/compose.core.yaml config --quiet
           # Exercise the opt-in live research graph with a separately placed broker.
           python - <<'PYCONFIG'
           from pathlib import Path
           import tomlkit
-          config = tomlkit.parse(Path("deployments/harness.example.toml").read_text())
+          config = tomlkit.parse(Path("/tmp/harness-split.toml").read_text())
           config["deployment"]["research_egress"] = True
           config["placement"]["research"] = {"host": "storage"}
           config["placement"]["searxng"] = {"host": "storage", "runtime": "external", "url": "https://search.example.internal"}

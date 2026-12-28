@@ -1,13 +1,13 @@
 """Validated, host-owned worker configuration. No model or secret download here."""
 import os
 import ipaddress
-import socket
 import re
 from pathlib import Path
 import tomllib
 from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from .lifecycle_config import Lifecycle
+from .network_bind import PRIVATE_NETWORKS, bind_selector, resolve_ipv4
 
 
 def default_config() -> Path:
@@ -123,7 +123,7 @@ class Monitoring(Strict):
 
 
 # Restrict the initial LAN adapter to explicitly chosen RFC1918 IPv4 networks.
-_PRIVATE_LAN = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+_PRIVATE_LAN = PRIVATE_NETWORKS
 
 
 class AgentLan(Strict):
@@ -146,16 +146,12 @@ class AgentLan(Strict):
         network = ipaddress.IPv4Network(self.allow_from)
         if not any(network.subnet_of(private) for private in _PRIVATE_LAN):
             raise ValueError("LAN allow_from must be an RFC1918 IPv4 CIDR")
+        selector = bind_selector(self.bind)
         try:
-            address = ipaddress.ip_address(self.bind)
-        except ValueError:
+            address = ipaddress.IPv4Address(selector)
+        except ipaddress.AddressValueError:
             # DNS is resolved only on explicit LAN startup, not config loading.
-            labels = self.bind.removesuffix(".").split(".")
-            if len(self.bind) > 254 or not all(
-                re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
-                for label in labels
-            ):
-                raise ValueError("LAN bind must be an IPv4 address or a DNS hostname") from None
+            pass
         else:
             self._checked_ip(address)
         if bool(self.tls_cert) != bool(self.tls_key):
@@ -168,18 +164,7 @@ class AgentLan(Strict):
         return self
 
     def resolve_bind(self):
-        try:
-            return self._checked_ip(ipaddress.IPv4Address(self.bind))
-        except ipaddress.AddressValueError:
-            pass
-        try:
-            addresses = {entry[4][0] for entry in socket.getaddrinfo(
-                self.bind, self.port, socket.AF_INET, socket.SOCK_STREAM)}
-        except OSError as exc:
-            raise ValueError(f"Cannot resolve LAN hostname {self.bind}: {exc}") from exc
-        if len(addresses) != 1:
-            raise ValueError("LAN hostname must resolve to exactly one IPv4 address; use an explicit IP if ambiguous")
-        return self._checked_ip(addresses.pop())
+        return self._checked_ip(resolve_ipv4(self.bind, self.port))
 
     def url_for(self, bind_ip, actual_port=None):
         if actual_port is not None and actual_port != self.port:

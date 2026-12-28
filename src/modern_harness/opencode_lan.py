@@ -21,6 +21,7 @@ import httpx
 from filelock import FileLock, Timeout
 
 from .worker_services import state_dir
+from .network_bind import require_local_ipv4
 
 INNER_PORT = 4096
 MAX_CONNECTIONS = 16
@@ -397,6 +398,7 @@ async def run_lan(config, command, cwd, env, *, context):
     # Resolve a hostname once, require exactly one private address and pin the
     # same literal address for both bind() and the QR advertisement.
     bind_ip = config.resolve_bind()
+    require_local_ipv4(bind_ip)
     folder = private_folder()
     lock = FileLock(str(folder / "session.lock"))
     try:

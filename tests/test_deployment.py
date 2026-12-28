@@ -9,6 +9,8 @@ from modern_harness.deployment_render import render
 from modern_harness.deployment_runtime import Controller
 from modern_harness.deployment_cli import migrate
 
+pytestmark = pytest.mark.usefixtures("deployment_network")
+
 ROOT = Path(__file__).parents[1]
 
 

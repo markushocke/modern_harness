@@ -6,7 +6,8 @@ import shutil
 from urllib.parse import urlsplit
 
 import yaml
-from .deployment_model import SERVICES, METRICS, VOLUME_TARGETS
+from .deployment_model import SERVICES, METRICS, VOLUME_TARGETS, resolve_local_bindings
+from .network_bind import private_ipv4
 
 IMAGES = {"routing": "ghcr.io/berriai/litellm:main-stable",
           "qdrant": "qdrant/qdrant:v1.14.1",
@@ -50,7 +51,7 @@ def _source_path(source, rel):
     return path
 
 
-def render(topology, host, folder, source=None):
+def render(topology, host, folder, source=None, *, bindings=None):
     if host not in topology.hosts:
         raise ValueError(f"Unknown host: {host}")
     folder = Path(folder).resolve()
@@ -58,6 +59,8 @@ def render(topology, host, folder, source=None):
         raise ValueError("Deployment output path must not contain Compose interpolation")
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     names = [n for n in topology.order() if topology.placement[n].host == host and topology.runtime(n) == "compose"]
+    if bindings is None:
+        bindings = resolve_local_bindings(topology, host, names, verify_local=False)
     if any(n in BUILT or n == "grafana" for n in names):
         if source is None:
             raise ValueError("Local Compose services need a Harness checkout: host.source or deploy apply --source")
@@ -87,7 +90,7 @@ def render(topology, host, folder, source=None):
             else:
                 svc["image"] = IMAGES[n]
             if topology.published(n):
-                svc["ports"] = [{"host_ip": topology.bind(n), "published": str(topology.port(n)),
+                svc["ports"] = [{"host_ip": private_ipv4(bindings[n]), "published": str(topology.port(n)),
                                  "target": d.port, "protocol": "tcp"}]
             deps = {SERVICES[dep].container: {"condition": "service_healthy" if dep in BUILT or dep == "routing"
                                              else "service_started"}

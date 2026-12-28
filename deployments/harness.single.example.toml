@@ -5,7 +5,7 @@ private_network = true
 
 [hosts.local]
 address = "local.example.internal"
-bind = "192.168.10.10"
+# bind = "192.168.10.10" # optional; defaults to address
 
 [inference]
 profile = "coding-fast"

@@ -213,3 +213,13 @@ See [managed Intelligence tools](docs/managed-intelligence-tools.md).
   unknown listeners are operator-owned. No remote takeover or forced shutdown.
 - Deterministic unit tests; real Compose/systemd adoption, shutdown and
   restart on deployment hosts remain acceptance gates.
+
+## D10 — DNS-first private listeners
+
+- Portable host addresses with optional DNS/literal bind overrides; offline
+  topology planning and migration without mandatory IP arguments.
+- Owner-side unique private IPv4 resolution, local interface validation, pinned
+  native/Docker listener addresses and native health probes.
+- Persisted bind snapshots; explicit reapply on DNS drift, independent
+  shutdown, unchanged LAN subnet and firewall policies.
+- Deterministic DNS/ownership/drift tests; real target-host acceptance remains open.

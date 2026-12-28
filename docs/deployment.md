@@ -29,7 +29,7 @@ The topology is strict: missing dependencies, invalid IDs, port collisions,
 unknown settings and unsafe managed binds fail before launching. The same
 Compose network uses the legacy container DNS names; separated services use
 the configured host address. Only necessary managed ports are published, and
-only on the specified private IPv4 address (or loopback for local HTTP UIs).
+only on the resolved private IPv4 address (or explicit loopback for local HTTP UIs).
 Agent traffic requires a privately reachable address even when colocated;
 nono still isolates loopback. Managed Qdrant is never published when
 colocated; when separated, TLS, a dedicated API key and a trusted certificate
@@ -37,6 +37,40 @@ are required. The optional CA file is mounted on the knowledge host.
 `private_network = true` acknowledges an **operator-enforced** firewall/VPN;
 it does not configure one. Restrict backend/embedding/metrics and admin ports
 to their actual consumers. This single-tenant stack is not for public exposure.
+
+## DNS-first host configuration
+
+```toml
+[hosts.compute]
+address = "compute.example.internal"
+
+[hosts.storage]
+address = "storage.example.internal"
+```
+
+`address` is the advertised endpoint. By default it is also the listener
+selector; optional host or per-service `bind` overrides accept a DNS name
+or a literal private IPv4 address. Use explicit `bind = "127.0.0.1"` for
+a local-only listener when the service has no LAN consumers.
+
+- `deploy plan` and migration are offline: no name resolution.
+- Apply/up/work/start resolve only the executing owner's actual listeners,
+  once per distinct selector. DNS must resolve to exactly one RFC1918 IPv4
+  address assigned to a local interface. Literal overrides must also be
+  assigned locally. Public, wildcard, ambiguous and nonlocal binds fail
+  before service changes. DNS resolving to loopback (for example an Ubuntu
+  hostname mapped to 127.0.1.1) is rejected; correct DNS or use an explicit
+  private bind override.
+- Docker, embedding and exporter listeners receive literal IPs; native
+  health probes use the pinned IP. Clients still use the advertised DNS name.
+  Strata's saved profile must match the resolved listener or the existing
+  explicit wildcard exception with a real private-network firewall.
+- The applied manifest records resolved IPs. If DNS changes, re-run
+  `deploy apply`; daily work and individual start/restart refuse stale
+  bindings instead of silently reusing them. Existing native units with a
+  changed fingerprint must first be stopped explicitly. Stop/down remain
+  usable without DNS. Upgrading a pre-DNS manifest requires one explicit
+  apply.
 
 ## New setup
 
@@ -48,7 +82,7 @@ to their actual consumers. This single-tenant stack is not for public exposure.
    Embedding model preparation is explicit via `deploy apply --install`; runtime uses cached files.
 2. Copy [distributed](../deployments/harness.example.toml) or
    [single-host](../deployments/harness.single.example.toml) example to the
-   canonical path. Set actual addresses, binds, saved model profile and
+   canonical path. Set actual DNS addresses (bind overrides are optional), saved model profile and
    actual model ID. Publish only what is required. Add optional services by
    placement, or leave existing Grafana etc. untouched / declare as external.
 3. Save the same API key on gateway, routing, knowledge, and agent hosts
@@ -130,6 +164,9 @@ harness restart knowledge --allow-disruption
 
 `deploy render --host storage --output /tmp/harness-render --source .`
 generates inspectable Compose/config files without secrets or starting anything.
+DNS selectors are resolved on the rendering machine; for offline inspection
+use explicit numeric bind overrides. Only apply/start perform the required
+local-interface ownership check.
 The runtime stores its local generated files/manifest in private XDG state.
 `status` shows local native/Compose state and the whole service graph;
 `doctor` probes reachable HTTP endpoints and distinguishes unreachable,
@@ -161,12 +198,13 @@ DNS changes or forced takeover of existing native units.
 
   ```bash
   harness deploy migrate-worker \
-    --worker-address compute.example.internal --worker-bind 192.168.10.10 \
-    --server-address storage.example.internal --server-bind 192.168.10.20 \
+    --worker-address compute.example.internal \
+    --server-address storage.example.internal \
     --project old_compose_project --allow-strata-wildcard
   ```
 
-  This reads the old worker config, preserves model/embedding/agent/workspace/
+  Optional `--worker-bind` / `--server-bind` accept DNS or IPv4 overrides;
+  neither is required. This reads the old worker config, preserves model/embedding/agent/workspace/
   intelligence settings, writes a new 0600 TOML without overwriting the old
   file, and requires existing Qdrant/knowledge volumes by default. Review
   custom aliases, any existing external URLs, optional monitoring and exact

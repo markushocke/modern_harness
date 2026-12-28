@@ -147,14 +147,14 @@ def test_hostname_resolved_once_and_checked_against_private_subnet(monkeypatch):
     def resolver(host, port, family, kind):
         queries.append((host, port, family, kind))
         return [(family, kind, 6, "", ("192.168.10.5", port))] * 2
-    monkeypatch.setattr("modern_harness.worker_config.socket.getaddrinfo", resolver)
+    monkeypatch.setattr("modern_harness.network_bind.socket.getaddrinfo", resolver)
     assert not queries  # no lookup while loading TOML
     ip = cfg.resolve_bind()
     assert ip == "192.168.10.5"
     assert cfg.url_for(ip) == "http://192.168.10.5:4096"
     assert len(queries) == 1
     for addresses in (["192.168.10.5", "192.168.10.6"], ["192.168.11.5"], ["127.0.0.1"], []):
-        monkeypatch.setattr("modern_harness.worker_config.socket.getaddrinfo", lambda *args: [
+        monkeypatch.setattr("modern_harness.network_bind.socket.getaddrinfo", lambda *args: [
             (2, 1, 6, "", (ip, 4096)) for ip in addresses])
         with pytest.raises(ValueError):
             cfg.resolve_bind()

@@ -8,11 +8,11 @@ private_network = true # operator-enforced private network/firewall
 
 [hosts.compute]
 address = "compute.example.internal"
-bind = "192.168.10.10"
+# bind = "192.168.10.10" # optional; defaults to address
 
 [hosts.storage]
 address = "storage.example.internal"
-bind = "192.168.10.20"
+# bind = "192.168.10.20" # optional; defaults to address
 # source = "~/src/modern_harness"
 
 [placement]
