@@ -161,6 +161,34 @@ See [live research](docs/live-research.md).
 
 See [comparative research](docs/live-research.md#g--comparative-research-and-reusable-public-knowledge).
 
+### G6–G13 — task-driven deep research
+
+- G6: opt-in deep workflow requests HIGH reasoning on each internal model call;
+  operator-qualified aliases, independent output/model-call budgets, no silent
+  downgrade. Actual LiteLLM/Strata reasoning capability remains a target gate.
+- G7: typed dynamic multi-domain plan for fresh user tasks, using scoped public
+  evidence and existing retrieval; no fixed domain list.
+- G8: breadth-first source collection with origin diversity, exact chunks,
+  bounded round-robin follow-ups and shared session budgets.
+- G9: separate analyst and critical reviewer contexts, source-ID resolution,
+  contradiction/support handling, and conservative corroboration gate.
+- G10: explicit reviewed/incomplete domain coverage, cross-domain synthesis
+  gate, partial output on provider failure or budget exhaustion.
+- G11: task-scoped synthesis with evidence-linked recommendations, reusable
+  pending claims via the existing licensed retention and human review process.
+  Remaining: targeted per-domain retrieval from stored knowledge and durable
+  structured research reports beyond existing provenance and counters.
+- G12 (open): isolated PDF/image and visual reference ingestion, multimodal
+  evidence comparison, worker-side visual result validation.
+- G13 (open): comparative real target benchmark on multiple domains, actual
+  HIGH route verification, measured quality/latency and client timeouts.
+  Deterministic contract tests cover the new workflow. Local non-editable
+  installation: 212 passed, 4 executor-limited skips. This does not establish
+  factual reliability or performance on real tasks.
+
+See [deep research](docs/live-research.md#deep-research-g6g13).
+
+
 
 ## I — Reliability and observed quality
 

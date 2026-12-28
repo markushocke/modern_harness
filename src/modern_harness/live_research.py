@@ -18,6 +18,7 @@ from .research import MAX_BODY, PublicDocument, public_url
 from .research_analysis import compare, pick_fragment, ResearchExport
 from .research_protocol import blocked, tokens, safe_query, post_json, checked_document
 from .learning_contracts import Candidate
+from .deep_research import DeepWorkflow
 
 PLANNER_NOTICE = (
     "You are a public research planner for a local assistant. Decide whether external public knowledge "
@@ -74,6 +75,7 @@ class LiveState:
     bytes_stored: int = 0
     attempts_used: int = 0
     findings: list[Candidate] = field(default_factory=list)
+    deep_pending: dict = field(default_factory=dict)
 
     def remember(self, doc):
         size = len(doc.text.encode("utf-8"))
@@ -108,13 +110,27 @@ class LiveDiscovery:
         state.counts[event] += 1
         self.observe(event)
 
-    async def search(self, state, search, hits, fragments=None):
+    async def search(self, state, search, hits, fragments=None, *, diverse=False):
         self.count(state, "searches")
         data = await post_json(self.broker, "/search", {"query": search})
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise ValueError("Invalid broker search results")
         seen = set()
-        for item in data["results"][:10]:
+        rows = data["results"][:10]
+        if diverse:
+            # Search rank is a discovery hint, not a quality judgment.
+            # Sample different origins before additional results on one host.
+            origins = set()
+            first, rest = [], []
+            for item in rows:
+                try:
+                    host, _ = public_url(item.get("url") if isinstance(item, dict) else None)
+                except (ValueError, UnicodeError):
+                    continue
+                (rest if host in origins else first).append(item)
+                origins.add(host)
+            rows = first + rest
+        for item in rows:
             url = item.get("url") if isinstance(item, dict) else None
             try:
                 public_url(url)
@@ -148,8 +164,48 @@ class LiveDiscovery:
             if len(seen) >= self.policy.max_documents:
                 break
 
+    async def discover_deep(self, state, scope, query, candidates, turn):
+        """One owned task per turn; concurrent identical calls share its result."""
+        policy = self.policy
+        if turn in state.seen_turns:
+            pending = state.deep_pending.get(turn)
+            if pending is not None:
+                await pending.wait()
+            return state.turn_refs.get(turn, [])
+        workflow = DeepWorkflow(self, state, scope)
+        if not state.reserve(policy):
+            self.count(state, "deep_budget_exhausted")
+            return workflow.finish(failed=True, reason="Session search budget exhausted")
+        state.seen_turns.add(turn)
+        denied = blocked(query, policy, self.credentials, check_terms=False)
+        if denied or self.capacity.locked():
+            self.count(state, "denied" if denied else "busy")
+            refs = workflow.finish(failed=True, reason="Public research denied" if denied else "Research capacity occupied")
+            state.turn_refs[turn] = refs
+            return refs
+        pending = state.deep_pending[turn] = asyncio.Event()
+        failed = True
+        reason = "Research interrupted"
+        try:
+            async with self.capacity, asyncio.timeout(policy.timeout_seconds):
+                await workflow.run(query, candidates)
+                failed = False
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError,
+                httpx.HTTPError, TimeoutError, RecursionError):
+            self.count(state, "deep_stage_failures")
+            reason = "Research deadline or stage failed"
+        finally:
+            try:
+                state.turn_refs[turn] = workflow.finish(failed=failed, reason=reason)
+            finally:
+                state.deep_pending.pop(turn, None)
+                pending.set()
+        return state.turn_refs[turn]
+
     async def discover(self, state, scope, query, candidates, turn):
         policy = self.policy
+        if policy.deep:
+            return await self.discover_deep(state, scope, query, candidates, turn)
         if turn in state.seen_turns:
             return state.turn_refs.get(turn, [])
         if not state.reserve(policy):

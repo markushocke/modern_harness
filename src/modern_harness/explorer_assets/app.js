@@ -344,6 +344,14 @@ async function outcomes() {
         (live.retained_findings || 0) + " retained · " +
         ((live.analysis_failures || 0) + (live.finding_retention_failures || 0)) + " failures"));
     }
+    if (gateway && ((gateway.live_research || {}).deep_planned || (gateway.live_research || {}).deep_incomplete)) {
+      const live = gateway.live_research;
+      box.append(el("p", "Deep research: " + (live.deep_topics || 0) + " domains · " +
+        (live.deep_topic_reviewed || 0) + " model-reviewed · " +
+        ((live.deep_topic_incomplete || 0) + (live.deep_topic_unresearched || 0)) + " unresolved · " +
+        (live.deep_model_calls || 0) + " HIGH requests · " + (live.deep_syntheses || 0) + " syntheses · " +
+        (live.deep_incomplete || 0) + " incomplete runs"));
+    }
     if (item.session_memory) {
       const m = item.session_memory;
       box.append(el("p", "Local session memory: " + m.status + " · " + m.sessions + " sessions · " +

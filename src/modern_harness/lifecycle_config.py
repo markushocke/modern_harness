@@ -108,6 +108,26 @@ class ResearchAnalysis(Strict):
     max_claims: int = Field(default=3, ge=1, le=4)
 
 
+class DeepResearch(Strict):
+    # Operator-qualified aliases only. Sending "high" is not proof of backend
+    # compliance; establish capability on the actual local route before opt-in.
+    model_aliases: list[str] = Field(min_length=1, max_length=16)
+    max_topics: int = Field(default=6, ge=1, le=8)
+    max_rounds_per_topic: int = Field(default=2, ge=1, le=3)
+    max_model_calls: int = Field(default=26, ge=4, le=50)
+    max_output_tokens: int = Field(default=4096, ge=1024, le=16384)
+    max_claims_per_topic: int = Field(default=2, ge=1, le=4)
+
+    @field_validator("model_aliases")
+    @classmethod
+    def qualified_aliases(cls, values):
+        if (len(set(values)) != len(values) or any(
+                not v or len(v) > 200 or v != v.strip() or any(ord(c) < 32 for c in v)
+                for v in values)):
+            raise ValueError("Invalid qualified research model aliases")
+        return values
+
+
 class LiveResearch(Strict):
     # Explicit acknowledgement: model-generated public queries may disclose
     # private concepts despite minimization/filtering. Leave absent for strict
@@ -115,11 +135,22 @@ class LiveResearch(Strict):
     allow_model_query_disclosure: Literal[True]
     max_attempts_per_session: int = Field(default=6, ge=1, le=12)
     max_documents: int = Field(default=2, ge=1, le=3)
-    timeout_seconds: int = Field(default=45, ge=5, le=90)
+    timeout_seconds: int = Field(default=45, ge=5, le=900)
     private_terms: list[str] = Field(default_factory=list, max_length=32)
     # Optional permission to store full text, never a search restriction.
     retain: list[ResearchSource] = Field(default_factory=list, max_length=12)
     analysis: ResearchAnalysis | None = None
+    deep: DeepResearch | None = None
+
+    @model_validator(mode="after")
+    def research_limits(self):
+        if self.deep is None and self.timeout_seconds > 90:
+            raise ValueError("Long research deadlines require explicit deep research")
+        if self.deep is not None and self.analysis is not None:
+            raise ValueError("Select comparative analysis or deep research, not both")
+        if self.deep is not None and self.deep.max_topics > self.max_attempts_per_session:
+            raise ValueError("Reserve at least one search attempt per deep research topic")
+        return self
 
     @field_validator("private_terms")
     @classmethod

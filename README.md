@@ -76,7 +76,7 @@ Enable features in the same TOML as needed:
 
 - `[gateway] intelligence = true`: automatic repository context for enrolled agents.
 - `[intelligence.lifecycle] enabled = true`: managed indexing, task context, verification and candidate lessons ([lifecycle](docs/knowledge-lifecycle.md)).
-- Optional [Funes and Serena/clangd](docs/managed-intelligence-tools.md), [public research](docs/live-research.md) and [monitoring / external services](docs/deployment.md).
+- Optional [Funes and Serena/clangd](docs/managed-intelligence-tools.md), [public research and opt-in HIGH-reasoning deep research](docs/live-research.md) and [monitoring / external services](docs/deployment.md).
 
 ## Run
 

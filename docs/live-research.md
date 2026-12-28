@@ -240,3 +240,92 @@ identity, bounded follow-up, disallowed queries, malformed comparison,
 retention failure, independent review, stale invalidation and public lesson
 scope. Real provider behavior, quality of source comparison, source selection,
 latency and total model cost still require target-host measurement.
+
+## Deep research (G6–G13)
+
+Deep research is a separate **optional workflow**, not a new inference endpoint
+or a client agent. HIGH describes the requested *model reasoning effort*; the
+workflow uses it for planning, domain analysis, independent critical review
+and cross-domain synthesis. It never rewrites the client's own reasoning
+setting. Existing live search and comparative analysis remain unchanged when
+deep research is absent.
+
+After qualifying the actual local inference route, merge the following into
+the canonical TOML (replace the existing live values; remove the optional
+`.live.analysis` table, since the two workflows are alternatives):
+
+```toml
+[intelligence.lifecycle.research.live]
+allow_model_query_disclosure = true
+max_attempts_per_session = 12
+max_documents = 3
+timeout_seconds = 600
+
+[intelligence.lifecycle.research.live.deep]
+model_aliases = ["coding"]
+max_topics = 6
+max_rounds_per_topic = 2
+max_model_calls = 26
+max_output_tokens = 8192
+max_claims_per_topic = 2
+```
+
+All existing broker, consent, session-scope, egress and project-veto rules
+apply. **The alias list is an operator assertion of capability**, not detection:
+check that the configured LiteLLM route actually passes or correctly translates
+`reasoning_effort: "high"` to the local backend and that the model honors it.
+Do not declare an alias qualified merely because an HTTP request succeeds.
+There is no silent fallback to ordinary inference within deep research. An
+unqualified alias or a rejected/truncated HIGH request gives an incomplete
+research report; the original user request still proceeds. The model-call
+counter measures requested HIGH calls, not actual thinking quality; the
+optional reasoning-reported counter records positive reasoning-token usage
+when the provider exposes it.
+
+The Gateway uses the same private local model alias for all research stages:
+
+1. Plan multiple task-specific public questions (or none if not needed), using
+   scoped public references and existing approved public knowledge.
+2. Collect evidence breadth first. Each query is sanitized individually before
+   the broker receives it. Sample distinct hosts among up to ten search results;
+   fetch and read actual public document chunks, not only result snippets.
+3. Analyze each domain, then independently criticize that analysis in a fresh
+   model context with the original indexed chunks. Resolve all evidence IDs to
+   the gateway's actual source identities, not invented URLs.
+4. Deepen unresolved domains round-robin with distinct follow-up queries and
+   the same shared session search budget. A model-declared adequate domain
+   still needs claims, no unresolved gaps or conflicts, and multiple distinct
+   origins/content for every claim to pass the conservative coverage gate.
+   Multiple origins do not establish source independence or truth.
+5. Integrate domains; synthesis can identify a missing public domain and
+   initiate one additional bounded research pass, subject to the same topic,
+   attempt and model-call budgets. Produce evidence-linked cross-domain
+   recommendations, coverage and open gaps. The original task receives a bounded advisory brief and selected
+   evidence within the existing context envelope. It may still need additional
+   verification or implementation-specific research. No model judgment is
+   automatically promoted to verified or approved knowledge.
+6. On host session return, existing source-retention permission and review
+   rules control promotion to pending reusable claims. Unapproved data is
+   never promoted to trusted lessons by deep research.
+
+The session still has at most 12 search attempts and 36 retained public
+documents, with the original aggregate document-byte cap. The deep deadline
+can be at most 900 seconds; per-stage output is capped by the registered model
+output and the configured maximum, and a per-turn model-call bound applies.
+These are resource caps, not targets or guarantees of comprehensive research.
+The final client may wait for research before receiving the first answer
+byte; Gateway and MCP/CLI timeouts are bounded separately. Verify OpenCode,
+proxy and backend timeouts on the actual deployment. A deadline or missing
+evidence yields incomplete coverage, not fabricated approval. Basic failure
+behavior and client request/tool continuation semantics stay unchanged.
+
+Upgrade the trusted package and apply the existing deployment on affected
+gateway/knowledge and worker hosts. No new service, port or database is
+needed. The existing session audit and Explorer show topic/review counts,
+requested HIGH calls, synthesis count and incomplete runs. Use the existing
+`harness intelligence gateway-check` with `--live-research --idle-confirmed`
+on a real public multi-domain task to inspect the actual route and evidence;
+this is a transport/evidence injection check, not a factual-quality benchmark.
+Real model reasoning support, target-host latency and multi-task quality
+improvement remain acceptance gates. Visual and PDF research and worker-side
+visual result validation are subsequent work (G12).

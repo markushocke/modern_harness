@@ -68,12 +68,18 @@ class SourceFragment:
 
 def pick_fragment(document, query_terms):
     """Select a genuinely indexed chunk, not a synthetic excerpt location."""
-    chunk = max(chunks(document.canonical_url, document.text),
-                key=lambda f: len(tokens(f.text) & query_terms), default=None)
-    if chunk is None:
+    return pick_fragments(document, query_terms, limit=1)[0]
+
+
+def pick_fragments(document, query_terms, *, limit):
+    from heapq import nlargest
+    selected = nlargest(limit, chunks(document.canonical_url, document.text),
+                       key=lambda f: len(tokens(f.text) & query_terms))
+    if not selected:
         raise ValueError("No usable public text")
-    return SourceFragment(document, Evidence(source=chunk.source, line=chunk.line,
-                          offset=chunk.offset, digest=document.text_sha256), chunk.text)
+    return [SourceFragment(document, Evidence(source=chunk.source, line=chunk.line,
+                           offset=chunk.offset, digest=document.text_sha256), chunk.text)
+            for chunk in selected]
 
 
 def binds_to_document(evidence, document):
@@ -99,8 +105,13 @@ async def compare(model_http, model, search, fragments, policy, credentials):
     plan = AnalysisPlan.model_validate_json(content)
     if len(plan.claims) > policy.analysis.max_claims:
         raise ValueError("Too many comparative claims")
+    return bind_claims(plan.claims, sources, model, policy, credentials), plan.followup_query
+
+
+def bind_claims(claims, sources, model, policy, credentials):
+    """Translate model source IDs into gateway-owned evidence identities."""
     findings = []
-    for claim in plan.claims:
+    for claim in claims:
         if blocked(claim.claim, policy, credentials):
             raise ValueError("Potential private information in claim")
         # No model-created provenance. Evidence must resolve to this exact operation.
@@ -112,7 +123,7 @@ async def compare(model_http, model, search, fragments, policy, credentials):
                 evidence.append(sources[key].evidence.model_copy(update={"relation": relation}))
         findings.append(Candidate(repository_id=PUBLIC_RESEARCH_ID, kind="fact", claim=claim.claim,
                                   model=model, evidence=evidence))
-    return findings, plan.followup_query
+    return findings
 
 
 class ResearchExport(BaseModel):

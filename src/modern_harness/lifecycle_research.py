@@ -170,7 +170,8 @@ def collect_live_documents(http, session_url, admin, token, policy):
     export = ResearchExport.model_validate_json(raw)
     if (len(export.documents) > policy.max_attempts_per_session * policy.max_documents
             or len(export.findings) > (policy.analysis.max_claims * policy.max_attempts_per_session
-                                      if policy.analysis else 0)):
+                                      if policy.analysis else policy.deep.max_claims_per_topic * policy.max_attempts_per_session
+                                      if policy.deep else 0)):
         raise ValueError("Invalid live research export budget")
     return export
 

@@ -44,6 +44,18 @@ output = 8192
 # [intelligence.lifecycle.research.live.analysis]
 # max_rounds = 2
 # max_claims = 3
+# Deep research alternative (remove the .analysis table if enabled):
+# Merge these values INTO the .live table above:
+# max_attempts_per_session = 12
+# max_documents = 3
+# timeout_seconds = 600
+# [intelligence.lifecycle.research.live.deep]
+# model_aliases = ["coding"] # only after qualifying actual HIGH reasoning on this route
+# max_topics = 6
+# max_rounds_per_topic = 2
+# max_model_calls = 26
+# max_output_tokens = 8192
+# max_claims_per_topic = 2
 # See docs/live-research.md for storage permissions, privacy and setup.
 
 

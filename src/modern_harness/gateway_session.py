@@ -126,7 +126,9 @@ def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transpo
         raise ValueError("Use a nonempty query of at most 4000 characters")
     load_key("HARNESS_API_KEY")
     with model_session(cfg, selection, cache, transport=transport, live_probe=live_research) as token:
-        with httpx.Client(timeout=180, trust_env=False, follow_redirects=False, transport=transport) as http:
+        live = selected_live_policy(cfg.intelligence.lifecycle, selection) if live_research else None
+        timeout = max(180, (live.timeout_seconds + 120) if live and live.deep else 180)
+        with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False, transport=transport) as http:
             response = http.post(cfg.server.gateway + "/chat/completions",
                                  headers={"Authorization": "Bearer " + token},
                                  json={"model": cfg.server.model,

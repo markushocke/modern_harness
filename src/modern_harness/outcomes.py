@@ -50,7 +50,12 @@ class GatewayAudit(Strict):
     live_research: dict[Literal["planned", "no_gap", "searches", "documents", "denied", "failed",
                                 "fetch_failures", "busy", "retained", "retention_failures", "tool_requests", "tool_results", "empty_result",
                                 "analysis_attempts", "analysis_failures", "followup_searches", "findings",
-                                "single_source", "multiple_origins", "conflicted", "retained_findings", "finding_retention_failures"], int] = Field(default_factory=dict)
+                                "single_source", "multiple_origins", "conflicted", "retained_findings", "finding_retention_failures",
+                                "deep_model_calls", "deep_reasoning_reported", "deep_planned", "deep_topics", "deep_critic_reviews", "deep_syntheses",
+                                "deep_unqualified_model", "deep_no_gap", "deep_stage_failures", "deep_budget_exhausted",
+                                "deep_reviewed", "deep_incomplete", "deep_topic_reviewed", "deep_topic_incomplete",
+                                "deep_topic_unresearched", "deep_finding_single_source", "deep_finding_multiple_origins",
+                                "deep_finding_conflicted", "deep_followup_searches", "deep_followup_topics"], int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def counts(self):

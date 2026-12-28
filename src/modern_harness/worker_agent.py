@@ -18,7 +18,7 @@ from .worker_config import default_config
 from .worker_services import executable, state_dir
 
 
-def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=(), graph_enabled=False, navigation_enabled=False, live_gateway=None):
+def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=(), graph_enabled=False, navigation_enabled=False, live_gateway=None, live_timeout=100):
     result = {"type": "local", "command": [sys.executable, "-I", "-m", "modern_harness.cli", "mcp"],
             "cwd": ".", "protocol": "legacy", "codemode": False, "pool": False,
             "environment": {"HARNESS_URL": server_url, "HARNESS_API_KEY": "{env:HARNESS_API_KEY}",
@@ -32,6 +32,7 @@ def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0
     if live_gateway:
         result["environment"].update(HARNESS_LIVE_RESEARCH_ENABLED="1",
                                      HARNESS_GATEWAY_URL=live_gateway,
+                                     HARNESS_LIVE_RESEARCH_TIMEOUT=str(live_timeout),
                                      HARNESS_MODEL_KEY="{env:HARNESS_MODEL_KEY}")
     if checkpoint:
         result["environment"]["HARNESS_CHECKPOINT_ID"] = "{env:HARNESS_CHECKPOINT_ID}"
@@ -77,7 +78,8 @@ def merged_config(base, cfg, session=None, *, checkpoint=False, live_check=False
                                            cfg.intelligence.public_research, checkpoint, life.learn_on_exit, topic_ids,
                                            graph_enabled=cfg.intelligence.code_graph,
                                            navigation_enabled=cfg.intelligence.semantic_navigation is not None,
-                                           live_gateway=cfg.server.gateway if ((checkpoint or live_check) and life.enabled and life.research and life.research.live) else None)
+                                           live_gateway=cfg.server.gateway if ((checkpoint or live_check) and life.enabled and life.research and life.research.live) else None,
+                                           live_timeout=max(100, life.research.live.timeout_seconds + 10) if life.research and life.research.live else 100)
     from .intelligence import MCP_NAME, navigation_config
     servers.pop(MCP_NAME, None)
     if cfg.intelligence.semantic_navigation is not None:
@@ -383,6 +385,9 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                 env["HARNESS_LIVE_RESEARCH_ENABLED"] = "1"
         if check_live:
             env["HARNESS_LIVE_RESEARCH_ENABLED"] = "1"
+        research = cfg.intelligence.lifecycle.research
+        if env.get("HARNESS_LIVE_RESEARCH_ENABLED") == "1" and research and research.live:
+            env["HARNESS_LIVE_RESEARCH_TIMEOUT"] = str(max(100, research.live.timeout_seconds + 10))
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
         from .session_memory import scope_canary

@@ -196,13 +196,13 @@ class WorkerKnowledge:
         return self.repository(repository)["repository_id"]
 
 
-def live_web_question(gateway, token, question, *, transport=None):
+def live_web_question(gateway, token, question, *, transport=None, timeout_seconds=100):
     if (not gateway.endswith("/v1") or not re.fullmatch(r"mh-session-[a-zA-Z0-9_-]{43}", token or "")
             or not isinstance(question, str) or not 1 <= len(question.strip()) <= 1000):
         raise ValueError("Managed live research session and short public question required")
     # Use the same nono-mediated route as inference. Never access the broker
     # directly, never pass the ordinary knowledge key or a privileged key.
-    with httpx.Client(timeout=100, follow_redirects=False, transport=transport,
+    with httpx.Client(timeout=max(100, min(910, timeout_seconds)), follow_redirects=False, transport=transport,
                       headers={"Authorization": "Bearer " + token}) as http:
         with http.stream("POST", gateway.removesuffix("/v1") + "/internal/intelligence/session/live-research",
                          json={"question": question.strip()}) as response:
@@ -396,7 +396,8 @@ def run() -> None:
     live_web = None
     if os.getenv("HARNESS_LIVE_RESEARCH_ENABLED") == "1":
         gateway, token = os.environ["HARNESS_GATEWAY_URL"], os.environ["HARNESS_MODEL_KEY"]
-        live_web = lambda question: live_web_question(gateway, token, question)
+        timeout = int(os.getenv("HARNESS_LIVE_RESEARCH_TIMEOUT", "100"))
+        live_web = lambda question: live_web_question(gateway, token, question, timeout_seconds=timeout)
     build_mcp(worker, task_context=os.getenv("HARNESS_TASK_CONTEXT") == "1",
               learning=os.getenv("HARNESS_LEARNING") == "1",
               public_research=os.getenv("HARNESS_PUBLIC_RESEARCH") == "1", checkpoint=checkpoint, topic_queue=topic_queue, topic_ids=topic_ids, live_web=live_web).run(transport="stdio")
