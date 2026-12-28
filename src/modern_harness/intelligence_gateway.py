@@ -77,7 +77,9 @@ class Session:
                             lesson_references=tuple(LessonRef(repository_id=rid, lesson_id=i)
                                                     for rid, i in sorted(self.lessons)),
                             lesson_references_truncated=self.lessons_truncated,
-                            live_research=self.live.audit(), live_references=tuple(self.live_references.values()))
+                            live_research=self.live.audit(), live_references=tuple(self.live_references.values()),
+                            deep_reports=tuple(self.live.deep_reports),
+                            deep_reports_truncated=self.live.deep_reports_truncated)
 
 
 
@@ -224,6 +226,9 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             raise RuntimeError("Live research requires a trusted broker and independent research key")
         live_policy = LiveResearch.model_validate(live_policy)
     allowed_models = frozenset(m.strip() for m in models.split(",") if m.strip())
+    if (live_policy and live_policy.deep and live_policy.deep.visual
+            and live_policy.deep.visual.model_alias not in allowed_models):
+        raise RuntimeError("Visual research requires an explicitly allowed local vision model")
     sessions = {}
     registry = CollectorRegistry()
     decisions = Counter("harness_gateway_context", "Context decisions without prompt or repository labels", ["outcome"], registry=registry)
@@ -253,7 +258,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                             "Accept-Encoding": "identity"}, trust_env=False, follow_redirects=False,
                         timeout=httpx.Timeout(live_policy.timeout_seconds, connect=5), transport=research_transport))
                     app.state.discovery = LiveDiscovery(live_policy, model_http, broker,
-                        credentials=(key, admin_key, research_key), observe=lambda event: research_events.labels(event).inc())
+                        knowledge_http=knowledge_http, credentials=(key, admin_key, research_key), observe=lambda event: research_events.labels(event).inc())
                 yield
         sessions.clear()
 

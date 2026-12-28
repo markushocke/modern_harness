@@ -174,17 +174,21 @@ See [comparative research](docs/live-research.md#g--comparative-research-and-reu
   contradiction/support handling, and conservative corroboration gate.
 - G10: explicit reviewed/incomplete domain coverage, cross-domain synthesis
   gate, partial output on provider failure or budget exhaustion.
-- G11: task-scoped synthesis with evidence-linked recommendations, reusable
-  pending claims via the existing licensed retention and human review process.
-  Remaining: targeted per-domain retrieval from stored knowledge and durable
-  structured research reports beyond existing provenance and counters.
-- G12 (open): isolated PDF/image and visual reference ingestion, multimodal
-  evidence comparison, worker-side visual result validation.
-- G13 (open): comparative real target benchmark on multiple domains, actual
-  HIGH route verification, measured quality/latency and client timeouts.
-  Deterministic contract tests cover the new workflow. Local non-editable
-  installation: 212 passed, 4 executor-limited skips. This does not establish
-  factual reliability or performance on real tasks.
+- G11: per-domain public indexed retrieval before web discovery, exact reused
+  source identities, revalidation at candidate persistence, evidence-linked
+  synthesis and opt-in durable advisory research reports in the existing
+  outcome store/Explorer. No automatic promotion to approved knowledge.
+- G12 (partial): opt-in bounded PDF extraction and vision-reference retrieval/
+  comparison through the existing broker. Media decoder subprocess resource
+  limits and image normalization; explicit qualified local vision model.
+  Remaining: rendered artifact/worker-side visual result validation and target
+  deployment acceptance. No OCR or video ingestion.
+- G13 (partial): paired real-route benchmark command and three public task
+  cases/rubrics, fresh scoped sessions and identical requested HIGH settings.
+  Remaining: run on actual target, verify HIGH/vision support, inspect source
+  quality and grade answers, measure end-to-end execution and client deadlines.
+  Deterministic contract tests do not establish factual quality or real model
+  performance.
 
 See [deep research](docs/live-research.md#deep-research-g6g13).
 

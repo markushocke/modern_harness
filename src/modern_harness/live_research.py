@@ -15,7 +15,8 @@ import httpx
 
 from .contracts import PUBLIC_RESEARCH_ID
 from .research import MAX_BODY, PublicDocument, public_url
-from .research_analysis import compare, pick_fragment, ResearchExport
+from .research_analysis import compare, pick_fragment, ResearchExport, SourceFragment
+from .research_knowledge import IndexedFragment
 from .research_protocol import blocked, tokens, safe_query, post_json, checked_document
 from .learning_contracts import Candidate
 from .deep_research import DeepWorkflow
@@ -76,6 +77,9 @@ class LiveState:
     attempts_used: int = 0
     findings: list[Candidate] = field(default_factory=list)
     deep_pending: dict = field(default_factory=dict)
+    indexed_evidence: dict = field(default_factory=dict)
+    deep_reports: list = field(default_factory=list)
+    deep_reports_truncated: bool = False
 
     def remember(self, doc):
         size = len(doc.text.encode("utf-8"))
@@ -90,17 +94,19 @@ class LiveState:
         return True
 
     def export(self):
-        return ResearchExport(documents=list(self.documents.values()), findings=self.findings)
+        return ResearchExport(documents=list(self.documents.values()), findings=self.findings,
+                              indexed_evidence=list(self.indexed_evidence.values()))
 
     def audit(self):
         return dict(self.counts)
 
 
 class LiveDiscovery:
-    def __init__(self, policy, model_http, broker_http, *, credentials=(), observe=lambda event: None):
+    def __init__(self, policy, model_http, broker_http, *, knowledge_http=None, credentials=(), observe=lambda event: None):
         self.policy = policy
         self.model = model_http
         self.broker = broker_http
+        self.knowledge = knowledge_http
         self.credentials = credentials
         self.observe = observe
         # Per gateway process, no waiting queue behind lengthy research.
@@ -142,8 +148,15 @@ class LiveDiscovery:
             try:
                 doc = state.documents.get(url)
                 if doc is None:
+                    body = {"url": url}
+                    if diverse and self.policy.deep and self.policy.deep.pdf_documents:
+                        body["allow_pdf"] = True
                     doc = checked_document(PublicDocument.model_validate(
-                        await post_json(self.broker, "/fetch", {"url": url})), url)
+                        await post_json(self.broker, "/fetch", body)), url)
+                    if doc.content_type == "application/pdf":
+                        if not body.get("allow_pdf"):
+                            raise ValueError("PDF research is not enabled")
+                        self.count(state, "deep_pdf_documents")
                     state.remember(doc)
                     self.count(state, "documents")
                 if fragments is None:
@@ -153,7 +166,14 @@ class LiveDiscovery:
                     # exported (session memory bound or conflicting redirect).
                     saved = state.documents.get(doc.canonical_url)
                     if saved is not None and saved.text_sha256 == doc.text_sha256:
-                        if not any(f.evidence.source == doc.canonical_url for f in fragments):
+                        if not any(isinstance(f, SourceFragment) and f.evidence.source == doc.canonical_url for f in fragments):
+                            # A new fetched snapshot replaces indexed excerpts
+                            # from the same URL within this topic. Never count
+                            # old and new revisions as independent corroboration.
+                            fragments[:] = [f for f in fragments if not (
+                                isinstance(f, IndexedFragment) and f.evidence.source == doc.canonical_url)]
+                            hits[:] = [h for h in hits if not (
+                                h.get("kind") == "public_reference" and h.get("source") == doc.canonical_url)]
                             fragment = pick_fragment(saved, tokens(search))
                             fragments.append(fragment)
                             hits.append(fragment.reference())

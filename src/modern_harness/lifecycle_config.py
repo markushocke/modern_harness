@@ -108,6 +108,13 @@ class ResearchAnalysis(Strict):
     max_claims: int = Field(default=3, ge=1, le=4)
 
 
+class VisualResearch(Strict):
+    # Explicitly qualified local vision route; no automatic cloud fallback.
+    model_alias: str = Field(min_length=1, max_length=200)
+    max_topics: int = Field(default=2, ge=1, le=4)
+    max_images_per_topic: int = Field(default=2, ge=1, le=3)
+
+
 class DeepResearch(Strict):
     # Operator-qualified aliases only. Sending "high" is not proof of backend
     # compliance; establish capability on the actual local route before opt-in.
@@ -117,6 +124,13 @@ class DeepResearch(Strict):
     max_model_calls: int = Field(default=26, ge=4, le=50)
     max_output_tokens: int = Field(default=4096, ge=1024, le=16384)
     max_claims_per_topic: int = Field(default=2, ge=1, le=4)
+    # Re-check public indexed chunks before spending Internet search attempts.
+    reuse_indexed: bool = True
+    pdf_documents: bool = False
+    visual: VisualResearch | None = None
+    # Public model-derived labels/gaps/criteria may still reveal task details.
+    # Durable outcome report storage requires a separate explicit opt-in.
+    record_reports: bool = False
 
     @field_validator("model_aliases")
     @classmethod

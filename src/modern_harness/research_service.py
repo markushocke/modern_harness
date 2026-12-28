@@ -6,7 +6,7 @@ from fastapi import FastAPI, Header, HTTPException, Depends
 from pydantic import BaseModel, ConfigDict, Field
 import httpx
 
-from .research import fetch_public, search_public
+from .research import fetch_public, fetch_public_image, search_public
 
 app = FastAPI(title="Modern Harness Public Research")
 
@@ -19,6 +19,7 @@ class SearchRequest(BaseModel):
 class FetchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     url: str = Field(min_length=1, max_length=2048)
+    allow_pdf: bool = False
 
 
 def authorize(authorization: str = Header(default="")):
@@ -45,7 +46,23 @@ def search(body: SearchRequest):
 @app.post("/fetch", dependencies=[Depends(authorize)])
 def fetch(body: FetchRequest):
     try:
-        return fetch_public(body.url)
+        return fetch_public(body.url, allow_pdf=True) if body.allow_pdf else fetch_public(body.url)
     except (ValueError, OSError, http.client.HTTPException):
         raise HTTPException(400, "Public fetch unavailable or denied") from None
 
+
+
+@app.post("/search-images", dependencies=[Depends(authorize)])
+def search_images(body: SearchRequest):
+    try:
+        return search_public(os.environ["SEARXNG_URL"], body.query, images=True)
+    except (ValueError, KeyError, OSError, httpx.HTTPError):
+        raise HTTPException(400, "Public image search unavailable or denied") from None
+
+
+@app.post("/fetch-image", dependencies=[Depends(authorize)])
+def fetch_image(body: FetchRequest):
+    try:
+        return fetch_public_image(body.url)
+    except (ValueError, OSError, http.client.HTTPException):
+        raise HTTPException(400, "Public image fetch unavailable or denied") from None

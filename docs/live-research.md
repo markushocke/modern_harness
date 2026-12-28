@@ -268,6 +268,17 @@ max_rounds_per_topic = 2
 max_model_calls = 26
 max_output_tokens = 8192
 max_claims_per_topic = 2
+reuse_indexed = true
+# Opt-in: persist structured advisory domain reports with task outcomes.
+record_reports = false
+# Opt-in: extract bounded text from public PDFs.
+pdf_documents = false
+
+# Optional; enable only with a verified local multimodal HIGH route.
+# [intelligence.lifecycle.research.live.deep.visual]
+# model_alias = "local-vision"
+# max_topics = 2
+# max_images_per_topic = 2
 ```
 
 All existing broker, consent, session-scope, egress and project-veto rules
@@ -282,11 +293,15 @@ counter measures requested HIGH calls, not actual thinking quality; the
 optional reasoning-reported counter records positive reasoning-token usage
 when the provider exposes it.
 
-The Gateway uses the same private local model alias for all research stages:
+The Gateway uses the same private local text model alias for textual research stages:
 
 1. Plan multiple task-specific public questions (or none if not needed), using
    scoped public references and existing approved public knowledge.
-2. Collect evidence breadth first. Each query is sanitized individually before
+2. Retrieve already indexed, licensed public fragments separately for each
+   planned domain. Existing chunks must pass the same analyst/critic gate;
+   search the web only when evidence is inadequate. A new snapshot replaces
+   stale chunks of the same source within the topic. Collect evidence breadth
+   first. Each query is sanitized individually before
    the broker receives it. Sample distinct hosts among up to ten search results;
    fetch and read actual public document chunks, not only result snippets.
 3. Analyze each domain, then independently criticize that analysis in a fresh
@@ -306,7 +321,14 @@ The Gateway uses the same private local model alias for all research stages:
    automatically promoted to verified or approved knowledge.
 6. On host session return, existing source-retention permission and review
    rules control promotion to pending reusable claims. Unapproved data is
-   never promoted to trusted lessons by deep research.
+   never promoted to trusted lessons by deep research. Reused evidence identities
+   (source, digest, line and offset) must still resolve against the active
+   Knowledge generation and current retention policy before storing candidates.
+   Reports are separate from Knowledge and opt-in: the existing outcome audit
+   stores domain status, gaps, finding IDs and evidence identities, advisory
+   criteria and timing/counts, not raw task text, queries, source excerpts,
+   images or model transcripts. Domain labels/criteria can still contain task
+   details; enable report recording only if acceptable.
 
 The session still has at most 12 search attempts and 36 retained public
 documents, with the original aggregate document-byte cap. The deep deadline
@@ -327,5 +349,49 @@ requested HIGH calls, synthesis count and incomplete runs. Use the existing
 on a real public multi-domain task to inspect the actual route and evidence;
 this is a transport/evidence injection check, not a factual-quality benchmark.
 Real model reasoning support, target-host latency and multi-task quality
-improvement remain acceptance gates. Visual and PDF research and worker-side
-visual result validation are subsequent work (G12).
+improvement remain acceptance gates.
+
+### Public media (G12)
+
+With `pdf_documents = true`, deep discovery can read public PDF text (4 MiB
+input, up to 40 pages and 80,000 extracted characters, explicit page markers).
+There is no OCR. Existing HTML/plain-text support remains unchanged. Images
+are optional and require the separate `deep.visual` configuration, an alias
+allowed by the gateway and a verified local vision/HIGH route. The planner
+can propose sanitized image queries for relevant domains, subject to the
+same shared search and model-call budget. The broker retrieves only URLs
+returned from image search, applies the same public HTTPS/DNS/redirect policy,
+and normalizes images to metadata-free JPEG (4 MiB input, 12 million pixels,
+one frame, at most 1024 px per side and 512 KiB output). A fixed isolated
+Python subprocess with resource/time limits extracts/normalizes media without
+passing broker secrets. This is defense in depth, not a separate OS sandbox.
+Use the isolated broker deployment; do not run it with access to private files.
+The local vision model receives only inline image data and the public domain
+question, not remote fetch URLs or private checkout data. Its observations and
+limitations are transient, labeled advisory, and not passed to learning
+as textual evidence. Visual comparisons are not measurements or proof.
+An unavailable vision route or missing requested comparison is incomplete.
+Image search engine availability and backend image/context tokenization
+require target testing. Worker-side screenshot/render comparison and OCR/video
+are still open.
+
+### Paired target benchmark (G13)
+
+After configuring deep research on the target and confirming it is idle:
+
+```sh
+harness intelligence benchmark-research --workspace modern_platform \
+  --cases config/deep-research-benchmark.json --repetitions 1 \
+  --max-tokens 4096 --idle-confirmed --live-research
+```
+
+Only submit public tasks. Fresh scoped sessions, identical requested HIGH
+setting, model alias, task and output budget; alternate baseline/deep order.
+The baseline retains ordinary scoped context lookup but disables live research.
+No source retention, agent tools or workspace edits. The command records timing,
+actual research counters and final answer texts in a host-local mode-0600
+report; scores are intentionally blank and require human source/quality checks
+against the case-specific rubric. Do not equate transport success, multiple
+origins, or reviewer agreement with factual correctness. This evaluates text
+answers/designs, not completed or rendered artifacts. Final model HIGH support,
+actual latency and quality gates on Strata remain to be measured.

@@ -60,6 +60,10 @@ class SourceFragment:
     evidence: Evidence
     text: str
 
+    @property
+    def truncated(self):
+        return self.document.truncated
+
     def reference(self):
         return {"kind": "live_public_reference", "repository_id": PUBLIC_RESEARCH_ID,
                 **self.evidence.model_dump(exclude_none=True),
@@ -131,16 +135,34 @@ class ResearchExport(BaseModel):
     model_config = ConfigDict(extra="forbid")
     documents: list[PublicDocument] = Field(max_length=36)
     findings: list[Candidate] = Field(default_factory=list, max_length=48)
+    # Exact current Knowledge identities observed in a public-scope lookup.
+    # The host's candidate endpoint independently rechecks these against the
+    # current collection before persistence. No stored source is re-imported.
+    indexed_evidence: list[Evidence] = Field(default_factory=list, max_length=288)
 
     @model_validator(mode="after")
     def bound(self):
         docs = {d.canonical_url: d for d in self.documents}
         if len(docs) != len(self.documents) or sum(len(d.text.encode()) for d in self.documents) > MAX_BODY:
             raise ValueError("Invalid public document export")
+        from urllib.parse import urlsplit
+        from .research import public_url
+        indexed = {e.identity() for e in self.indexed_evidence}
+        if len(indexed) != len(self.indexed_evidence):
+            raise ValueError("Duplicate indexed research identity")
+        for e in self.indexed_evidence:
+            public_url(e.source)
+            if e.relation is not None or urlsplit(e.source).query:
+                raise ValueError("Invalid indexed research identity")
+        used = set()
         for finding in self.findings:
             if finding.repository_id != PUBLIC_RESEARCH_ID or finding.assessment() is None:
                 raise ValueError("Invalid exported public assessment")
             for e in finding.evidence:
-                if e.source not in docs or not binds_to_document(e, docs[e.source]):
+                if e.identity() in indexed:
+                    used.add(e.identity())
+                elif e.source not in docs or not binds_to_document(e, docs[e.source]):
                     raise ValueError("Assessment does not bind to exported fragments")
+        if used != indexed:
+            raise ValueError("Unreferenced indexed research identity")
         return self

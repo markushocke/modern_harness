@@ -10,6 +10,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .contracts import PUBLIC_RESEARCH_ID
+from .research_reports import DeepResearchReport
 
 
 
@@ -47,6 +48,8 @@ class GatewayAudit(Strict):
     lesson_references_truncated: bool = False
     public_candidates: tuple[int, ...] = Field(default=(), max_length=48)
     live_references: tuple[LiveReference, ...] = Field(default=(), max_length=36)
+    deep_reports: tuple[DeepResearchReport, ...] = Field(default=(), max_length=8)
+    deep_reports_truncated: bool = False
     live_research: dict[Literal["planned", "no_gap", "searches", "documents", "denied", "failed",
                                 "fetch_failures", "busy", "retained", "retention_failures", "tool_requests", "tool_results", "empty_result",
                                 "analysis_attempts", "analysis_failures", "followup_searches", "findings",
@@ -55,7 +58,12 @@ class GatewayAudit(Strict):
                                 "deep_unqualified_model", "deep_no_gap", "deep_stage_failures", "deep_budget_exhausted",
                                 "deep_reviewed", "deep_incomplete", "deep_topic_reviewed", "deep_topic_incomplete",
                                 "deep_topic_unresearched", "deep_finding_single_source", "deep_finding_multiple_origins",
-                                "deep_finding_conflicted", "deep_followup_searches", "deep_followup_topics"], int] = Field(default_factory=dict)
+                                "deep_finding_conflicted", "deep_followup_searches", "deep_followup_topics",
+                                "deep_indexed_queries", "deep_indexed_fragments", "deep_indexed_reviewed",
+                                "deep_indexed_failures", "deep_report_failures", "deep_pdf_documents",
+                                "deep_visual_searches", "deep_visual_images", "deep_visual_calls",
+                                "deep_visual_compared", "deep_visual_incomplete", "deep_visual_fetch_failures",
+                                "deep_visual_failures"], int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def counts(self):
@@ -65,6 +73,8 @@ class GatewayAudit(Strict):
             raise ValueError("Invalid public candidate identifiers")
         if len({(x.source, x.digest) for x in self.live_references}) != len(self.live_references):
             raise ValueError("Duplicate live references")
+        if len({x.id for x in self.deep_reports}) != len(self.deep_reports):
+            raise ValueError("Duplicate research report")
         if len(set((x.repository_id, x.lesson_id) for x in self.lesson_references)) != len(self.lesson_references):
             raise ValueError("Duplicate lesson references")
         return self

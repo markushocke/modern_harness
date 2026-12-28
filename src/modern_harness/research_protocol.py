@@ -4,7 +4,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .research import MAX_BODY, public_query, public_url
+from .research import DOCUMENT_TYPES, MAX_BODY, public_query, public_url
 
 # Defense in depth, not a proof of non-disclosure.
 _SECRET = re.compile(r"(?i)(?:api[_ -]?key|password|passwd|secret|access[_ -]?token|authorization|credential)\s*[:=]|"
@@ -48,7 +48,7 @@ def checked_document(doc, expected=None):
         if urlsplit(url).query:
             raise ValueError("Dynamic public reference must not carry a query string")
     if (expected is not None and doc.requested_url != expected or
-            doc.retrieved_at.utcoffset() is None or doc.content_type not in ("text/html", "text/plain") or
+            doc.retrieved_at.utcoffset() is None or doc.content_type not in DOCUMENT_TYPES or
             hashlib.sha256(doc.text.encode()).hexdigest() != doc.text_sha256):
         raise ValueError("Invalid public document provenance")
     return doc

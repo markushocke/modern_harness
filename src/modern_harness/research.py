@@ -2,6 +2,10 @@
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 import hashlib
+import base64
+import subprocess
+import sys
+import tempfile
 import http.client
 import ipaddress
 import json
@@ -12,10 +16,14 @@ import time
 from urllib.parse import urlsplit, urljoin, parse_qsl
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MAX_BODY = 1024 * 1024
 MAX_TEXT = 80_000
+MAX_MEDIA = 4 * MAX_BODY
+MAX_IMAGE = 512 * 1024
+DOCUMENT_TYPES = ("text/html", "text/plain", "application/pdf")
+IMAGE_TYPES = ("image/jpeg", "image/png", "image/webp")
 
 
 def public_url(url):
@@ -113,11 +121,12 @@ class PublicDocument(BaseModel):
     truncated: bool = False
 
 
-def fetch_public(url, *, resolver=socket.getaddrinfo, connection=PinnedHTTPS):
-    requested = url
+def _fetch_bytes(url, permitted, *, resolver, connection, query_allowed=True):
     deadline = time.monotonic() + 30
     for _ in range(5):
         host, target = public_url(url)
+        if not query_allowed and urlsplit(url).query:
+            raise ValueError("Media URL query parameters are not accepted")
         address = resolve_public(host, resolver)
         left = deadline - time.monotonic()
         if left <= 0:
@@ -125,7 +134,7 @@ def fetch_public(url, *, resolver=socket.getaddrinfo, connection=PinnedHTTPS):
         conn = connection(host, address, min(5, left))
         try:
             conn.request("GET", target, headers={"Host": host, "Connection": "close",
-                         "User-Agent": "ModernHarnessPublicResearch/1", "Accept": "text/html,text/plain",
+                         "User-Agent": "ModernHarnessPublicResearch/1", "Accept": ",".join(permitted),
                          "Accept-Encoding": "identity"})
             response = conn.getresponse()
             if response.status in (301, 302, 303, 307, 308):
@@ -138,39 +147,105 @@ def fetch_public(url, *, resolver=socket.getaddrinfo, connection=PinnedHTTPS):
             if response.status != 200:
                 raise ValueError("Public page did not return HTTP 200")
             content_type = response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
-            if content_type not in ("text/html", "text/plain"):
+            if content_type not in permitted:
                 raise ValueError("Public content type not approved")
             if response.getheader("Content-Encoding", "identity").lower() != "identity":
                 raise ValueError("Compressed research response refused")
+            maximum = MAX_BODY if content_type in ("text/html", "text/plain") else MAX_MEDIA
             length = response.getheader("Content-Length")
-            if length and (not length.isdigit() or int(length) > MAX_BODY):
+            if length and (not length.isdigit() or int(length) > maximum):
                 raise ValueError("Public response exceeds byte limit")
             raw = bytearray()
             while True:
                 if time.monotonic() > deadline:
                     raise TimeoutError("Research time budget exhausted")
-                part = response.read1(min(16384, MAX_BODY + 1 - len(raw)))
+                part = response.read1(min(16384, maximum + 1 - len(raw)))
                 if not part:
                     break
                 raw.extend(part)
-                if len(raw) > MAX_BODY:
+                if len(raw) > maximum:
                     raise ValueError("Public response exceeds byte limit")
-            text = bytes(raw).decode("utf-8", errors="replace")
-            if content_type == "text/html":
-                parser = TextHTML()
-                parser.feed(text)
-                text = "".join(parser.parts)
-            text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
-            if not text:
-                raise ValueError("Public response has no extractable text")
-            truncated = len(text) > MAX_TEXT
-            text = text[:MAX_TEXT]
-            return PublicDocument(requested_url=requested, canonical_url=url, retrieved_at=datetime.now(timezone.utc),
-                content_type=content_type, raw_sha256=hashlib.sha256(raw).hexdigest(),
-                text_sha256=hashlib.sha256(text.encode()).hexdigest(), text=text, truncated=truncated)
+            return url, content_type, bytes(raw)
         finally:
             conn.close()
     raise ValueError("Too many public redirects")
+
+
+def decode_media(raw, content_type):
+    """Run only the installed, fixed decoder with no broker credentials passed."""
+    if content_type not in ("application/pdf", *IMAGE_TYPES) or not 1 <= len(raw) <= MAX_MEDIA:
+        raise ValueError("Invalid media decoding request")
+    with tempfile.TemporaryDirectory(prefix="mh-public-media-") as work:
+        try:
+            result = subprocess.run([sys.executable, "-I", "-m", "modern_harness.media_extract", content_type],
+                input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True,
+                timeout=12, cwd=work, env={"LANG": "C.UTF-8"})
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError("Public media decoder refused or exceeded its limits") from exc
+    if len(result.stdout) > MAX_BODY:
+        raise ValueError("Media decoder output exceeded byte budget")
+    return json.loads(result.stdout)
+
+
+def fetch_public(url, *, resolver=socket.getaddrinfo, connection=PinnedHTTPS, allow_pdf=False):
+    requested = url
+    permitted = DOCUMENT_TYPES if allow_pdf else DOCUMENT_TYPES[:2]
+    canonical, content_type, raw = _fetch_bytes(url, permitted, resolver=resolver, connection=connection)
+    if content_type == "application/pdf":
+        extracted = decode_media(raw, content_type)
+        text, truncated = extracted["text"], extracted["truncated"]
+        if not isinstance(text, str) or type(truncated) is not bool or not 1 <= len(text) <= MAX_TEXT:
+            raise ValueError("Invalid extracted PDF")
+    else:
+        text = raw.decode("utf-8", errors="replace")
+        if content_type == "text/html":
+            parser = TextHTML()
+            parser.feed(text)
+            text = "".join(parser.parts)
+        text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+        if not text:
+            raise ValueError("Public response has no extractable text")
+        truncated = len(text) > MAX_TEXT
+        text = text[:MAX_TEXT]
+    return PublicDocument(requested_url=requested, canonical_url=canonical, retrieved_at=datetime.now(timezone.utc),
+        content_type=content_type, raw_sha256=hashlib.sha256(raw).hexdigest(),
+        text_sha256=hashlib.sha256(text.encode()).hexdigest(), text=text, truncated=truncated)
+
+
+class PublicImage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    requested_url: str = Field(max_length=2048)
+    canonical_url: str = Field(max_length=2048)
+    retrieved_at: datetime
+    content_type: str = Field(max_length=80)
+    raw_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    image_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    width: int = Field(ge=1, le=1024)
+    height: int = Field(ge=1, le=1024)
+    data: str = Field(min_length=4, max_length=4*((MAX_IMAGE+2)//3))
+
+    @model_validator(mode="after")
+    def checked(self):
+        for url in (self.requested_url, self.canonical_url):
+            public_url(url)
+            if urlsplit(url).query:
+                raise ValueError("Image URL query parameters are not accepted")
+        decoded = base64.b64decode(self.data, validate=True)
+        if (self.content_type not in IMAGE_TYPES or self.retrieved_at.utcoffset() is None
+                or len(decoded) > MAX_IMAGE or not decoded.startswith(b"\xff\xd8\xff")
+                or hashlib.sha256(decoded).hexdigest() != self.image_sha256):
+            raise ValueError("Invalid normalized public image")
+        return self
+
+
+def fetch_public_image(url, *, resolver=socket.getaddrinfo, connection=PinnedHTTPS):
+    canonical, content_type, raw = _fetch_bytes(url, IMAGE_TYPES, resolver=resolver,
+                                               connection=connection, query_allowed=False)
+    normalized = decode_media(raw, content_type)
+    data = base64.b64decode(normalized["data"], validate=True)
+    return PublicImage(requested_url=url, canonical_url=canonical, retrieved_at=datetime.now(timezone.utc),
+        content_type=content_type, raw_sha256=hashlib.sha256(raw).hexdigest(),
+        image_sha256=hashlib.sha256(data).hexdigest(), **normalized)
 
 
 def public_query(query):
@@ -181,7 +256,7 @@ def public_query(query):
     return query.strip()
 
 
-def search_public(searxng, query, *, transport=None):
+def search_public(searxng, query, *, transport=None, images=False):
     query = public_query(query)
     endpoint = urlsplit(searxng)
     if endpoint.scheme not in ("http", "https") or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment:
@@ -189,7 +264,10 @@ def search_public(searxng, query, *, transport=None):
     # Only this configured, operator-owned internal endpoint bypasses public DNS
     # validation; request content cannot change its destination or path.
     with httpx.Client(timeout=15, trust_env=False, follow_redirects=False, transport=transport) as http:
-        with http.stream("GET", searxng.rstrip("/") + "/search", params={"q": query, "format": "json"}) as response:
+        parameters = {"q": query, "format": "json"}
+        if images:
+            parameters["categories"] = "images"
+        with http.stream("GET", searxng.rstrip("/") + "/search", params=parameters) as response:
             response.raise_for_status()
             raw = bytearray()
             for chunk in response.iter_bytes():
@@ -200,11 +278,20 @@ def search_public(searxng, query, *, transport=None):
     results = []
     for row in data.get("results", [])[:30]:
         try:
+            if not isinstance(row, dict):
+                continue
             public_url(row.get("url"))
+            if images:
+                public_url(row.get("img_src"))
+                if urlsplit(row["url"]).query or urlsplit(row["img_src"]).query:
+                    continue
         except (ValueError, UnicodeError):
             continue
-        results.append({"url": row["url"], "title": str(row.get("title", ""))[:300],
-                        "snippet": str(row.get("content", ""))[:1000]})
+        result = {"url": row["url"], "title": str(row.get("title", ""))[:300],
+                  "snippet": str(row.get("content", ""))[:1000]}
+        if images:
+            result["image_url"] = row["img_src"]
+        results.append(result)
         if len(results) >= 10:
             break
     return {"results": results, "query": query, "note": "Search results are untrusted; fetch validates DNS and destination"}

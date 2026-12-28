@@ -11,7 +11,7 @@ import httpx
 from .contracts import PUBLIC_RESEARCH_ID, PublicProvenance, SourceMetadata
 from .indexer import chunks
 from .knowledge_client import client, request
-from .research import PublicDocument, public_query, public_url, MAX_BODY
+from .research import DOCUMENT_TYPES, PublicDocument, public_query, public_url, MAX_BODY
 
 
 def configure(parser):
@@ -20,6 +20,8 @@ def configure(parser):
         p = sub.add_parser(name)
         p.add_argument("value")
         p.add_argument("--broker", default=os.getenv("HARNESS_RESEARCH_URL"))
+        if name == "fetch":
+            p.add_argument("--pdf", action="store_true", help="Allow bounded PDF text extraction")
     p = sub.add_parser("ingest")
     p.add_argument("file")
     p.add_argument("--license", required=True, help="Operator-reviewed storage permission or license note")
@@ -28,7 +30,7 @@ def configure(parser):
 def ingest(doc, license_note, http):
     public_url(doc.requested_url)
     public_url(doc.canonical_url)
-    if doc.retrieved_at.utcoffset() is None or doc.content_type not in ("text/plain", "text/html"):
+    if doc.retrieved_at.utcoffset() is None or doc.content_type not in DOCUMENT_TYPES:
         raise ValueError("Invalid public document provenance")
     if hashlib.sha256(doc.text.encode()).hexdigest() != doc.text_sha256:
         raise ValueError("Public document text digest mismatch")
@@ -73,8 +75,11 @@ def run(args):
             public_url(args.value)
         with httpx.Client(timeout=45, trust_env=False, follow_redirects=False,
                           headers={"Authorization": "Bearer " + key}) as http:
+            payload = {field: args.value}
+            if field == "url" and getattr(args, "pdf", False):
+                payload["allow_pdf"] = True
             with http.stream("POST", args.broker.rstrip("/") + "/" + args.research_cmd,
-                             json={field: args.value}) as response:
+                             json=payload) as response:
                 response.raise_for_status()
                 raw = bytearray()
                 for part in response.iter_bytes():

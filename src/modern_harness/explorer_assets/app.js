@@ -350,8 +350,33 @@ async function outcomes() {
         (live.deep_topic_reviewed || 0) + " model-reviewed · " +
         ((live.deep_topic_incomplete || 0) + (live.deep_topic_unresearched || 0)) + " unresolved · " +
         (live.deep_model_calls || 0) + " HIGH requests · " + (live.deep_syntheses || 0) + " syntheses · " +
-        (live.deep_incomplete || 0) + " incomplete runs"));
+        (live.deep_incomplete || 0) + " incomplete runs · " +
+        (live.deep_indexed_reviewed || 0) + " domains covered from indexed knowledge"));
     }
+    if (gateway) for (const report of (gateway.deep_reports || [])) {
+      const section = el("details");
+      section.append(el("summary", "Research report · " + report.status + " · " +
+        report.topics.length + " domains · " + report.web_searches + " web searches · " +
+        (report.elapsed_ms / 1000).toFixed(1) + " s"));
+      section.append(el("p", "Advisory model assessment, not verified or approved knowledge."));
+      if (report.reason) section.append(el("p", report.reason));
+      for (const topic of report.topics) {
+        section.append(el("h4", topic.question), el("p", topic.status + " · " +
+          topic.indexed_fragments + " indexed fragments · " + topic.web_rounds + " web rounds" +
+          (topic.visual_status && topic.visual_status !== "not_requested" ? " · visual: " + topic.visual_status : "")));
+        for (const gap of topic.gaps) section.append(el("p", "Open gap: " + gap));
+        const sources = el("ul");
+        for (const finding of topic.findings) for (const source of finding.evidence) {
+          sources.append(el("li", finding.assessment + " · " + source.relation + " · " +
+            source.source + ":" + source.line + " · " + source.digest));
+        }
+        section.append(sources);
+      }
+      for (const criterion of report.criteria) section.append(el("p", "Criterion: " + criterion.text));
+      for (const gap of report.unresolved) section.append(el("p", "Unresolved: " + gap));
+      box.append(section);
+    }
+    if (gateway && gateway.deep_reports_truncated) box.append(el("p", "Research report history was bounded."));
     if (item.session_memory) {
       const m = item.session_memory;
       box.append(el("p", "Local session memory: " + m.status + " · " + m.sessions + " sessions · " +

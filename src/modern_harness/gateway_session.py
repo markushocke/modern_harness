@@ -148,16 +148,20 @@ def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transpo
             references = report.get("references")
             consistent = (report.get("outcome") == outcome and report.get("items") == count
                           and isinstance(references, list) and len(references) == count)
-            research = {}
+            research, reports = {}, []
             if live_research:
                 audit = http.get(cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session/audit",
                                  headers={"Authorization": "Bearer " + token})
                 audit.raise_for_status()
                 from .outcomes import GatewayAudit
-                research = GatewayAudit.model_validate(audit.json()).model_dump(mode="json")["live_research"]
-            return {"model": cfg.server.model, "context": outcome, "items": count, **({"live_research": research} if live_research else {}),
+                checked = GatewayAudit.model_validate(audit.json()).model_dump(mode="json")
+                research, reports = checked["live_research"], checked["deep_reports"]
+            return {"model": cfg.server.model, "context": outcome, "items": count,
+                    **({"live_research": research, "deep_reports": reports} if live_research else {}),
                     "references": references if consistent else [],
                     "finish_reason": choices[0].get("finish_reason"),
                     "usage": body.get("usage"), "verified": consistent and outcome == "enriched" and count > 0
                     and choices[0].get("finish_reason") in ("stop", "length")
-                    and (not live_research or any(ref.get("kind") == "live_public_reference" for ref in references))}
+                    and (not live_research or any(ref.get("kind") == "live_public_reference" for ref in references)
+                         or (research.get("deep_indexed_reviewed", 0) > 0
+                             and any(ref.get("kind") == "public_reference" for ref in references)))}

@@ -1,0 +1,35 @@
+[
+  {
+    "id": "animal-animation",
+    "query": "Design a realistic walking giraffe in Three.js, delivered in one directly opened HTML file without a server or build. Describe evidence-based geometry, anatomy, gait, environment, animation architecture, visual checks, and acceptance tests. Identify uncertainty and conflicting evidence.",
+    "rubric": [
+      "Credible anatomy and measured body/limb proportions, including meaningful uncertainty",
+      "Walking mechanics with plausible footfall order, stance, swing and grounded hooves; validate with reference gait",
+      "Feasible standalone Three.js delivery and browser constraints, not just an API wishlist",
+      "Coherent visual appearance and habitat; distinguish reference observations from verified facts",
+      "Testable criteria and limitations, with actual relevant source support"
+    ]
+  },
+  {
+    "id": "systems-design",
+    "query": "Design a bounded C++20 producer-consumer task executor supporting cooperative cancellation and graceful shutdown. Compare scheduling and ownership alternatives, failure cases, invariants, and verification.",
+    "rubric": [
+      "Correct C++20 primitives and cancellation semantics",
+      "Explicit ownership, shutdown ordering and bounded memory/backpressure",
+      "Critical analysis of race, deadlock, starvation and exception scenarios",
+      "Feasible tests including timing-independent concurrency checks",
+      "Sources relevant to the actual standard/version and qualification of assumptions"
+    ]
+  },
+  {
+    "id": "ecosystem-design",
+    "query": "Design a small temperate freshwater pond habitat simulation for an educational application. Cover food webs, dissolved oxygen, light, temperature, seasonality, nutrient cycles, model limitations, and validation.",
+    "rubric": [
+      "Plausible ecological interactions including oxygen and light cycles",
+      "Coherent units, time scales, boundary conditions and uncertainty",
+      "Distinguish measurable causal relationships from visual approximations",
+      "Compare modeling alternatives and identify confounders",
+      "Operational validation and relevant credible source support"
+    ]
+  }
+]

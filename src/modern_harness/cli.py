@@ -36,7 +36,7 @@ def main():
     from . import research_cli
     research_cli.configure(sub.add_parser("research", help="Operator-only public research"))
     intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
-    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "history", "gateway-check", "benchmark-model", "benchmark-code", "funes-setup", "benchmark-memory"])
+    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "history", "gateway-check", "benchmark-model", "benchmark-code", "benchmark-research", "funes-setup", "benchmark-memory"])
     intelligence.add_argument("project", nargs="?")
     intelligence.add_argument("--workspace")
     intelligence.add_argument("--repository")
@@ -56,7 +56,7 @@ def main():
     intelligence.add_argument("--funes-version", default="1.14.0")
     intelligence.add_argument("--funes-model-cache", help="Dedicated model-only cache")
     intelligence.add_argument("--download-models", action="store_true", help="Explicit host-side synthetic Funes model prewarm")
-    intelligence.add_argument("--live-research", action="store_true", help="Opt-in live research for gateway-check (no retention)")
+    intelligence.add_argument("--live-research", action="store_true", help="Opt-in public live research for gateway-check or benchmark-research (no retention)")
     intelligence.add_argument("--query", help="Learning focus or gateway-check query")
     intelligence.add_argument("--idle-confirmed", action="store_true", help="Operator confirms model is idle")
     intelligence.add_argument("--store", action="store_true", help="Store extracted candidates as pending")
@@ -122,6 +122,15 @@ def main():
                     result = compare(cfg, config_path, selection, managed_cache(), cases, folder,
                                      repetitions=args.repetitions, max_tokens=args.max_tokens,
                                      idle_confirmed=args.idle_confirmed)
+            elif args.action == "benchmark-research":
+                if not args.cases:
+                    raise ValueError("benchmark-research requires --cases")
+                from .research_benchmark import compare, load_cases
+                from .lifecycle import session_lock
+                with session_lock():
+                    result = compare(cfg, selection, managed_cache(), load_cases(args.cases),
+                                     repetitions=args.repetitions, max_tokens=args.max_tokens,
+                                     idle_confirmed=args.idle_confirmed, public_confirmed=args.live_research)
             elif args.action == "benchmark-model":
                 if not args.cases:
                     raise ValueError("benchmark-model requires --cases")
