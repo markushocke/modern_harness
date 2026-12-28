@@ -56,7 +56,7 @@ One `~/.config/modern-harness/harness.toml` defines all hosts, services, placeme
 | All-in-one | [Single-host example](deployments/harness.single.example.toml) |
 | Distributed / external services | [Multi-host example](deployments/harness.example.toml) |
 
-Copy the chosen example for a new setup; configure DNS addresses and the inference profile; private bind overrides are optional. Use the same TOML on every host. Global OpenCode settings: `~/.config/modern-harness/opencode.json(c)`.
+Copy the chosen example for a new setup; configure DNS addresses and the inference profile; private bind overrides are optional. Use the same TOML on every host. For hosts requiring privileged Docker access, set `docker_sudo = true` in the corresponding host section; run Harness as your normal user ([Docker access](docs/deployment.md#docker-access-on-restricted-hosts)). Global OpenCode settings: `~/.config/modern-harness/opencode.json(c)`.
 
 ```bash
 install -Dm600 deployments/harness.single.example.toml ~/.config/modern-harness/harness.toml

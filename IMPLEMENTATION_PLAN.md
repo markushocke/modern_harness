@@ -235,3 +235,14 @@ See [managed Intelligence tools](docs/managed-intelligence-tools.md).
   identical generated Compose files to avoid unnecessary recreation. Preserve
   external services, unplaced services, models, keys and persistent volumes.
 - Deterministic transition/ownership tests; target systemd/Compose acceptance open.
+
+## D12 — Host-specific Docker authorization
+
+- Opt-in `hosts.NAME.docker_sudo`; shared local Docker/Compose execution path,
+  terminal authentication or noninteractive refusal, restricted credential
+  environment forwarding without exposing values in argv.
+- Keep ordinary-user Harness state, native service execution and socket
+  selection; no changes to socket permissions, sudoers or system groups.
+- Execution-only setting does not invalidate existing service revisions.
+  Deterministic lifecycle and refusal tests; actual sudo/Compose acceptance
+  on restricted hosts remains open.

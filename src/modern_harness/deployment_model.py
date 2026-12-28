@@ -93,6 +93,7 @@ class Host(Strict):
     bind: str | None = None  # defaults to the advertised address
     source: str | None = None  # optional local Harness checkout for explicit build/render
     docker_socket: str = "/var/run/docker.sock"
+    docker_sudo: bool = Field(default=False, strict=True)  # local Docker access only
 
     _address = field_validator("address")(remote_address)
     @field_validator("bind")

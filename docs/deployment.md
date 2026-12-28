@@ -72,6 +72,34 @@ a local-only listener when the service has no LAN consumers.
   usable without DNS. Upgrading a pre-DNS manifest requires one explicit
   apply.
 
+## Docker access on restricted hosts
+
+By default Harness invokes the local Docker CLI as the current user. If the
+host requires administrative Docker access (for example a NAS), opt in only
+on that host:
+
+```toml
+[hosts.storage]
+address = "storage.example.internal"
+docker_sudo = true
+```
+
+Check `sudo docker container ls` and `sudo docker compose version` first.
+Run Harness itself as your ordinary user, from a trusted checkout outside
+the agent sandbox. All local Docker/Compose commands (including inventory,
+apply, status, logs, service controls and down) then use sudo; native tools,
+keys and Harness state stay under your user. Sudo authenticates through the
+terminal; noninteractive invocation uses `sudo -n` and requires existing
+authorization. If authentication has expired, retry from a terminal.
+
+Only the selected Compose credential variable names are passed to
+`sudo --preserve-env`; values are not in command arguments. The existing sudo
+policy must allow these variables (no automatic sudoers changes). Elevated
+Docker uses the target user's client configuration, not the invoking user's
+`DOCKER_CONFIG`. No socket permissions, groups or DSM/system settings are
+changed. Docker access is root-equivalent: do not grant it to the agent.
+Switching this execution setting alone does not require service recreation.
+
 ## New setup
 
 1. Install the package on each managed machine (`pip install '.[worker]'` on

@@ -377,3 +377,84 @@ def test_late_unapproved_native_appearance_does_not_claim_ownership(tmp_path, ke
         c.apply(source=ROOT)
     assert native.calls == [] and native.active == {"strata"}
     assert not c.manifest.exists()
+
+
+def sudo_topology():
+    data = topology().model_dump(mode="json")
+    data["hosts"]["storage"]["docker_sudo"] = True
+    return Topology.model_validate(data)
+
+
+def test_sudo_is_host_local_and_not_service_revision(tmp_path, keys):
+    normal = topology()
+    elevated = sudo_topology()
+    assert not normal.hosts["storage"].docker_sudo
+    assert elevated.hosts["storage"].docker_sudo
+    assert not elevated.hosts["compute"].docker_sudo
+    for host in ("storage", "compute"):
+        before = controller(tmp_path, Docker(), t=normal, host=host)
+        after = controller(tmp_path, Docker(), t=elevated, host=host)
+        assert before.revision == after.revision
+    c = controller(tmp_path, Docker(), t=elevated, host="compute")
+    c.apply(source=ROOT)
+    c.down()
+    assert not c.runner.calls  # only nonprivileged native operations
+
+
+def test_sudo_docker_lifecycle_scoped_credentials(tmp_path, keys, monkeypatch):
+    from modern_harness import credentials
+    monkeypatch.setattr("modern_harness.deployment_runtime.sys.stdin", SimpleNamespace(isatty=lambda: False))
+    monkeypatch.setenv("DOCKER_CONFIG", "/user/fixture-config")
+    monkeypatch.setenv("HARNESS_RESEARCH_KEY", "unrelated-fixture")
+    d = Docker()
+    d.add(ORPHAN, "old-proxy")
+    d.add(QDRANT, "qdrant", mounts=[{"Type": "volume", "Name": "modern_harness_qdrant", "Destination": "/qdrant/storage"}])
+    d.states["qdrant"] = [{"State": "running", "Health": ""}]
+    calls = []
+
+    def runner(argv, **kwargs):
+        if argv[0] == "ss":
+            return d(argv, **kwargs)
+        calls.append((argv, kwargs))
+        end = argv.index("--")
+        assert argv[:3] == ["sudo", "-H", "-n"]
+        env = kwargs["env"]
+        names = sorted(credentials.FILES.keys() & env.keys())
+        assert argv[3:end] == (["--preserve-env=" + ",".join(names)] if names else [])
+        assert "DOCKER_CONFIG" not in env and "DOCKER_HOST" not in env
+        assert "HARNESS_RESEARCH_KEY" not in env
+        assert all(env[n] not in " ".join(argv) for n in names)
+        return d(argv[end + 1:], **kwargs)
+
+    c = controller(tmp_path, runner, t=sudo_topology())
+    c.migration_plan()
+    c.apply(source=ROOT, install=True, adopt_existing=True)
+    assert c.status()["local_docker_sudo"] is True
+    c.logs("knowledge")
+    c.service_action("restart", "knowledge", allow_disruption=True)
+    c.retire_legacy(container_ids=[ORPHAN], confirm=True)
+    c.apply(daily=True)
+    c.down()
+    assert not c.manifest.exists()
+    assert any("inspect" in a for a, _ in calls)
+    for operation in ("config", "pull", "build", "up", "ps", "logs", "stop", "down"):
+        assert any("compose" in a and operation in a for a, _ in calls)
+    assert any("HARNESS_API_KEY" in kw["env"] for _, kw in calls)
+    assert any(a[-1] == ORPHAN and "stop" in a for a, _ in calls)
+
+
+def test_sudo_error_no_fallback_or_manifest(tmp_path, keys, monkeypatch):
+    monkeypatch.setattr("modern_harness.deployment_runtime.sys.stdin", SimpleNamespace(isatty=lambda: True))
+    calls = []
+
+    def denied(argv, **kwargs):
+        calls.append(argv)
+        return SimpleNamespace(returncode=1, stdout="fixture-sensitive", stderr="fixture-sensitive")
+
+    c = controller(tmp_path, denied, t=sudo_topology())
+    with pytest.raises(RuntimeError, match="via sudo") as err:
+        c.apply(source=ROOT)
+    assert "fixture-sensitive" not in str(err.value)
+    assert len(calls) == 1
+    assert calls[0][:4] == ["sudo", "-H", "--", "docker"]  # tty can authenticate
+    assert not c.manifest.exists()

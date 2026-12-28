@@ -14,6 +14,7 @@ address = "compute.example.internal"
 address = "storage.example.internal"
 # bind = "192.168.10.20" # optional; defaults to address
 # source = "~/src/modern_harness"
+# docker_sudo = true # optional: only local Docker/Compose via sudo
 
 [placement]
 inference = "compute"

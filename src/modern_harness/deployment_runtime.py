@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import shutil
 import tempfile
 
@@ -51,6 +52,10 @@ class Controller:
         self.units = [SERVICES[n].container for n in self.names if topology.runtime(n) == "systemd"]
         # Agent/project edits need not regenerate server services.
         data = topology.model_dump(mode="json", exclude={"agent", "workspaces", "intelligence"})
+        # Docker authorization is an execution detail, not desired service state.
+        # Preserve existing manifest revisions when upgrading or changing access.
+        for host_config in data["hosts"].values():
+            host_config.pop("docker_sudo", None)
         # Live research changes the gateway environment and service graph;
         # ordinary agent/repository settings remain independent of deployment.
         research = topology.intelligence.lifecycle.research
@@ -77,23 +82,47 @@ class Controller:
                 raise ValueError("Research key must be independent")
         return env
 
+    def _run_docker(self, args, *, env, capture, socket=None):
+        host = self.topology.hosts[self.host]
+        sock = Path(socket or host.docker_socket).expanduser()
+        cmd = ["docker", "--host", "unix://" + str(sock), *args]
+        if host.docker_sudo:
+            # Sudo owns authentication (via the terminal, never a password in
+            # Harness). CI/noninteractive commands must have authorization
+            # already; never fall back to another identity or socket.
+            prefix = ["sudo", "-H"]
+            if not sys.stdin.isatty():
+                prefix.append("-n")
+            # Sudo resets the environment by default. Allow only the specific
+            # Compose credentials already selected by env(), not the entire
+            # environment or user Docker client config. Names only in argv.
+            names = sorted(credentials.FILES.keys() & env.keys())
+            if names:
+                prefix.append("--preserve-env=" + ",".join(names))
+            cmd = prefix + ["--"] + cmd
+            env = {k: v for k, v in env.items() if k != "DOCKER_CONFIG"}
+        return self.runner(cmd, env=env, text=True, capture_output=capture)
+
+    def _docker_error(self, operation, result):
+        hint = ""
+        if self.topology.hosts[self.host].docker_sudo:
+            hint = (" via sudo; check sudo docker container ls and run from an authorized terminal"
+                    " (Compose also requires sudo to allow the selected credential environment variables)")
+        return RuntimeError(f"Local {operation} failed (exit {result.returncode})" + hint)
+
     def compose(self, group, *args, keys=False, capture=False, socket=None):
-        sock = Path(socket or self.topology.hosts[self.host].docker_socket).expanduser()
-        cmd = ["docker", "--host", "unix://" + str(sock), "compose", "--env-file", "/dev/null",
-               "-p", group["project"], "-f", group["file"], *args]
+        cmd = ["compose", "--env-file", "/dev/null", "-p", group["project"], "-f", group["file"], *args]
         # Do not expose Docker's full config/environment or secret-bearing
         # command stdout/stderr through exception text.
-        result = self.runner(cmd, env=self.env(group, keys=keys), text=True, capture_output=capture)
+        result = self._run_docker(cmd, env=self.env(group, keys=keys), capture=capture, socket=socket)
         if result.returncode:
-            raise RuntimeError(f"Local Compose {group['group']} {args[0]} failed (exit {result.returncode})")
+            raise self._docker_error(f"Compose {group['group']} {args[0]}", result)
         return result.stdout if capture else None
 
     def docker(self, *args):
-        sock = Path(self.topology.hosts[self.host].docker_socket).expanduser()
-        result = self.runner(["docker", "--host", "unix://" + str(sock), *args],
-                             env=self.env({}, keys=False), text=True, capture_output=True)
+        result = self._run_docker(args, env=self.env({}, keys=False), capture=True)
         if result.returncode:
-            raise RuntimeError(f"Local Docker {args[0]} {args[1]} failed (exit {result.returncode})")
+            raise self._docker_error("Docker " + " ".join(args[:2]), result)
         return result.stdout
 
     def native_plan(self, units=None, *, bindings=None):
@@ -425,6 +454,7 @@ class Controller:
         old = self.previous()
         result = self.topology.describe()
         result.update(host=self.host, applied=bool(old), current=bool(old and old["revision"] == self.revision))
+        result["local_docker_sudo"] = self.topology.hosts[self.host].docker_sudo
         result["last_applied_bindings"] = old.get("bindings") if old else None
         result["local_intelligence_tools"] = self.tools.status()
         result["local_native"] = self.native.status(self.units) if self.units else []

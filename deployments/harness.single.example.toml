@@ -6,6 +6,7 @@ private_network = true
 [hosts.local]
 address = "local.example.internal"
 # bind = "192.168.10.10" # optional; defaults to address
+# docker_sudo = true # optional: only local Docker/Compose via sudo
 
 [inference]
 profile = "coding-fast"
