@@ -297,3 +297,58 @@ def test_ipc_canary_real_host_connection_rejected(monkeypatch, tmp_path):
         monkeypatch.setenv("HARNESS_IPC_CANARY", path)
         with pytest.raises(RuntimeError, match="connected to host IPC"):
             check_ipc()
+
+
+def test_reconcile_changed_units_stops_all_changed_before_start_and_keeps_others(tmp_path):
+    runner = FakeSystemd()
+    services = Services(tmp_path, runner=runner, probe=runner.probe)
+    a = Service("strata", ("/bin/strata",), "http://localhost/strata", 1, revision="old")
+    b = Service("embedding", ("/bin/uvicorn",), "http://localhost/embedding", 1)
+    c = Service("node-exporter", ("/bin/node",), "http://localhost/node-exporter", 1)
+    services.up([a, b, c])
+    changed_a = Service("strata", a.argv, a.health, 1, revision="new")
+    changed_b = Service("embedding", ("/bin/uvicorn", "--changed"), b.health, 1)
+    notices = []
+    def notice(rows):
+        assert runner.stopped == []
+        notices.extend(rows)
+    result = services.up([changed_a, changed_b, c], replace_changed=True, before_change=notice)
+    assert [r["action"] for r in notices] == ["stop_and_restart", "stop_and_restart", "keep_running"]
+    assert runner.stopped == [b.unit, a.unit]
+    assert [r["action"] for r in result] == ["restarted", "restarted", "kept_running"]
+    assert runner.active == {a.unit, b.unit, c.unit}
+    assert services._marker(a.name).read_text() == changed_a.fingerprint
+    assert services._marker(b.name).read_text() == changed_b.fingerprint
+
+
+def test_reconcile_preflight_refuses_unowned_unit_without_stopping_anything(tmp_path):
+    runner = FakeSystemd()
+    services = Services(tmp_path, runner=runner, probe=runner.probe)
+    a = Service("strata", ("/bin/strata",), "http://localhost/strata", 1)
+    b = Service("embedding", ("/bin/uvicorn",), "http://localhost/embedding", 1)
+    services.up([a])
+    runner.active.add(b.unit)
+    changed = Service("strata", ("/bin/strata", "--changed"), a.health, 1)
+    with pytest.raises(RuntimeError, match="unknown ownership"):
+        services.up([changed, b], replace_changed=True)
+    assert runner.stopped == [] and runner.active == {a.unit, b.unit}
+
+
+def test_reconcile_failed_restart_does_not_stop_unchanged_unit(tmp_path):
+    runner = FakeSystemd()
+    services = Services(tmp_path, runner=runner, probe=runner.probe)
+    a = Service("strata", ("/bin/strata",), "http://localhost/strata", 1)
+    b = Service("embedding", ("/bin/uvicorn",), "http://localhost/embedding", 1)
+    c = Service("node-exporter", ("/bin/node",), "http://localhost/node-exporter", 1)
+    services.up([a, b, c])
+    runner.failure = b.unit
+    changed_a = Service(a.name, ("/bin/strata", "--new"), a.health, 1)
+    changed_b = Service(b.name, ("/bin/uvicorn", "--new"), b.health, 1)
+    with pytest.raises(subprocess.CalledProcessError):
+        services.up([changed_a, changed_b, c], replace_changed=True)
+    # Both changed old units were stopped; partially started replacements
+    # were rolled back. The unchanged unit remains running and owned.
+    assert runner.active == {c.unit}
+    assert c.unit not in runner.stopped
+    assert not services._marker(a.name).exists() and not services._marker(b.name).exists()
+    assert services._marker(c.name).read_text() == c.fingerprint

@@ -105,7 +105,7 @@ Configure `[workspaces.*]` and `[agent.lan]` before using those options; see the
 | Local service lifecycle | `harness up`, `harness down`, `harness start/stop/restart SERVICE` |
 | Upgrade existing deployments | `harness deploy migration-plan`; [migration guide](docs/deployment.md#existing-installations-migration) |
 
-Stop/restart of a service with configured dependents requires `--allow-disruption`. External services are untouched.
+Explicit deployment reports local service actions and replaces changed, Harness-owned native units; unchanged services are kept where possible. Stop/restart of a service with configured dependents requires `--allow-disruption`. External services are untouched.
 
 ## Status
 

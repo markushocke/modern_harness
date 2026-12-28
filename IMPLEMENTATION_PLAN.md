@@ -223,3 +223,15 @@ See [managed Intelligence tools](docs/managed-intelligence-tools.md).
 - Persisted bind snapshots; explicit reapply on DNS drift, independent
   shutdown, unchanged LAN subnet and firewall policies.
 - Deterministic DNS/ownership/drift tests; real target-host acceptance remains open.
+
+## D11 — Explicit deployment reconciliation
+
+- Preflight every selected native unit; replace changed Harness-owned services
+  on explicit apply, keep unchanged ones, refuse unknown ownership. Legacy
+  adoption still requires explicit approval; daily work does not replace units.
+- Use saved Strata profile revisions in the native fingerprint. Complete
+  installation and validation before stopping changed services.
+- Report planned local actions and observed native/Compose results; reuse
+  identical generated Compose files to avoid unnecessary recreation. Preserve
+  external services, unplaced services, models, keys and persistent volumes.
+- Deterministic transition/ownership tests; target systemd/Compose acceptance open.

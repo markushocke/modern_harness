@@ -1,4 +1,5 @@
 """Execute only the selected machine's part of a validated deployment."""
+from dataclasses import replace
 import hashlib
 import json
 import os
@@ -13,7 +14,7 @@ from filelock import FileLock
 from . import credentials
 from .deployment_model import SERVICES, config_dir, local_host, resolve_local_bindings
 from .deployment_render import render
-from .worker_services import Services, plan, executable
+from .worker_services import Services, plan, executable, NAMES, PREFIX
 from . import deployment_migration
 
 
@@ -106,15 +107,101 @@ class Controller:
             t = self.topology
             p = self.runner([executable(cfg.inference.executable), "serve", "--profile", cfg.inference.profile, "--plan"],
                             text=True, capture_output=True, check=True)
-            effective = json.loads(p.stdout)["plan"]["effective"]
+            saved_plan = json.loads(p.stdout)["plan"]
+            effective = saved_plan["effective"]
             actual = effective.get("host")
             if (effective.get("port") != t.port("inference") or
                     (actual != bindings["inference"] and not (actual == "0.0.0.0" and
                      t.inference.allow_wildcard_listener and t.deployment.private_network))):
                 raise ValueError("Saved Strata profile listener does not match placement; adjust the profile or explicitly acknowledge its wildcard listener")
+            # A saved profile can change without changing its name or argv.
+            revision = saved_plan.get("profile_revision")
+            if revision:
+                services = [replace(s, revision=str(revision)) if s.name == "strata" else s for s in services]
         return services
 
-    def apply(self, *, source=None, install=False, daily=False, adopt_existing=False):
+    def _compose_snapshot(self, rows):
+        result = {}
+        for row in rows:
+            n = row["logical_service"]
+            if row["oneoff"] or n not in self.names or self.topology.runtime(n) != "compose":
+                continue
+            if n in result:
+                raise ValueError(f"Multiple local containers for {n}; inspect migration-plan")
+            result[n] = row
+        return result
+
+    def _compose_actions(self, before, after=None):
+        planned = []
+        for n in self.names:
+            if self.topology.runtime(n) != "compose":
+                continue
+            prior = before.get(n)
+            state = prior["state"] if prior else "not_created"
+            if after is None:
+                action = "reconcile" if prior else "start"
+            else:
+                current = after.get(n)
+                if not current or current["state"] != "running":
+                    action = "not_observed_running"
+                elif prior and prior["id"] != current["id"]:
+                    action = "recreated"
+                elif prior and state == "running":
+                    action = "kept_running"
+                else:
+                    action = "started"
+            planned.append({"service": n, "runtime": "compose", "state": state, "action": action,
+                            **({"after": after[n]["state"] if n in after else "not_observed"} if after is not None else {})})
+        return planned
+
+    def _native_actions(self, rows):
+        by_unit = {PREFIX + SERVICES[n].container + ".service": n for n in self.names
+                   if self.topology.runtime(n) == "systemd"}
+        return [{"service": by_unit[row["unit"]], "runtime": "systemd", **row} for row in rows]
+
+    def _untouched_actions(self, rows):
+        result = []
+        external = {n for n, p in self.topology.placement.items()
+                    if p.host == self.host and self.topology.runtime(n) == "external"}
+        for n in sorted(external):
+            observed = next((r["state"] for r in rows if r["logical_service"] == n and not r["oneoff"]), "not_checked")
+            result.append({"service": n, "runtime": "external", "state": observed, "action": "leave_untouched"})
+        for r in rows:
+            n = r["logical_service"]
+            if r["state"] in ("running", "restarting", "paused") and (
+                    r["oneoff"] or n not in self.names and n not in external):
+                result.append({"service": r["name"], "runtime": "legacy_compose",
+                               "state": r["state"], "action": "leave_untouched"})
+        if self.units:
+            for info in self.native.status([n for n in NAMES if n not in self.units]):
+                if info["active"]:
+                    result.append({"service": info["unit"], "runtime": "unplaced_systemd",
+                                   "state": "running", "action": "leave_untouched"})
+        return result
+
+    @staticmethod
+    def _same_rendered_groups(old, new):
+        """Reuse identical generated artifacts so Compose does not recreate
+        healthy containers solely because a temporary generation path changed."""
+        if not old or not old["groups"] or not new["groups"]:
+            return False
+        def snapshot(groups):
+            roots = {Path(g["file"]).parent for g in groups}
+            if len(roots) != 1:
+                return None
+            root, = roots
+            if not root.is_dir():
+                return None
+            metadata = [{**g, "file": Path(g["file"]).name} for g in groups]
+            contents = {str(f.relative_to(root)): f.read_bytes().replace(str(root).encode(), b"<generation>")
+                        for f in root.rglob("*") if f.is_file()}
+            if any(g["file"] not in contents for g in metadata):
+                return None
+            return metadata, contents
+        a, b = snapshot(old["groups"]), snapshot(new["groups"])
+        return a is not None and a == b
+
+    def apply(self, *, source=None, install=False, daily=False, adopt_existing=False, announce=None):
         with FileLock(str(self.state / "lock"), timeout=60):
             old = self.previous()
             has_compose = any(self.topology.runtime(n) == "compose" for n in self.names)
@@ -130,7 +217,10 @@ class Controller:
             bindings = resolve_local_bindings(self.topology, self.host, self.names)
             if daily and old and old["revision"] == self.revision and old.get("bindings") != bindings:
                 raise ValueError("Local bind addresses changed or are not recorded; run harness deploy apply first")
-            deployment_migration.require_adoption(self, old, adopt_existing and not daily)
+            compose_rows = deployment_migration.containers(self) if has_compose and not daily else []
+            compose_before = self._compose_snapshot(compose_rows)
+            deployment_migration.require_adoption(self, old, adopt_existing and not daily,
+                                                  compose_rows=compose_rows if not daily else None)
             if daily and old and old["revision"] == self.revision:
                 manifest = old
             else:
@@ -149,14 +239,22 @@ class Controller:
                                         "file": str(folder / ("compose." + r.group + ".yaml")),
                                         "required": sorted(r.required_keys), "optional": sorted(r.optional_keys)}
                                        for r in rendered]}
+                if not rendered:
+                    shutil.rmtree(folder)
+                elif self._same_rendered_groups(old, manifest):
+                    manifest["groups"] = old["groups"]
+                    shutil.rmtree(folder)
             # Validate credentials and saved native profile before changing
             # any processes. Explicit installation is never done by work.
             for group in manifest["groups"]:
                 self.env(group, keys=True)
                 self.compose(group, "config", "--quiet", keys=True, capture=True)
             native = self.native_plan(bindings=bindings)
-            if native:
-                self.native.validate_existing(native)
+            native_before = self.native.validate_existing(native, replace_changed=not daily) if native else []
+            untouched = self._untouched_actions(compose_rows) if not daily else []
+            service_plan = self._native_actions(native_before) + self._compose_actions(compose_before) + untouched if not daily else []
+            if announce and not daily:
+                announce("plan", service_plan)
             # Daily work has already resolved its selected worker config. It
             # never installs, and may explicitly opt out of session memory.
             tooling = {} if daily else self.tools.apply(install=install)
@@ -172,23 +270,54 @@ class Controller:
                 if install:
                     self.compose(group, "pull", "--ignore-buildable", keys=True)
                     self.compose(group, "build", keys=True)
-            # Save ownership before starting so a partial failure remains
-            # inspectable/stoppable. Existing data volumes are never deleted.
-            write_json(self.manifest, manifest)
-            result = self.native.up(native) if native else []
+            # Recheck after potentially lengthy installs/builds. Do not claim
+            # newly appeared legacy units/containers without explicit adoption.
+            if has_compose and not daily:
+                refreshed_rows = deployment_migration.containers(self)
+                refreshed = self._compose_snapshot(refreshed_rows)
+                deployment_migration.require_adoption(self, old, adopt_existing, compose_rows=refreshed_rows)
+                if refreshed != compose_before and announce:
+                    announce("updated Compose plan", self._compose_actions(refreshed))
+                compose_before = refreshed
+                untouched = self._untouched_actions(refreshed_rows)
+            def commit_ownership(rows):
+                nonlocal service_plan
+                actual = self._native_actions(rows)
+                existing = set((old or {}).get("names", ()))
+                if not (adopt_existing and not daily) and any(
+                        r["state"] == "running" and r["service"] not in existing for r in actual):
+                    raise ValueError("A legacy native unit appeared during deployment; inspect migration-plan and explicitly adopt it")
+                if not daily:
+                    service_plan = actual + self._compose_actions(compose_before) + untouched
+                    if announce and rows != native_before:
+                        announce("updated native plan", actual)
+                # Record ownership only after the final native preflight under
+                # the native lifecycle lock, but before any service change.
+                write_json(self.manifest, manifest)
+            if native:
+                result = self.native.up(native, replace_changed=not daily, before_change=commit_ownership)
+            else:
+                commit_ownership([])
+                result = []
             for group in manifest["groups"]:
                 args = ["up", "-d", "--wait", "--wait-timeout", "180", "--no-build", "--pull", "never"]
                 if daily:
                     args.append("--no-recreate")
                 self.compose(group, *args, keys=True)
             if old and old != manifest:
-                self.prune(old)
+                self.prune(old, keep=manifest)
+            compose_after = self._compose_snapshot(deployment_migration.containers(self)) if has_compose and not daily else {}
+            service_results = self._native_actions(result) + self._compose_actions(compose_before, compose_after) + untouched if not daily else []
+            if announce and not daily:
+                announce("result", service_results)
             return {"host": self.host, "bindings": bindings, "native": result, "compose": [g["group"] for g in manifest["groups"]], "intelligence_tools": tooling,
+                    **({"service_plan": service_plan, "service_results": service_results} if not daily else {}),
                     "note": "Compose waits for health checks where defined, otherwise running state"}
 
-    def prune(self, manifest):
+    def prune(self, manifest, *, keep=None):
+        retained = {Path(g["file"]).parent for g in (keep or {}).get("groups", ())}
         for folder in {Path(g["file"]).parent for g in manifest["groups"]}:
-            if folder.parent == self.state and folder.name.startswith("generation-"):
+            if folder not in retained and folder.parent == self.state and folder.name.startswith("generation-"):
                 shutil.rmtree(folder, ignore_errors=True)
 
     def down(self):

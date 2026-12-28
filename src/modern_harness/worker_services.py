@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -29,6 +30,7 @@ class Service:
     health: str
     timeout: int
     env: dict[str, str] = field(default_factory=dict)
+    revision: str | None = None  # optional saved backend profile revision
 
     @property
     def unit(self):
@@ -36,7 +38,10 @@ class Service:
 
     @property
     def fingerprint(self):
-        return hashlib.sha256(json.dumps([self.argv, self.health, self.env], sort_keys=True).encode()).hexdigest()
+        data = [self.argv, self.health, self.env]
+        if self.revision is not None:
+            data.append(self.revision)
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
 
 
 def plan(config):
@@ -95,20 +100,53 @@ class Services:
     def _marker(self, name):
         return self.state / (name + ".sha256")
 
-    def _verify_active(self, service):
+    def _owned_fingerprint(self, service):
         marker = self._marker(service.name)
-        if not marker.exists() or marker.read_text() != service.fingerprint:
-            raise RuntimeError(f"{service.unit} already active with unknown/different config; inspect and stop explicitly")
+        value = marker.read_text() if marker.is_file() else ""
+        if not re.fullmatch(r"[a-f0-9]{64}", value):
+            raise RuntimeError(f"{service.unit} already active with unknown ownership; inspect and stop explicitly")
+        return value
 
-    def validate_existing(self, services):
-        """Check active legacy/current unit fingerprints before recording a new manifest."""
-        with FileLock(str(self.state / "lock"), timeout=60):
-            for service in services:
-                if self.active(service.unit):
-                    self._verify_active(service)
+    def _verify_active(self, service):
+        if self._owned_fingerprint(service) != service.fingerprint:
+            raise RuntimeError(f"{service.unit} already active with different config; run harness deploy apply")
 
-    def up(self, services):
+    def _transitions(self, services, replace_changed):
+        result = []
+        for s in services:
+            running = self.active(s.unit)
+            action = "start"
+            if running:
+                if self._owned_fingerprint(s) == s.fingerprint:
+                    action = "keep_running"
+                elif replace_changed:
+                    action = "stop_and_restart"
+                else:
+                    self._verify_active(s)
+            result.append({"unit": s.unit, "state": "running" if running else "stopped", "action": action})
+        return result
+
+    def validate_existing(self, services, *, replace_changed=False):
+        """Preflight every unit before any stop; only known, marked units can be replaced."""
         with FileLock(str(self.state / "lock"), timeout=60):
+            return self._transitions(services, replace_changed)
+
+    def up(self, services, *, replace_changed=False, before_change=None):
+        with FileLock(str(self.state / "lock"), timeout=60):
+            transitions = self._transitions(services, replace_changed)
+            if before_change:
+                before_change(transitions)
+            restarted = set()
+            # Stop the changed, owned units first, in reverse order. No broad
+            # systemd stop, no force kill, and no removal of model/data caches.
+            for s, t in reversed(list(zip(services, transitions))):
+                if t["action"] != "stop_and_restart":
+                    continue
+                stopped = self._run(["systemctl", "--user", "stop", s.unit], capture_output=True)
+                if stopped.returncode or self.active(s.unit):
+                    raise RuntimeError(f"Unable to stop changed unit {s.unit}; deployment not started")
+                self._marker(s.name).unlink(missing_ok=True)
+                restarted.add(s.name)
             started = []
             try:
                 for s in services:
@@ -136,7 +174,9 @@ class Services:
                     if not self._run(["systemctl", "--user", "stop", s.unit], capture_output=True).returncode:
                         self._marker(s.name).unlink(missing_ok=True)
                 raise
-            return [{"unit": s.unit, "health": s.health, "active": True} for s in services]
+            return [{"unit": s.unit, "health": s.health, "active": True,
+                     "action": "restarted" if s.name in restarted else "started" if s in started else "kept_running"}
+                    for s in services]
 
     def down(self, names=NAMES):
         failures = []

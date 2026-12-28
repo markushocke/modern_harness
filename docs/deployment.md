@@ -67,8 +67,8 @@ a local-only listener when the service has no LAN consumers.
   explicit wildcard exception with a real private-network firewall.
 - The applied manifest records resolved IPs. If DNS changes, re-run
   `deploy apply`; daily work and individual start/restart refuse stale
-  bindings instead of silently reusing them. Existing native units with a
-  changed fingerprint must first be stopped explicitly. Stop/down remain
+  bindings instead of silently reusing them. Explicit apply stops and replaces
+  changed Harness-owned native units. Stop/down remain
   usable without DNS. Upgrading a pre-DNS manifest requires one explicit
   apply.
 
@@ -173,6 +173,27 @@ The runtime stores its local generated files/manifest in private XDG state.
 internal and HTTP errors. Compose running state is not a full end-to-end
 readiness proof. Check the real endpoints with `harness models`,
 `harness knowledge stats`, and `harness agent . --check` from the agent.
+Explicit `deploy apply` (or `harness up`) is reconciliation, not a blanket
+shutdown. After preflight checks it reports the local service plan to stderr:
+stopped services to start, running unchanged native units to keep, changed
+owned native units to stop and restart, Compose reconciliation, and observed
+unplaced/external services left untouched. All changed native units are
+stopped before the new ones are started. Required installs/builds complete
+before stopping services. Existing native units without a valid Harness
+ownership marker are refused. Daily `harness work` never replaces an active
+unit with a different fingerprint; use explicit apply. A changed saved Strata
+profile revision also triggers replacement.
+
+Compose uses its normal config/image reconciliation without orphan removal.
+Identical generated configuration is reused rather than forcing recreation
+through a new temporary path. The result reports the observed container state
+and identity before/after (same container, recreated, started, not observed
+running). Structured `service_plan` and `service_results` are returned on stdout;
+human-readable plan/result is printed before/after deployment. External
+services and other hosts are never controlled. If a changed native unit cannot
+restart, the failure is reported; the previous process is not silently
+resurrected and the applied manifest remains available for diagnosis.
+
 Single-service commands operate on the current applied local manifest.
 They never cascade to other services or install anything. Start/restart require
 local managed dependencies to be running (healthy where reported by Compose);
@@ -240,9 +261,10 @@ DNS changes or forced takeover of existing native units.
   A listener is not ownership evidence. Unknown processes are never killed.
   Existing persistent containers must match the configured named volume and
   mount destination; otherwise adoption fails before any service change.
-  Only native units with matching existing Harness fingerprints can be
-  adopted. If an old owned unit needs replacement, or a stale container
-  should be retired, explicitly select it from the review:
+  Native units with a valid Harness ownership marker can be adopted; explicit
+  apply stops and replaces them if their configuration differs. Unknown
+  processes require manual intervention. To intentionally retire a legacy
+  service that will not be adopted, select it from the review:
 
   ```bash
   harness deploy retire-legacy --native inference --confirm
@@ -256,7 +278,8 @@ DNS changes or forced takeover of existing native units.
 
 * Review existing volumes on the server (`docker volume ls`). On each owner
   host, apply in dependency order. A first apply with matching pre-existing
-  managed services requires explicit adoption:
+  managed services requires explicit adoption (changed, owned native services
+  are then stopped and restarted automatically):
 
   ```bash
   harness deploy apply --install --adopt-existing

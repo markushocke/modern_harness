@@ -62,26 +62,44 @@ class Native:
     def __init__(self):
         self.active = set()
         self.managed = set()
+        self.fingerprints = {}
         self.calls = []
 
     def status(self, names):
         return [{"unit": "modern-harness-" + n + ".service", "managed": n in self.managed,
                  "active": n in self.active} for n in names]
 
-    def validate_existing(self, services):
-        assert all(s.name not in self.active or s.name in self.managed for s in services)
+    def validate_existing(self, services, *, replace_changed=False):
+        result = []
+        for s in services:
+            running = s.name in self.active
+            assert not running or s.name in self.managed
+            changed = running and self.fingerprints.get(s.name, s.fingerprint) != s.fingerprint
+            if changed and not replace_changed:
+                raise RuntimeError("different config")
+            result.append({"unit": s.unit, "state": "running" if running else "stopped",
+                           "action": "stop_and_restart" if changed else "keep_running" if running else "start"})
+        return result
 
     def down(self, names):
         self.calls.append(("down", list(names)))
         self.active.difference_update(names)
         self.managed.difference_update(names)
 
-    def up(self, services):
+    def up(self, services, *, replace_changed=False, before_change=None):
+        rows = self.validate_existing(services, replace_changed=replace_changed)
+        if before_change:
+            before_change(rows)
         names = [s.name for s in services]
+        for s, row in zip(services, rows):
+            if row["action"] == "stop_and_restart":
+                self.down([s.name])
         self.calls.append(("up", names))
         self.active.update(names)
         self.managed.update(names)
-        return []
+        self.fingerprints.update({s.name: s.fingerprint for s in services})
+        actions = {"stop_and_restart": "restarted", "keep_running": "kept_running", "start": "started"}
+        return [{"unit": s.unit, "active": True, "action": actions[row["action"]]} for s, row in zip(services, rows)]
 
 
 @pytest.fixture
@@ -134,7 +152,9 @@ def test_adopt_explicit_and_preserve_existing_data(tmp_path, keys):
     c.apply(source=ROOT, adopt_existing=True)
     assert c.manifest.exists()
     assert not any("stop" in a or "--remove-orphans" in a or "-v" in a for a in d.mutations())
+    original_groups = c.previous()["groups"]
     c.apply(source=ROOT)  # later normal operation needs no repeated adoption
+    assert c.previous()["groups"] == original_groups  # identical render does not force recreation
     assert len(c.migration_plan()["compose"]) == 3
     with pytest.raises(ValueError, match="Applied"):
         c.retire_legacy(container_ids=[QDRANT], confirm=True)
@@ -226,7 +246,7 @@ def test_new_native_adoption_preflight_failure_does_not_claim_ownership(tmp_path
     native.managed.add("strata")
     c = controller(tmp_path, d, native, host="compute")
     verified = native.validate_existing
-    def incompatible(_services):
+    def incompatible(_services, **_kwargs):
         raise RuntimeError("different config")
     native.validate_existing = incompatible
     with pytest.raises(RuntimeError, match="different config"):
@@ -249,3 +269,111 @@ def test_native_migration_plan_only_local_units(tmp_path, monkeypatch):
     assert units["inference"] == "adoption_candidate" and units["node"].startswith("unknown")
     assert plan["listeners"] == [{"service": "inference", "address": "0.0.0.0", "port": 8080}]
     assert plan["compose"] == [] and not native.calls and not d.mutations()
+
+
+def test_deploy_reconciles_changed_adopted_native_and_leaves_other_units(tmp_path, keys):
+    d, native = Docker(), Native()
+    native.active.update({"strata", "embedding", "node-exporter"})
+    native.managed.update(native.active)
+    native.fingerprints.update(strata="old", embedding="old")
+    # Keep one selected unit unchanged and one unplaced legacy unit untouched.
+    data = topology().model_dump(mode="json")
+    del data["placement"]["node"]
+    t = Topology.model_validate(data)
+    c = controller(tmp_path, d, native, t=t, host="compute")
+    reports = []
+    with pytest.raises(ValueError, match="explicit adoption"):
+        c.apply(source=ROOT)
+    assert not native.calls and not reports
+    result = c.apply(source=ROOT, adopt_existing=True, announce=lambda phase, rows: reports.append((phase, rows)))
+    plan = {r["service"]: r["action"] for r in result["service_plan"]}
+    assert plan["inference"] == plan["embedding"] == "stop_and_restart"
+    assert plan["modern-harness-node-exporter.service"] == "leave_untouched"
+    assert "node-exporter" in native.active
+    assert native.calls[:2] == [("down", ["strata"]), ("down", ["embedding"])]
+    finished = {r["service"]: r["action"] for r in result["service_results"]}
+    assert finished["inference"] == finished["embedding"] == "restarted"
+    assert [phase for phase, _ in reports] == ["plan", "result"]
+    native.calls.clear()
+    result = c.apply(source=ROOT)
+    assert not any(action == "down" for action, _ in native.calls)
+    assert next(r for r in result["service_results"] if r["service"] == "inference")["action"] == "kept_running"
+    native.fingerprints["strata"] = "changed"
+    native.calls.clear()
+    with pytest.raises(RuntimeError, match="different config"):
+        c.apply(daily=True)
+    assert native.calls == []
+
+
+def test_compose_transition_report_uses_observed_container_id(tmp_path, keys):
+    d = Docker()
+    d.add(QDRANT, "qdrant", mounts=[{"Type": "volume", "Name": "modern_harness_qdrant", "Destination": "/qdrant/storage"}])
+    d.add(GRAFANA, "grafana")
+    d.add(ORPHAN, "old-proxy")
+    old_gateway, new_gateway, new_knowledge = "e" * 64, "f" * 64, "1" * 64
+    d.add(old_gateway, "gateway")
+    data = topology().model_dump(mode="json")
+    data["placement"]["grafana"] = {"host": "storage", "runtime": "external", "url": "https://grafana.example.internal"}
+    c = controller(tmp_path, d, t=Topology.model_validate(data))
+    def reconcile(argv, **kwargs):
+        result = d(argv, **kwargs)
+        if argv[3:4] == ["compose"] and "up" in argv:
+            d.rows.pop(old_gateway, None)
+            d.add(new_gateway, "gateway")
+            d.add(new_knowledge, "knowledge")
+        return result
+    c.runner = reconcile
+    report = c.apply(source=ROOT, adopt_existing=True)
+    plan = {r["service"]: r for r in report["service_plan"]}
+    actual = {r["service"]: r for r in report["service_results"]}
+    assert plan["routing"]["state"] == "running" and plan["routing"]["action"] == "reconcile"
+    assert actual["routing"]["action"] == "recreated"
+    assert actual["qdrant"]["action"] == "kept_running"
+    assert actual["knowledge"]["action"] == "started"
+    assert actual["grafana"]["state"] == "running" and actual["grafana"]["action"] == "leave_untouched"
+    assert actual["legacy-old-proxy"]["action"] == "leave_untouched"
+    assert not any("stop" in a or "--remove-orphans" in a for a in d.mutations())
+
+
+def test_install_failure_does_not_stop_changed_services(tmp_path, keys):
+    d, native = Docker(), Native()
+    native.active.update({"strata", "embedding"})
+    native.managed.update(native.active)
+    native.fingerprints.update(strata="old", embedding="old")
+    c = controller(tmp_path, d, native, host="compute")
+    def failed_install(**kwargs):
+        raise RuntimeError("fixture installation failed")
+    c.tools.apply = failed_install
+    with pytest.raises(RuntimeError, match="installation failed"):
+        c.apply(source=ROOT, install=True, adopt_existing=True)
+    assert native.calls == [] and native.active == {"strata", "embedding"}
+    assert not c.manifest.exists()
+
+
+def test_deploy_notice_preserves_json_stdout(capsys):
+    from modern_harness.deployment_cli import announce_deployment
+    announce_deployment("plan", [
+        {"service": "inference", "state": "running", "action": "stop_and_restart"},
+        {"service": "embedding", "state": "running", "action": "keep_running"},
+        {"service": "grafana", "state": "not_checked", "action": "leave_untouched"},
+    ])
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "inference: running -> stop and restart" in captured.err
+    assert "embedding: running -> keep running" in captured.err
+    assert "grafana: not_checked -> leave untouched" in captured.err
+
+
+def test_late_unapproved_native_appearance_does_not_claim_ownership(tmp_path, keys):
+    d, native = Docker(), Native()
+    c = controller(tmp_path, d, native, host="compute")
+    def during_install(**kwargs):
+        native.active.add("strata")
+        native.managed.add("strata")
+        native.fingerprints["strata"] = "old"
+        return {}
+    c.tools.apply = during_install
+    with pytest.raises(ValueError, match="appeared during deployment"):
+        c.apply(source=ROOT)
+    assert native.calls == [] and native.active == {"strata"}
+    assert not c.manifest.exists()

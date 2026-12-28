@@ -104,14 +104,14 @@ def inventory(c, *, scan_compose=False):
             "note": "Listeners are not ownership evidence; unrecognized processes require manual shutdown."}
 
 
-def require_adoption(c, old, approved):
+def require_adoption(c, old, approved, *, compose_rows=None):
     """Gate the first addition of existing services before recording ownership."""
     added = set(c.names) - set((old or {}).get("names", ()))
     compose = {n for n in added if c.topology.runtime(n) == "compose"}
     native = [SERVICES[n].container for n in c.names if n in added and c.topology.runtime(n) == "systemd"]
     candidates = []
     if compose:
-        rows = containers(c)
+        rows = containers(c) if compose_rows is None else compose_rows
         for n in sorted(compose):
             matches = [r for r in rows if r["logical_service"] == n and not r["oneoff"]]
             if len(matches) > 1:

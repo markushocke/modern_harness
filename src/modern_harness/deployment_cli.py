@@ -1,6 +1,7 @@
 """One configuration, explicit local application and non-destructive migration."""
 import json
 import os
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -120,6 +121,18 @@ def migrate(args):
             "review": "Verify model aliases, exact Compose project/volume names, optional monitoring/research and firewall before apply"}
 
 
+def announce_deployment(phase, rows):
+    labels = {"start": "start", "stop_and_restart": "stop and restart (changed configuration)",
+              "keep_running": "keep running", "reconcile": "reconcile (Compose keeps or recreates as needed)",
+              "leave_untouched": "leave untouched", "started": "started", "restarted": "stopped and restarted",
+              "recreated": "recreated", "kept_running": "still running (same service/container)",
+              "not_observed_running": "not observed running"}
+    print(f"Deployment {phase} (local host):", file=sys.stderr, flush=True)
+    for row in rows:
+        state = row.get("state", "running" if row.get("active") else "unknown")
+        print(f"  {row['service']}: {state} -> {labels[row['action']]}", file=sys.stderr, flush=True)
+
+
 def run(args):
     if args.cmd == "key":
         if args.key_cmd == "set":
@@ -151,7 +164,7 @@ def run(args):
         else:
             c = Controller(t, args.host)
             if command == "apply":
-                result = c.apply(source=args.source, install=args.install, adopt_existing=args.adopt_existing)
+                result = c.apply(source=args.source, install=args.install, adopt_existing=args.adopt_existing, announce=announce_deployment)
             elif command in ("start", "stop", "restart"):
                 result = c.service_action(command, args.service, allow_disruption=getattr(args, "allow_disruption", False))
             elif command == "migration-plan":
