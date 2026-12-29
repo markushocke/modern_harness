@@ -87,6 +87,10 @@ def compare(cfg, selection, cache, cases, *, repetitions=1, max_tokens=2048, idl
                                 for name in ("prompt_tokens", "completion_tokens"):
                                     if type(usage.get(name)) is int and usage[name] >= 0:
                                         row[name] = usage[name]
+                                details = usage.get("completion_tokens_details")
+                                reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+                                if type(reasoning) is int and 0 <= reasoning <= max_tokens:
+                                    row["reasoning_tokens"] = reasoning
                     except (httpx.HTTPError, ValueError, RuntimeError, KeyError, TypeError, IndexError):
                         pass
                     row["elapsed_seconds"] = round(clock() - start, 3)
@@ -97,6 +101,18 @@ def compare(cfg, selection, cache, cases, *, repetitions=1, max_tokens=2048, idl
         summary[variant] = {"attempts": len(subset), "complete": sum(r["status"] == "complete" for r in subset),
                             "mean_seconds": sum(r["elapsed_seconds"] for r in subset) / len(subset),
                             "deep_reviewed": sum(r.get("research", {}).get("deep_reviewed", 0) for r in subset)}
+    for variant, stats in summary.items():
+        subset = [r for r in rows if r["variant"] == variant]
+        for name in ("prompt_tokens", "completion_tokens", "reasoning_tokens"):
+            reported = [r[name] for r in subset if name in r]
+            if reported:
+                stats[name + "_reported_sum"] = sum(reported)
+                stats[name + "_reported_samples"] = len(reported)
+        for name in ("deep_prompt_tokens", "deep_completion_tokens", "deep_reasoning_tokens", "deep_model_calls"):
+            reported = [r["research"][name] for r in subset if name in r.get("research", {})]
+            if reported:
+                stats[name + "_reported_sum"] = sum(reported)
+                stats[name + "_reported_samples"] = len(reported)
     report = {"model": cfg.server.model, "requested_reasoning": "high", "max_tokens": max_tokens,
               "cases_sha256": hashlib.sha256(json.dumps([c.model_dump() for c in cases], sort_keys=True).encode()).hexdigest(),
               "rubrics": {c.id: c.rubric for c in cases}, "samples": rows, "summary": summary,
@@ -106,3 +122,44 @@ def compare(cfg, selection, cache, cases, *, repetitions=1, max_tokens=2048, idl
     path = save_report(report, Path(folder or state_dir() / "benchmarks"))
     # Answer text is persisted only in the local mode-0600 benchmark file.
     return {"report_file": path, "model": cfg.server.model, "summary": summary, "quality": "human_review_required"}
+
+
+def score_report(path):
+    """Summarize explicit human rubric scores; no optimistic missing-pair filtering."""
+    source = Path(path)
+    if source.stat().st_size > 16 * 1024 * 1024:
+        raise ValueError("Benchmark report exceeds byte budget")
+    data = json.loads(source.read_text())
+    rubrics, samples = data["rubrics"], data["samples"]
+    if not isinstance(rubrics, dict) or not 1 <= len(rubrics) <= 8 or not isinstance(samples, list) or not 2 <= len(samples) <= 48:
+        raise ValueError("Invalid benchmark report")
+    pairs = {}
+    for row in samples:
+        case, rep, variant = row["case"], row["repetition"], row["variant"]
+        scores = row["human_scores"]
+        if (case not in rubrics or type(rep) is not int or not 1 <= rep <= 3
+                or variant not in ("scoped_baseline", "deep")
+                or not isinstance(rubrics[case], list) or not 1 <= len(rubrics[case]) <= 12
+                or not isinstance(scores, list) or len(scores) != len(rubrics[case])
+                or any(x is not None and (type(x) is not int or not 0 <= x <= 2) for x in scores)):
+            raise ValueError("Invalid human score row")
+        pair = pairs.setdefault((case, rep), {})
+        if variant in pair:
+            raise ValueError("Duplicate benchmark variant")
+        if row.get("status") != "complete" or None in scores:
+            pair[variant] = None
+        else:
+            pair[variant] = sum(scores) / (2 * len(scores))
+    repetitions = max(rep for _, rep in pairs)
+    if set(pairs) != {(case, rep) for case in rubrics for rep in range(1, repetitions+1)}:
+        raise ValueError("Benchmark report omits task/repetition pairs")
+    if any(set(p) != {"scoped_baseline", "deep"} for p in pairs.values()):
+        raise ValueError("Benchmark report lacks paired variant")
+    complete = [p for p in pairs.values() if all(v is not None for v in p.values())]
+    # Do not publish a positive aggregate if incomplete/failed cases were omitted.
+    return {"pairs": len(pairs), "scored_pairs": len(complete),
+            "complete": len(complete) == len(pairs),
+            "baseline_mean": sum(p["scoped_baseline"] for p in complete)/len(pairs) if len(complete) == len(pairs) else None,
+            "deep_mean": sum(p["deep"] for p in complete)/len(pairs) if len(complete) == len(pairs) else None,
+            "paired_delta": sum(p["deep"]-p["scoped_baseline"] for p in complete)/len(pairs) if len(complete) == len(pairs) else None,
+            "limitations": "Operator-entered quality scores, not an automated factual or visual proof."}

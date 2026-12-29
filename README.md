@@ -76,7 +76,7 @@ Enable features in the same TOML as needed:
 
 - `[gateway] intelligence = true`: automatic repository context for enrolled agents.
 - `[intelligence.lifecycle] enabled = true`: managed indexing, task context, verification and candidate lessons ([lifecycle](docs/knowledge-lifecycle.md)).
-- Optional [Funes and Serena/clangd](docs/managed-intelligence-tools.md), [public research and opt-in HIGH-reasoning deep research](docs/live-research.md) and [monitoring / external services](docs/deployment.md).
+- Optional [Funes and Serena/clangd](docs/managed-intelligence-tools.md), [public research, opt-in HIGH-reasoning deep research and research-backed visual review](docs/live-research.md) and [monitoring / external services](docs/deployment.md).
 
 ## Run
 
@@ -110,4 +110,4 @@ Explicit deployment reports local service actions and replaces changed, Harness-
 
 ## Status
 
-In development; not production-ready. Real host/model/sandbox acceptance and measured coding-quality improvements remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md) and [coding benchmarks](docs/intelligence-hardening.md). Single-tenant: use a trusted private network with firewall restrictions; do not expose the stack publicly.
+In development; not production-ready. Deep-research and visual feedback contracts/benchmarks are implemented; real host/model/sandbox/browser acceptance and measured quality improvements remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md) and [coding benchmarks](docs/intelligence-hardening.md). Single-tenant: use a trusted private network with firewall restrictions; do not expose the stack publicly.

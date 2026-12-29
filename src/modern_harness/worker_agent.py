@@ -342,6 +342,14 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             from .session_memory import prepare
             memory_path, memory_root = prepare(cfg.intelligence.session_memory, selection, managed_cache(), config_dir)
         generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None, live_check=check_live)
+        from .lifecycle_config import selected_visual_capture
+        visual_spec = selected_visual_capture(cfg.intelligence.lifecycle, selection) if (
+            checkpoint_id and not check and not refresh_only and cfg.server.intelligence) else None
+        if visual_spec is not None:
+            visual_path = config_dir / "visual-capture.json"
+            visual_path.write_text(visual_spec.model_dump_json())
+            visual_path.chmod(0o600)
+            generated["mcp"]["servers"]["harness_knowledge"]["environment"]["HARNESS_VISUAL_CAPTURE_SPEC"] = str(visual_path)
         file = config_dir / "opencode.json"
         file.write_text(json.dumps(generated, indent=2))
         file.chmod(0o600)

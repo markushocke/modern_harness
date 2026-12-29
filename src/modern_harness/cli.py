@@ -36,12 +36,13 @@ def main():
     from . import research_cli
     research_cli.configure(sub.add_parser("research", help="Operator-only public research"))
     intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
-    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "history", "gateway-check", "benchmark-model", "benchmark-code", "benchmark-research", "funes-setup", "benchmark-memory"])
+    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "history", "gateway-check", "benchmark-model", "benchmark-code", "benchmark-research", "qualify-research", "score-research", "funes-setup", "benchmark-memory"])
     intelligence.add_argument("project", nargs="?")
     intelligence.add_argument("--workspace")
     intelligence.add_argument("--repository")
     intelligence.add_argument("--config")
     intelligence.add_argument("--cases", help="JSON gold cases for benchmark-context")
+    intelligence.add_argument("--report", help="Locally scored paired research benchmark report")
     intelligence.add_argument("--max-chars", type=int, default=12000)
     intelligence.add_argument("--repetitions", type=int, default=2)
     intelligence.add_argument("--max-tokens", type=int, default=256)
@@ -122,6 +123,16 @@ def main():
                     result = compare(cfg, config_path, selection, managed_cache(), cases, folder,
                                      repetitions=args.repetitions, max_tokens=args.max_tokens,
                                      idle_confirmed=args.idle_confirmed)
+            elif args.action == "qualify-research":
+                from .research_qualification import qualify
+                from .lifecycle import session_lock
+                with session_lock():
+                    result = qualify(cfg, selection, idle_confirmed=args.idle_confirmed)
+            elif args.action == "score-research":
+                if not args.report:
+                    raise ValueError("score-research requires --report")
+                from .research_benchmark import score_report
+                result = score_report(args.report)
             elif args.action == "benchmark-research":
                 if not args.cases:
                     raise ValueError("benchmark-research requires --cases")

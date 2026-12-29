@@ -279,6 +279,8 @@ pdf_documents = false
 # model_alias = "local-vision"
 # max_topics = 2
 # max_images_per_topic = 2
+# review_artifacts = false
+# max_review_rounds = 3
 ```
 
 All existing broker, consent, session-scope, egress and project-veto rules
@@ -372,12 +374,119 @@ limitations are transient, labeled advisory, and not passed to learning
 as textual evidence. Visual comparisons are not measurements or proof.
 An unavailable vision route or missing requested comparison is incomplete.
 Image search engine availability and backend image/context tokenization
-require target testing. Worker-side screenshot/render comparison and OCR/video
-are still open.
+require target testing. OCR and video ingestion are outside this increment;
+multiple timestamped screenshots do not prove continuous motion.
+
+### Research-backed artifact review
+
+The managed worker can now close the visual feedback loop without a second
+network or database service. This is separate from build/JUnit verification.
+It requires a qualified **local** vision alias, the operator's explicit
+`review_artifacts = true` setting under `deep.visual`, and an enrolled
+capture recipe on the writable primary project. No project recipe, denied
+workspace live research, or a benchmark/probe session means no private artifact
+review grant. A declared alias must exist in the local gateway route table.
+Do not enable on a text-only Strata profile or any externally hosted model.
+
+Merge an operator recipe into the existing project enrollment (example for
+a standalone HTML artifact; use the actual approved input list and installed
+browser path, not these illustrative paths):
+
+```toml
+[intelligence.lifecycle.research.live.deep.visual]
+model_alias = "local-vision"
+max_topics = 2
+max_images_per_topic = 2
+review_artifacts = true
+max_review_rounds = 3
+
+[[intelligence.lifecycle.projects]]
+root = "/path/to/approved/project"
+
+[intelligence.lifecycle.projects.visual_capture]
+render = ["python3", "-I", "-m", "modern_harness.html_capture", "index.html", "{output}", "--browser-executable", "/path/to/installed/chromium", "--times-ms", "100", "1100", "2100"]
+inputs = ["index.html", "three.min.js"]
+views = ["view-1.png", "view-2.png", "view-3.png"]
+timeout_seconds = 90
+```
+
+The optional `visual-worker` extra installs the Playwright Python adapter
+(`pip install '.[visual-worker]'`); Chromium installation and nono access
+grants are explicit host setup, never automatic. Use the same interpreter as the
+installed Harness. The HTML adapter opens a local file, denies external
+page requests and WebSockets, retains Chromium's sandbox, checks resource/
+script errors, and captures the configured times. Vendor assets locally.
+If the target cannot launch Chromium with its sandbox, use a separately
+qualified operator renderer; no silent no-sandbox fallback. For other tasks
+(e.g. native GUI, CAD, charts), supply a fixed argv renderer that writes the
+listed PNG/JPEG/WebP files under the unique `{output}` directory. No shell
+interpolation, model-selected command or model-selected path.
+
+The workflow:
+
+1. If the task planner identifies an actual visual artifact creation/modification
+   task and requests visual domains, the Gateway creates an active
+   review ID, retaining normalized public reference images in bounded **session
+   memory only** (3 MiB encoded data; one active plan). The initial task context
+   and MCP tool instructions request review after implementation.
+2. `visual_review_status` exposes the active plan; the agent calls
+   `review_visual_result(review_id)` after creating or modifying the artifact.
+   The worker executes only the enrolled capture recipe inside its existing
+   nono boundary, with a stripped environment and fresh temporary output.
+   Input paths and views are bounded regular files without symlinks or
+   hardlinks; fingerprint explicitly enrolled inputs before and after capture.
+   The Gateway validates/normalizes capture bytes again before inference.
+3. For each visual domain, the local vision model receives the actual artifact
+   frames, public reference frames and relevant research findings. A separate
+   HIGH critic sees the same frames and the proposed analysis. Model-reviewed
+   requires both to support a match, concrete image IDs and two reference
+   sources; gaps/contradictions/failed calls remain open. Corrections go back
+   to the executing agent for edits and a fresh capture.
+4. A reference gap can trigger one distinct public follow-up per domain using
+   only the *original sanitized public query* plus a fixed suffix. It uses
+   the same session search budget. Artifact bytes, private review feedback
+   and file paths **never** become broker requests. New reference views are
+   used on the next review round. The per-plan round limit and a separate
+   24-call session cap bound the visual loop; no recursive infinite agent.
+5. The host checks the final enrolled input hash against the latest
+   model-reviewed capture on exit. Pending, stale, failed or incomplete
+   comparisons make an enrolled managed session exit nonzero. If the planner
+   misses the visual task but enrolled inputs changed or cannot be fingerprinted,
+   the gate reports review_missing, not success. An unchanged artifact without
+   a visual plan is explicitly not planned. The agent remains responsible for
+   source edits; the Harness never executes suggested commands. It cannot
+   guarantee an agent follows the review instructions, but the host gate
+   prevents reporting a missing review as approved. The existing offline
+   build/JUnit gate remains independent.
+
+Only bounded status, counts, capture/input hashes and public reference image
+hashes enter the audit and outcome/Explorer. The raw artifact, evaluation
+text, images and renderer output are not persisted by the research layer.
+The fingerprint is only as complete as the operator's enrolled input list
+(include all relevant code/assets/configuration, even untracked files).
+The worker/session is not an attested renderer and static frames cannot
+establish physics, animation timing, runtime safety or functional correctness.
+Model review is advisory and never creates an approved learning candidate.
+
 
 ### Paired target benchmark (G13)
 
-After configuring deep research on the target and confirming it is idle:
+After configuring candidate local aliases and confirming the target is idle,
+run a **synthetic route qualification probe** (no public search or source
+retention):
+
+```sh
+harness intelligence qualify-research --workspace modern_platform --idle-confirmed
+```
+
+It requests LOW and HIGH for the same fixed arithmetic task, captures exposed
+reasoning token usage and latency, and if vision is configured, tests two
+opposite synthetic inline color images on the local vision route. Correct
+outputs and a positive reasoning token count are observations, not proof of
+the backend honoring the intended HIGH semantics. Inspect the actual
+LiteLLM/Strata route, model/profile and traces before qualification.
+
+Then run the paired domain benchmark:
 
 ```sh
 harness intelligence benchmark-research --workspace modern_platform \
@@ -389,9 +498,24 @@ Only submit public tasks. Fresh scoped sessions, identical requested HIGH
 setting, model alias, task and output budget; alternate baseline/deep order.
 The baseline retains ordinary scoped context lookup but disables live research.
 No source retention, agent tools or workspace edits. The command records timing,
-actual research counters and final answer texts in a host-local mode-0600
+actual research counters (including provider-reported prompt/completion/reasoning tokens where available) and final answer texts in a host-local mode-0600
 report; scores are intentionally blank and require human source/quality checks
-against the case-specific rubric. Do not equate transport success, multiple
+against the case-specific rubric. Enter 0/1/2 for each criterion in every
+sample's `human_scores` field, then summarize the paired comparison:
+
+```sh
+harness intelligence score-research --workspace modern_platform --report /path/to/benchmark-report.json
+```
+
+A missing/failed/unscored pair prevents a positive aggregate, rather than
+dropping inconvenient cases. Do not equate transport success, multiple
 origins, or reviewer agreement with factual correctness. This evaluates text
 answers/designs, not completed or rendered artifacts. Final model HIGH support,
 actual latency and quality gates on Strata remain to be measured.
+
+For end-to-end acceptance, run a normal enrolled `harness work` session on
+an actual public visual task; inspect `harness intelligence lifecycle-status`
+and Explorer for the final visual gate, model-review rounds, reference
+refinements, and independent functional-test outcome. Inspect Strata/Prometheus
+for actual GPU/RAM and latency with the same model configuration. No target
+Strata, SearXNG, OpenCode or nono browser acceptance is implied by contract tests.

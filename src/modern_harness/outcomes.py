@@ -11,6 +11,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .contracts import PUBLIC_RESEARCH_ID
 from .research_reports import DeepResearchReport
+from .artifact_review import ReviewReceipt
 
 
 
@@ -50,11 +51,12 @@ class GatewayAudit(Strict):
     live_references: tuple[LiveReference, ...] = Field(default=(), max_length=36)
     deep_reports: tuple[DeepResearchReport, ...] = Field(default=(), max_length=8)
     deep_reports_truncated: bool = False
+    artifact_review: ReviewReceipt | None = None
     live_research: dict[Literal["planned", "no_gap", "searches", "documents", "denied", "failed",
                                 "fetch_failures", "busy", "retained", "retention_failures", "tool_requests", "tool_results", "empty_result",
                                 "analysis_attempts", "analysis_failures", "followup_searches", "findings",
                                 "single_source", "multiple_origins", "conflicted", "retained_findings", "finding_retention_failures",
-                                "deep_model_calls", "deep_reasoning_reported", "deep_planned", "deep_topics", "deep_critic_reviews", "deep_syntheses",
+                                "deep_model_calls", "deep_reasoning_reported", "deep_prompt_tokens", "deep_completion_tokens", "deep_reasoning_tokens", "deep_planned", "deep_topics", "deep_critic_reviews", "deep_syntheses",
                                 "deep_unqualified_model", "deep_no_gap", "deep_stage_failures", "deep_budget_exhausted",
                                 "deep_reviewed", "deep_incomplete", "deep_topic_reviewed", "deep_topic_incomplete",
                                 "deep_topic_unresearched", "deep_finding_single_source", "deep_finding_multiple_origins",
@@ -63,7 +65,10 @@ class GatewayAudit(Strict):
                                 "deep_indexed_failures", "deep_report_failures", "deep_pdf_documents",
                                 "deep_visual_searches", "deep_visual_images", "deep_visual_calls",
                                 "deep_visual_compared", "deep_visual_incomplete", "deep_visual_fetch_failures",
-                                "deep_visual_failures"], int] = Field(default_factory=dict)
+                                "deep_visual_failures", "artifact_planned", "artifact_review_rounds",
+                                "artifact_review_calls", "artifact_reasoning_reported", "artifact_prompt_tokens", "artifact_completion_tokens", "artifact_reasoning_tokens", "artifact_followup_searches",
+                                "artifact_review_failures", "artifact_model_reviewed", "artifact_changes_requested",
+                                "artifact_incomplete"], int] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def counts(self):
@@ -107,6 +112,8 @@ class Outcome(Strict):
     changed_sources: int = Field(ge=0)
     removed_sources: int = Field(ge=0)
     verification: Literal["not_run", "passed", "failed", "changed", "unavailable"]
+    visual_gate: Literal["not_run", "not_planned", "pending", "incomplete", "changes_requested",
+                         "model_reviewed", "stale_capture", "review_missing", "unavailable"] = "not_run"
     test_evidence: tuple[VerificationEvidence, ...] = Field(default=(), max_length=8)
     candidates: tuple[LessonRef, ...] = Field(default=(), max_length=30)
     gateway: GatewayAudit | None = None
@@ -127,6 +134,9 @@ class Outcome(Strict):
             raise ValueError("Gateway lesson outside workspace or public research scope")
         if len({x.repository_id for x in self.test_evidence}) != len(self.test_evidence):
             raise ValueError("Duplicate verification scope")
+        if self.visual_gate == "model_reviewed" and (not self.gateway or not self.gateway.artifact_review
+                                                     or self.gateway.artifact_review.status != "model_reviewed"):
+            raise ValueError("Visual gate lacks model-reviewed capture receipt")
         if self.verification == "passed":
             if not self.test_evidence or self.primary not in {x.repository_id for x in self.test_evidence}:
                 raise ValueError("Passed verification requires evidence from the primary owner")
@@ -259,6 +269,14 @@ def from_lifecycle(report, repositories, *, final_snapshot=None):
                 status = "unavailable"
     if report["state"] != "completed" and status == "passed":
         status = "unavailable"
+    visual_gate = "not_run"
+    if "visual_review" in stages:
+        value = result("visual_review")
+        visual_gate = value.get("status", "unavailable")
+        if visual_gate == "audit_unavailable":
+            visual_gate = "unavailable"
+        if visual_gate == "model_reviewed" and value.get("verified") is not True:
+            visual_gate = "unavailable"
     changes = result("detect_changes")
     refs = {(repositories[x["repository"]], x["id"]) for x in result("learning").get("stored", [])
             if x["repository"] in repositories}
@@ -268,6 +286,6 @@ def from_lifecycle(report, repositories, *, final_snapshot=None):
                    changes_observed=stages.get("detect_changes", {}).get("status") == "ok",
                    changed_sources=sum(x["changed"] for x in changes.values()),
                    removed_sources=sum(x["removed"] for x in changes.values()),
-                   verification=status, test_evidence=tuple(evidence) if status == "passed" else (),
+                   verification=status, visual_gate=visual_gate, test_evidence=tuple(evidence) if status == "passed" else (),
                    candidates=tuple(LessonRef(repository_id=rid, lesson_id=i) for rid, i in sorted(refs)),
                    gateway=report.get("gateway_audit"), session_memory=report.get("session_memory"))

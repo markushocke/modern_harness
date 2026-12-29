@@ -1,0 +1,83 @@
+"""Optional standalone HTML capture adapter for a host-enrolled visual recipe.
+
+Requires an explicitly installed Playwright/Chromium. It never installs or
+downloads anything. Run inside the existing nono worker, not on the host.
+"""
+import argparse
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from .visual_capture import relative_path
+
+
+def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=1024, height=768):
+    from playwright.sync_api import sync_playwright
+    relative_path(entry)
+    root = Path.cwd().resolve()
+    page_path = (root / entry).resolve(strict=True)
+    target = Path(output).resolve(strict=True)
+    executable = Path(browser_executable)
+    if (not page_path.is_relative_to(root) or not page_path.is_file()
+            or page_path.suffix.lower() not in (".html", ".htm")
+            or not target.is_dir() or not executable.is_absolute() or not executable.is_file()
+            or not 1 <= len(times_ms) <= 3 or list(times_ms) != sorted(set(times_ms))
+            or any(t < 0 or t > 10000 for t in times_ms)
+            or not 320 <= width <= 1600 or not 240 <= height <= 1200):
+        raise ValueError("Invalid local HTML capture arguments")
+    failures = []
+    with sync_playwright() as playwright:
+        # Keep Chromium's native sandbox on. No no-sandbox fallback; target
+        # compatibility is an explicit operator acceptance gate.
+        browser = playwright.chromium.launch(executable_path=str(executable), headless=True,
+            chromium_sandbox=True, timeout=30_000, args=["--disable-background-networking",
+                "--disable-component-update", "--host-resolver-rules=MAP * ~NOTFOUND"])
+        try:
+            context = browser.new_context(viewport={"width": width, "height": height},
+                                          service_workers="block", accept_downloads=False)
+            def route(request):
+                url = urlsplit(request.request.url)
+                if (url.scheme in ("data", "blob", "about") or
+                    (url.scheme == "file" and Path(unquote(url.path)).resolve().is_relative_to(root))):
+                    request.continue_()
+                else:
+                    failures.append("External or out-of-project resource")
+                    request.abort()
+            context.route("**/*", route)
+            def websocket(socket):
+                failures.append("WebSocket not allowed during capture")
+                socket.close()
+            context.route_web_socket("**/*", websocket)
+            page = context.new_page()
+            page.on("pageerror", lambda _: failures.append("Page script exception"))
+            page.on("requestfailed", lambda _: failures.append("Resource load failed"))
+            page.on("console", lambda m: failures.append("Console error") if m.type == "error" else None)
+            page.goto(page_path.as_uri(), wait_until="load", timeout=30_000)
+            previous = 0
+            for index, timestamp in enumerate(times_ms, 1):
+                page.wait_for_timeout(timestamp - previous)
+                previous = timestamp
+                if failures or page.url != page_path.as_uri():
+                    raise ValueError("HTML capture failed: script/resource/navigation error")
+                # Fresh filenames expected by the spec; the enclosing worker
+                # enforces input digests, process deadline and image limits.
+                page.screenshot(path=str(target / f"view-{index}.png"), timeout=15_000)
+            if failures:
+                raise ValueError("HTML capture reported errors")
+        finally:
+            browser.close()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("entry")
+    parser.add_argument("output")
+    parser.add_argument("--browser-executable", required=True)
+    parser.add_argument("--times-ms", type=int, nargs="+", default=[0, 1000, 2000])
+    parser.add_argument("--width", type=int, default=1024)
+    parser.add_argument("--height", type=int, default=768)
+    args = parser.parse_args()
+    render(args.entry, args.output, args.browser_executable, args.times_ms, args.width, args.height)
+
+
+if __name__ == "__main__":
+    main()

@@ -9,7 +9,7 @@ import httpx
 from .credentials import load_key
 from .gateway_context import MAX_AUTO_TOPICS, ResearchTrigger, Scope
 from .repository import identity
-from .lifecycle_config import selected_live_policy
+from .lifecycle_config import selected_live_policy, selected_visual_capture
 
 
 @contextmanager
@@ -35,7 +35,8 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                                      for checkout in ordered),
                   model=cfg.server.model, context=cfg.agent.context, output=cfg.agent.output,
                   lessons=cfg.intelligence.learning, public_research=cfg.intelligence.public_research,
-                  research_topics=topics, live_research=live is not None)
+                  research_topics=topics, live_research=live is not None,
+                  artifact_review=bool(checkpoint_id and not live_probe and selected_visual_capture(lifecycle, selection)))
     url = cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session"
     with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, transport=transport) as http:
         try:
@@ -84,6 +85,8 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                     result.raise_for_status()
                     audit = GatewayAudit.model_validate(result.json())
                     from .contracts import PUBLIC_RESEARCH_ID
+                    if audit.artifact_review and not scope.artifact_review:
+                        raise ValueError("Unexpected visual review outside registered scope")
                     if any(ref.repository_id not in scope.repositories and not (
                             scope.public_research and scope.lessons and str(ref.repository_id) == PUBLIC_RESEARCH_ID)
                            for ref in audit.lesson_references):

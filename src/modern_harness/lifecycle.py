@@ -286,6 +286,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
     report = Report(selection, folder)
     exit_code = 1
     repositories = {}
+    initial_visual_digest = None
     def repository_ids():
         from .repository import identity
         return {c.name: identity(c.root, managed_cache() / "index.json")["repository_id"] for c in selection.checkouts}
@@ -300,6 +301,14 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         report.save()
 
     def finish(code, *, interrupted=False, failed=False):
+        from .lifecycle_config import selected_visual_capture
+        visual = selected_visual_capture(settings, selection) if cfg.server.intelligence else None
+        if visual and not interrupted and not failed:
+            from .visual_capture import final_review
+            result = report.stage("visual_review", lambda: final_review(selection.cwd, visual, report.data.get("gateway_audit"),
+                            initial_digest=initial_visual_digest))
+            if result is None or result.get("verified") is False:
+                code = code or 1
         report.finish(code, interrupted=interrupted)
         if failed:
             report.data["state"] = "failed"
@@ -323,6 +332,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         if settings.publish_outcomes and recorded is not None and not interrupted and not failed:
             from .outcomes import Outcome
             report.stage("publish_outcome", lambda: publish_outcome(cfg, Outcome.model_validate(report.data["outcome"])))
+        return code
     try:
         validate_launch(cfg, config_path, selection, require_key=False)
         if start_services is not None:
@@ -355,6 +365,16 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
                 before_all = snapshot(selection, cache=managed_cache())
                 return {"files": before_all["files"], "snapshot": before_all["snapshot"]}
             report.stage("capture_build_inputs", capture_all)
+        from .lifecycle_config import selected_visual_capture
+        visual = selected_visual_capture(settings, selection) if cfg.server.intelligence else None
+        if visual:
+            from .visual_capture import input_digest
+            try:
+                initial_visual_digest = input_digest(selection.cwd, visual)
+            except (OSError, ValueError):
+                # Newly created files may not yet exist. Require a later
+                # actual review instead of assuming unchanged inputs.
+                initial_visual_digest = None
         # Existing launch invokes the startup refresh (including LAN preflight).
         report.data["stages"]["agent"] = {"status": "running", "started_at": now()}
         report.save()
@@ -408,8 +428,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         if not changed and not hints and not build_inputs_changed:
             for name in ("verification", "final_index", "graph_refresh", "learning"):
                 report.skip(name, "No eligible tracked source changes or task checkpoints")
-            finish(exit_code)
-            return exit_code
+            return finish(exit_code)
 
         # The primary profile is the integration gate; also verify changed
         # writable siblings using their own explicitly enrolled owner profiles.
@@ -471,8 +490,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
             for name, paths in hints.items():
                 learning_sources.setdefault(name, {"changed": paths, "removed": 0})
             report.stage("learning", lambda: learn_changed(cfg, selection, learning_sources))
-        finish(exit_code)
-        return exit_code
+        return finish(exit_code)
     except KeyboardInterrupt:
         for stage in report.data["stages"].values():
             if stage["status"] == "running":

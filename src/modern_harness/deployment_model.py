@@ -311,6 +311,11 @@ class Topology(Strict):
             supplied = self.intelligence.lifecycle.research
             if supplied.live and (not self.intelligence.lifecycle.enabled or not self.gateway.intelligence):
                 raise ValueError("Live research requires the enabled lifecycle and intelligence gateway")
+            if supplied.live and supplied.live.deep:
+                deep = supplied.live.deep
+                qualified = set(deep.model_aliases) | ({deep.visual.model_alias} if deep.visual else set())
+                if not qualified <= set(aliases):
+                    raise ValueError("Deep research model aliases must exist in the declared local gateway routes")
             if "broker" in supplied.model_fields_set and supplied.broker != self.url("research"):
                 raise ValueError("Configure research broker URL only via placement.research")
         if "knowledge" in self.placement and self.runtime("knowledge") == "compose" and "qdrant" in self.placement:

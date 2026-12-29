@@ -178,15 +178,18 @@ See [comparative research](docs/live-research.md#g--comparative-research-and-reu
   source identities, revalidation at candidate persistence, evidence-linked
   synthesis and opt-in durable advisory research reports in the existing
   outcome store/Explorer. No automatic promotion to approved knowledge.
-- G12 (partial): opt-in bounded PDF extraction and vision-reference retrieval/
-  comparison through the existing broker. Media decoder subprocess resource
-  limits and image normalization; explicit qualified local vision model.
-  Remaining: rendered artifact/worker-side visual result validation and target
-  deployment acceptance. No OCR or video ingestion.
-- G13 (partial): paired real-route benchmark command and three public task
-  cases/rubrics, fresh scoped sessions and identical requested HIGH settings.
-  Remaining: run on actual target, verify HIGH/vision support, inspect source
-  quality and grade answers, measure end-to-end execution and client deadlines.
+- G12: opt-in bounded PDF extraction and vision-reference ingestion, local
+  fresh artifact capture via an operator-enrolled worker recipe (standalone
+  HTML adapter or generic renderer), two-stage visual feedback, scoped
+  follow-up reference queries, bounded review rounds, final enrolled-input
+  hash gate and audit/Explorer. Model comparisons remain advisory, separate
+  from build/JUnit; OCR/video are outside this increment.
+- G13: paired real-route benchmark on three public domains, a synthetic
+  LOW/HIGH and vision qualification probe, reported token usage/latency,
+  explicit operator rubric score reduction with no omission of failed pairs.
+  Real target acceptance remains open: verify backend HIGH semantics, search
+  and vision support, run and score paired tasks, validate nono/browser/agent
+  end-to-end, measure latency/resources and OpenCode timeouts.
   Deterministic contract tests do not establish factual quality or real model
   performance.
 

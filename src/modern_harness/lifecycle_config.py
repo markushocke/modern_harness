@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .verification import VerificationSpec
+from .visual_capture import VisualCaptureSpec
 
 
 class Strict(BaseModel):
@@ -41,6 +42,7 @@ class GraphBuildSpec(Strict):
 class ProjectLifecycle(Strict):
     root: str
     verification: VerificationSpec | None = None
+    visual_capture: VisualCaptureSpec | None = None
     graph: GraphBuildSpec | None = None
     allow_live_research: bool = True  # global opt-in still required; false vetoes entire workspace
 
@@ -113,6 +115,16 @@ class VisualResearch(Strict):
     model_alias: str = Field(min_length=1, max_length=200)
     max_topics: int = Field(default=2, ge=1, le=4)
     max_images_per_topic: int = Field(default=2, ge=1, le=3)
+    # Private artifacts flow only to the explicitly qualified local vision route.
+    # A separate enrolled worker capture spec and scope grant are also required.
+    review_artifacts: bool = False
+    max_review_rounds: int = Field(default=3, ge=1, le=4)
+
+    @model_validator(mode="after")
+    def review_limits(self):
+        if self.review_artifacts and self.max_images_per_topic < 2:
+            raise ValueError("Artifact review requires at least two reference images")
+        return self
 
 
 class DeepResearch(Strict):
@@ -230,3 +242,11 @@ def selected_live_policy(lifecycle, selection):
         if project is not None and not project.allow_live_research:
             return None
     return lifecycle.research.live
+
+def selected_visual_capture(lifecycle, selection):
+    live = selected_live_policy(lifecycle, selection)
+    if (not live or not live.deep or not live.deep.visual or not live.deep.visual.review_artifacts
+            or selection.get().access != "write"):
+        return None
+    profile = lifecycle.for_root(selection.cwd)
+    return profile.visual_capture if profile else None

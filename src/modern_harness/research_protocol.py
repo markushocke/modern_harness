@@ -65,3 +65,21 @@ async def post_json(http, endpoint, payload, limit=MAX_BODY):
     return json.loads(raw)
 
 
+
+
+def record_usage(discovery, state, response, prefix, maximum):
+    """Report only validated provider counters, never hidden reasoning or text."""
+    usage = response.get("usage")
+    if not isinstance(usage, dict):
+        return False
+    for name, bound in (("prompt_tokens", 262144), ("completion_tokens", maximum)):
+        value = usage.get(name)
+        if type(value) is int and 0 <= value <= bound:
+            discovery.count(state, prefix + "_" + name, value)
+    details = usage.get("completion_tokens_details")
+    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    if type(reasoning) is int and 0 < reasoning <= maximum:
+        discovery.count(state, prefix + "_reasoning_reported")
+        discovery.count(state, prefix + "_reasoning_tokens", reasoning)
+        return True
+    return False

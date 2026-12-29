@@ -74,6 +74,7 @@ class Scope(BaseModel):
     public_research: bool = False
     research_topics: tuple[ResearchTrigger, ...] = Field(default=(), max_length=8)
     live_research: bool = False
+    artifact_review: bool = False
 
     @model_validator(mode="after")
     def check_scope(self):
@@ -84,6 +85,8 @@ class Scope(BaseModel):
                 len({t.id for t in self.research_topics}) != len(self.research_topics)
                 or sum(len(term.encode("utf-8")) for t in self.research_topics for term in t.terms) > 4000):
             raise ValueError("Research topics require explicit public scope and distinct bounded triggers")
+        if self.artifact_review and not self.live_research:
+            raise ValueError("Artifact review requires a scoped live research session")
         if self.live_research and not self.public_research:
             raise ValueError("Live research requires explicit public research scope")
         if self.output >= self.context:
@@ -331,6 +334,11 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None)
             block = FIXED_NOTICE + encode(proposed).decode() + "\n[End retrieved reference data]"
         except (ValueError, UnicodeError, RecursionError):
             return raw, "retrieval_error", []
+        if scope.artifact_review and any(x.get("kind") == "live_artifact_review_plan" for x in proposed):
+            block += ("\n[Modern Harness operator-configured artifact review: after creating or modifying the visual "
+                      "artifact, use visual_review_status and review_visual_result with the current review ID. "
+                      "Apply specific corrections and repeat within the remaining budget. Report incomplete "
+                      "or unavailable review honestly; do not claim functional verification from images.]")
         result = _inject(body, raw, pos, block, budget)
         # Oversized fragments are skipped, not cut in the middle of a source.
         if result is not None:

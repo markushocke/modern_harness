@@ -21,6 +21,7 @@ from prometheus_client import CollectorRegistry, Counter, Histogram, make_asgi_a
 from starlette.requests import ClientDisconnect
 
 from .outcomes import GatewayAudit, LessonRef, LiveReference
+from .artifact_review import CaptureRequest, CaptureView, review
 from .lifecycle_config import LiveResearch
 from .live_research import LiveState, LiveDiscovery
 from .gateway_context import CHAT_FIELDS, LOCAL_EXTENSIONS, EMBED_FIELDS, Scope, TurnCache, enrich
@@ -79,7 +80,8 @@ class Session:
                             lesson_references_truncated=self.lessons_truncated,
                             live_research=self.live.audit(), live_references=tuple(self.live_references.values()),
                             deep_reports=tuple(self.live.deep_reports),
-                            deep_reports_truncated=self.live.deep_reports_truncated)
+                            deep_reports_truncated=self.live.deep_reports_truncated,
+                            artifact_review=self.live.review_plan.receipt() if self.live.review_plan else None)
 
 
 
@@ -258,7 +260,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                             "Accept-Encoding": "identity"}, trust_env=False, follow_redirects=False,
                         timeout=httpx.Timeout(live_policy.timeout_seconds, connect=5), transport=research_transport))
                     app.state.discovery = LiveDiscovery(live_policy, model_http, broker,
-                        knowledge_http=knowledge_http, credentials=(key, admin_key, research_key), observe=lambda event: research_events.labels(event).inc())
+                        knowledge_http=knowledge_http, credentials=(key, admin_key, research_key), observe=lambda event, amount=1: research_events.labels(event).inc(amount))
                 yield
         sessions.clear()
 
@@ -297,6 +299,9 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             return error(400, "Invalid workspace scope", "invalid_scope")
         if scope.live_research and live_policy is None:
             return error(409, "Live research is not enabled on this gateway", "live_research_disabled")
+        if scope.artifact_review and not (live_policy and live_policy.deep and live_policy.deep.visual
+                                          and live_policy.deep.visual.review_artifacts):
+            return error(409, "Artifact review is not enabled on this gateway", "artifact_review_disabled")
         if scope.model not in allowed_models:
             return error(403, "Model is not approved for scoped retrieval", "model_not_allowed")
         remove_expired()
@@ -352,7 +357,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         async def discover():
             app.state.discovery.count(session.live, "tool_requests")
             refs = await app.state.discovery.discover(session.live, session.scope,
-                question.strip(), [], turn)
+                question.strip(), [], turn, artifact_plan=False)
             # Align the server's serialized response with the MCP client's
             # 64 KiB wire bound, preserving primary evidence before assessments.
             selected = []
@@ -371,6 +376,80 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             return JSONResponse(payload, headers={"Cache-Control": "no-store"})
         result = await prepare_until_disconnect(request, discover)
         return result if result is not None else Response(status_code=499)
+
+    @app.get(SESSION_PATH + "/artifact-review")
+    async def artifact_status(request: Request):
+        ok, session = authorized(request)
+        if not ok or session is None or not session.scope.artifact_review or app.state.discovery is None:
+            return error(403, "Artifact review scope required", "forbidden")
+        plan = session.live.review_plan
+        result = plan.brief() if plan else {"status": "not_planned"}
+        if plan:
+            result["remaining_rounds"] = live_policy.deep.visual.max_review_rounds - plan.round
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.post(SESSION_PATH + "/artifact-review")
+    async def artifact_compare(request: Request):
+        ok, session = authorized(request)
+        if not ok or session is None or not session.scope.artifact_review or app.state.discovery is None:
+            return error(403, "Artifact review scope required", "forbidden")
+        discovery = app.state.discovery
+        plan = session.live.review_plan
+        if plan is None:
+            return error(409, "No active research-backed artifact review", "review_not_planned")
+        try:
+            raw = await limited_body(request)
+            if raw is None or len(raw) > 3 * 1024 * 1024:
+                return error(413, "Capture exceeds byte budget", "capture_too_large")
+            capture = CaptureRequest.model_validate_json(raw)
+        except (ValueError, ClientDisconnect, TimeoutError, RecursionError):
+            return error(400, "Invalid normalized artifact capture", "invalid_capture")
+        if plan.id != capture.review_id or plan is not session.live.review_plan:
+            return error(409, "Artifact review plan is stale", "stale_review")
+        if plan.busy or discovery.capacity.locked():
+            return error(409, "Research/visual review busy", "review_busy")
+        if plan.round >= live_policy.deep.visual.max_review_rounds:
+            return error(409, "Artifact review round limit exhausted", "review_budget")
+        plan.busy = True
+        plan.round += 1
+        plan.status = "incomplete"
+        plan.input_digest = None
+        plan.view_digests = ()
+        plan.reference_digests = ()
+        discovery.count(session.live, "artifact_review_rounds")
+        async def compare():
+            try:
+                # Decode and normalize again at the trusted boundary, not just
+                # a magic-byte check on arbitrary session-client data. Do not
+                # forward private images anywhere other than the local vision route.
+                import base64
+                from .research import decode_media
+                async with discovery.capacity, asyncio.timeout(live_policy.timeout_seconds):
+                    # Charge a failed decoder attempt as well; do not preserve a
+                    # previous positive review if a requested new capture fails.
+                    plan.status = "incomplete"
+                    views = []
+                    for view in capture.views:
+                        data = await asyncio.to_thread(decode_media, base64.b64decode(view.data, validate=True), "image/jpeg")
+                        if data["width"] != view.width or data["height"] != view.height:
+                            raise ValueError("Invalid capture dimensions")
+                        views.append(CaptureView(**data, digest=hashlib.sha256(base64.b64decode(data["data"])).hexdigest()))
+                    result = await review(discovery, session.live, session.scope, plan,
+                        capture.model_copy(update={"views": views}))
+                    if plan is not session.live.review_plan:
+                        return error(409, "Artifact review superseded", "stale_review")
+                    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+            except (ValueError, KeyError, TypeError, OSError, httpx.HTTPError, TimeoutError):
+                discovery.count(session.live, "artifact_review_failures")
+                return error(409, "Artifact review incomplete", "review_incomplete")
+            finally:
+                plan.busy = False
+        try:
+            result = await prepare_until_disconnect(request, compare)
+            return result if result is not None else Response(status_code=499)
+        finally:
+            # The operation may be cancelled before the coroutine starts.
+            plan.busy = False
 
     @app.get(SESSION_PATH + "/live-documents")
     async def session_documents(request: Request):

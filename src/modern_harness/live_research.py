@@ -80,6 +80,8 @@ class LiveState:
     indexed_evidence: dict = field(default_factory=dict)
     deep_reports: list = field(default_factory=list)
     deep_reports_truncated: bool = False
+    review_plan: object | None = None
+    review_calls: int = 0
 
     def remember(self, doc):
         size = len(doc.text.encode("utf-8"))
@@ -102,7 +104,7 @@ class LiveState:
 
 
 class LiveDiscovery:
-    def __init__(self, policy, model_http, broker_http, *, knowledge_http=None, credentials=(), observe=lambda event: None):
+    def __init__(self, policy, model_http, broker_http, *, knowledge_http=None, credentials=(), observe=lambda event, amount=1: None):
         self.policy = policy
         self.model = model_http
         self.broker = broker_http
@@ -112,9 +114,9 @@ class LiveDiscovery:
         # Per gateway process, no waiting queue behind lengthy research.
         self.capacity = asyncio.Semaphore(2)
 
-    def count(self, state, event):
-        state.counts[event] += 1
-        self.observe(event)
+    def count(self, state, event, amount=1):
+        state.counts[event] += amount
+        self.observe(event, amount)
 
     async def search(self, state, search, hits, fragments=None, *, diverse=False):
         self.count(state, "searches")
@@ -184,7 +186,7 @@ class LiveDiscovery:
             if len(seen) >= self.policy.max_documents:
                 break
 
-    async def discover_deep(self, state, scope, query, candidates, turn):
+    async def discover_deep(self, state, scope, query, candidates, turn, *, artifact_plan=True):
         """One owned task per turn; concurrent identical calls share its result."""
         policy = self.policy
         if turn in state.seen_turns:
@@ -192,7 +194,7 @@ class LiveDiscovery:
             if pending is not None:
                 await pending.wait()
             return state.turn_refs.get(turn, [])
-        workflow = DeepWorkflow(self, state, scope)
+        workflow = DeepWorkflow(self, state, scope, artifact_plan=artifact_plan)
         if not state.reserve(policy):
             self.count(state, "deep_budget_exhausted")
             return workflow.finish(failed=True, reason="Session search budget exhausted")
@@ -222,10 +224,10 @@ class LiveDiscovery:
                 pending.set()
         return state.turn_refs[turn]
 
-    async def discover(self, state, scope, query, candidates, turn):
+    async def discover(self, state, scope, query, candidates, turn, *, artifact_plan=True):
         policy = self.policy
         if policy.deep:
-            return await self.discover_deep(state, scope, query, candidates, turn)
+            return await self.discover_deep(state, scope, query, candidates, turn, artifact_plan=artifact_plan)
         if turn in state.seen_turns:
             return state.turn_refs.get(turn, [])
         if not state.reserve(policy):

@@ -353,6 +353,12 @@ async function outcomes() {
         (live.deep_incomplete || 0) + " incomplete runs · " +
         (live.deep_indexed_reviewed || 0) + " domains covered from indexed knowledge"));
     }
+    if (item.visual_gate && item.visual_gate !== "not_run") box.append(el("p", "Final visual gate: " + item.visual_gate));
+    if (gateway && gateway.artifact_review) {
+      const review = gateway.artifact_review;
+      box.append(el("p", "Visual artifact review: " + review.status + " · " +
+        review.domains + " domains · " + review.round + " rounds. Model assessment, not functional verification."));
+    }
     if (gateway) for (const report of (gateway.deep_reports || [])) {
       const section = el("details");
       section.append(el("summary", "Research report · " + report.status + " · " +
