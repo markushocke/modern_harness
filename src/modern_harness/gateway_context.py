@@ -289,7 +289,7 @@ def suggest_topics(scope, query, selected, queue):
             queue.append(topic.id)
 
 
-async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None):
+async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None, on_local_failure=None):
     query, budget, outcome, pos = query_and_budget(body, raw, scope)
     if query is None:
         return raw, outcome, []
@@ -311,12 +311,18 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None)
     # A new user turn always searches current indexed snapshots, even if a
     # prior identical turn existed. Remove that cache entry on failed retrieval.
     cache.entries.pop(turn, None)
+    local_failed = False
     try:
         candidates = await retrieve(http, scope, query)
     except (httpx.HTTPError, TimeoutError, ValueError, UnicodeError, RecursionError):
         # Retrieval is advisory. Never silently search a different repository,
         # retry inference, or include partially validated out-of-scope results.
-        return raw, "retrieval_error", []
+        if not scope.live_research or live_discover is None:
+            return raw, "retrieval_error", []
+        local_failed = True
+        candidates = []
+        if on_local_failure is not None:
+            on_local_failure()
     if scope.live_research and live_discover is not None:
         live = await live_discover(query, candidates, turn)
         # Reserve a lane for fresh web evidence without replacing primary code
@@ -346,9 +352,11 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None)
             output, selected_block = result, block
         if len(selected) == MAX_ROWS:
             break
-    suggest_topics(scope, query, selected, topic_queue)
+    # An outage is not evidence that an operator-curated topic is missing.
+    if not local_failed:
+        suggest_topics(scope, query, selected, topic_queue)
     if selected:
         references = [{key: value for key, value in item.items() if key != "text"} for item in selected]
         cache.put(turn, selected_block, references)
         return output, "enriched", references
-    return raw, "no_context", []
+    return raw, "retrieval_error" if local_failed else "no_context", []

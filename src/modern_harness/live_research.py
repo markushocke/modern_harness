@@ -19,7 +19,7 @@ from .research_analysis import compare, pick_fragment, ResearchExport, SourceFra
 from .research_knowledge import IndexedFragment
 from .research_protocol import blocked, tokens, safe_query, post_json, checked_document
 from .learning_contracts import Candidate
-from .deep_research import DeepWorkflow
+from .deep_research import DeepWorkflow, STAGE_ERRORS
 
 PLANNER_NOTICE = (
     "You are a public research planner for a local assistant. Decide whether external public knowledge "
@@ -212,10 +212,9 @@ class LiveDiscovery:
             async with self.capacity, asyncio.timeout(policy.timeout_seconds):
                 await workflow.run(query, candidates)
                 failed = False
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError,
-                httpx.HTTPError, TimeoutError, RecursionError):
-            self.count(state, "deep_stage_failures")
-            reason = "Research deadline or stage failed"
+                reason = None
+        except STAGE_ERRORS as exc:
+            reason = workflow.record_failure(exc)
         finally:
             try:
                 state.turn_refs[turn] = workflow.finish(failed=failed, reason=reason)

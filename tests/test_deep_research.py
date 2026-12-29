@@ -235,3 +235,139 @@ def test_concurrent_same_turn_waits_for_one_owned_research_workflow():
             assert not state.deep_pending
 
     asyncio.run(exercise())
+
+
+def test_oversized_question_is_repaired_with_schema_and_shared_budget():
+    class RepairProviders(DeepProviders):
+        async def model(self, request):
+            body = json.loads(request.content)
+            if body["messages"][0]["content"] == PLAN_NOTICE:
+                payload = json.loads(body["messages"][1]["content"])
+                assert payload["response_schema"]["$defs"]["Topic"]["properties"]["question"]["maxLength"] == 240
+                if "repair" not in payload:
+                    self.model_calls.append(body)
+                    bad = {"topics": [{"question": "too long " * 40, "query": ANATOMY}]}
+                    return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                        "message": {"content": json.dumps(bad)}}]})
+                assert payload["repair"]["errors"] == [{"field": "topics.0.question", "type": "string_too_long"}]
+                assert "too long " not in json.dumps(payload)
+            return await super().model(request)
+
+    p = RepairProviders()
+    with TestClient(p.app(**deep_config())) as client:
+        scoped = token(client, public_research=True, live_research=True)
+        assert client.post("/v1/chat/completions", headers=auth(scoped), json=prompt()).status_code == 200
+        counts = audit(client, scoped)
+        assert counts["deep_repair_attempts"] == counts["deep_repair_successes"] == 1
+        assert counts["deep_invalid_schema"] == counts["deep_invalid_length"] == 1
+        assert counts["deep_model_calls"] == 9 and counts["deep_reviewed"] == 1
+
+
+def test_persistently_invalid_plan_row_isolated_and_never_reported_complete():
+    p = DeepProviders()
+    p.plan["topics"][1]["question"] = "too long " * 40
+    with TestClient(p.app(**deep_config(record_reports=True))) as client:
+        scoped = token(client, public_research=True, live_research=True)
+        assert client.post("/v1/chat/completions", headers=auth(scoped), json=prompt()).status_code == 200
+        report = GatewayAudit.model_validate(client.get(SESSION_PATH + "/audit", headers=auth(scoped)).json())
+        assert report.live_research["deep_plan_topics_rejected"] == 1
+        assert report.live_research["deep_repair_attempts"] == 1
+        assert report.live_research["deep_topic_reviewed"] == 1
+        assert report.live_research["deep_incomplete"] == 1
+        assert report.deep_reports[0].reason == "plan: rejected invalid topics"
+        assert [x["query"] for path, x in p.broker_calls if path == "/search"] == [ANATOMY]
+
+
+def test_persistent_domain_schema_failure_does_not_abort_other_domains():
+    class FailingDomainProviders(DeepProviders):
+        async def model(self, request):
+            body = json.loads(request.content)
+            if body["messages"][0]["content"] == ANALYST_NOTICE:
+                payload = json.loads(body["messages"][1]["content"])
+                if "proportions" in payload["question"]:
+                    self.model_calls.append(body)
+                    return httpx.Response(200, json={"choices": [{"finish_reason": "stop",
+                        "message": {"content": '{"claims": "wrong", "gaps": [], "followup_query": null}'}}]})
+            return await super().model(request)
+
+    p = FailingDomainProviders()
+    with TestClient(p.app(**deep_config(record_reports=True))) as client:
+        scoped = token(client, public_research=True, live_research=True)
+        assert client.post("/v1/chat/completions", headers=auth(scoped), json=prompt()).status_code == 200
+        report = GatewayAudit.model_validate(client.get(SESSION_PATH + "/audit", headers=auth(scoped)).json())
+        counts = report.live_research
+        assert counts["deep_analysis_failures"] == counts["deep_stage_schema_failures"] == 1
+        assert counts["deep_topic_reviewed"] == counts["deep_topic_incomplete"] == 1
+        assert counts["deep_syntheses"] == 1 and counts["deep_incomplete"] == 1
+        assert report.deep_reports[0].topics[0].gaps[0].startswith("Research stage failed: analysis: schema")
+        assert "claims: list_type" in report.deep_reports[0].reason
+
+
+def test_local_retrieval_failure_does_not_disable_authorized_public_research():
+    class NoKnowledge(DeepProviders):
+        async def knowledge(self, request):
+            return httpx.Response(503)
+
+    p = NoKnowledge()
+    with TestClient(p.app(**deep_config())) as client:
+        scoped = token(client, public_research=True, live_research=True)
+        response = client.post("/v1/chat/completions", headers=auth(scoped), json=prompt())
+        assert response.status_code == 200 and response.headers["x-harness-context"] == "enriched"
+        assert audit(client, scoped)["local_retrieval_failures"] == 1
+        assert p.broker_calls
+        # No scope permission means no public egress on the same error.
+        previous = len(p.broker_calls)
+        scoped = token(client, public_research=True)
+        response = client.post("/v1/chat/completions", headers=auth(scoped), json=prompt())
+        assert response.headers["x-harness-context"] == "retrieval_error"
+        assert len(p.broker_calls) == previous
+
+
+def test_repair_charges_existing_model_call_budget_without_extra_calls():
+    class RepairAnalysis(DeepProviders):
+        async def model(self, request):
+            body = json.loads(request.content)
+            if body["messages"][0]["content"] == ANALYST_NOTICE:
+                payload = json.loads(body["messages"][1]["content"])
+                if "repair" not in payload:
+                    self.model_calls.append(body)
+                    return httpx.Response(200, json={"choices": [{"finish_reason": "length",
+                        "message": {"content": "incomplete"}}]})
+            return await super().model(request)
+
+    p = RepairAnalysis()
+    p.plan["topics"] = p.plan["topics"][:1]
+    with TestClient(p.app(**deep_config(max_model_calls=4))) as client:
+        scoped = token(client, public_research=True, live_research=True)
+        assert client.post("/v1/chat/completions", headers=auth(scoped), json=prompt()).status_code == 200
+        counts = audit(client, scoped)
+        assert counts["deep_model_calls"] == 4
+        assert counts["deep_repair_attempts"] == counts["deep_repair_successes"] == 1
+        assert counts["deep_invalid_output"] == 1
+        assert counts["deep_incomplete"] == 1 and "deep_syntheses" not in counts
+
+
+def test_all_invalid_plan_rows_report_safe_specific_reason_and_no_web_requests():
+    p = DeepProviders()
+    p.plan["topics"] = [{"question": "too long " * 40, "query": ANATOMY}]
+    with TestClient(p.app(**deep_config(record_reports=True))) as client:
+        scoped = token(client, public_research=True, live_research=True)
+        assert client.post("/v1/chat/completions", headers=auth(scoped), json=prompt()).status_code == 200
+        report = GatewayAudit.model_validate(client.get(SESSION_PATH + "/audit", headers=auth(scoped)).json())
+        assert report.live_research["deep_plan_failures"] == 1
+        assert report.live_research["deep_invalid_length"] == 2
+        assert report.live_research["deep_repair_attempts"] == 1
+        assert report.deep_reports[0].reason == "plan: schema (topics.0.question: string_too_long)"
+        assert not p.broker_calls
+
+
+def test_salvaged_plan_does_not_bypass_disclosure_validation():
+    p = DeepProviders()
+    p.plan["topics"][0]["query"] = "PrivateCheckout credentials"
+    p.plan["topics"][1]["question"] = "too long " * 40
+    with TestClient(p.app(**deep_config(), private_terms=["PrivateCheckout"])) as client:
+        scoped = token(client, public_research=True, live_research=True)
+        assert client.post("/v1/chat/completions", headers=auth(scoped), json=prompt()).status_code == 200
+        counts = audit(client, scoped)
+        assert counts["deep_stage_validation_failures"] == 1
+        assert counts["deep_incomplete"] == 1 and not p.broker_calls

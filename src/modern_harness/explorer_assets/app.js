@@ -352,6 +352,12 @@ async function outcomes() {
         (live.deep_model_calls || 0) + " HIGH requests · " + (live.deep_syntheses || 0) + " syntheses · " +
         (live.deep_incomplete || 0) + " incomplete runs · " +
         (live.deep_indexed_reviewed || 0) + " domains covered from indexed knowledge"));
+      if (live.deep_repair_attempts || live.deep_stage_failures || live.deep_plan_topics_rejected || live.local_retrieval_failures) {
+        box.append(el("p", "Research resilience: " + (live.deep_repair_successes || 0) + " / " +
+          (live.deep_repair_attempts || 0) + " repairs succeeded · " + (live.deep_plan_topics_rejected || 0) +
+          " rejected domains · " + (live.deep_stage_failures || 0) + " stage failures · " +
+          (live.local_retrieval_failures || 0) + " local retrieval failures"));
+      }
     }
     if (item.visual_gate && item.visual_gate !== "not_run") box.append(el("p", "Final visual gate: " + item.visual_gate));
     if (gateway && gateway.artifact_review) {

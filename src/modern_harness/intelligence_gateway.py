@@ -511,7 +511,9 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                         return await app.state.discovery.discover(session.live, scope, query, candidates, turn)
                     raw, outcome, references = await enrich(body, raw, scope, app.state.knowledge_http,
                                                             session.cache, session.research_requests,
-                                                            discover if app.state.discovery is not None else None)
+                                                            discover if app.state.discovery is not None else None,
+                                                            on_local_failure=lambda: app.state.discovery.count(
+                                                                session.live, "local_retrieval_failures"))
                 count = len(references)
                 session.last_context.update(outcome=outcome, items=count, references=references)
                 session.observe(outcome, references)

@@ -337,6 +337,21 @@ documents, with the original aggregate document-byte cap. The deep deadline
 can be at most 900 seconds; per-stage output is capped by the registered model
 output and the configured maximum, and a per-turn model-call bound applies.
 These are resource caps, not targets or guarantees of comprehensive research.
+Every textual HIGH stage receives its JSON response schema and relevant
+operator limits. One bounded regeneration is permitted for malformed,
+oversized or incomplete model output; it consumes the same model-call and time
+budget, never repeats a transport or disclosure-policy failure, and includes
+only sanitized validation field/type metadata (no raw invalid output). If the
+repaired plan still has invalid topic rows, structurally valid rows can proceed
+only after the normal complete-plan disclosure checks. Rejected domains make
+coverage incomplete. A failed search or analysis/critique is isolated to its
+own domain; other domains keep their evidence and can be synthesized, without
+claiming overall completeness. A failed local Knowledge retrieval discards all
+local candidates but does not suppress independently authorized public research.
+The existing audit records local retrieval failures, rejected plan topics,
+invalid output/schema/length counts, repair attempts and successes, and fixed
+stage/reason failure codes (never raw exception text). Opt-in reports include
+sanitized field/type diagnostics for unrecoverable model-output validation.
 The final client may wait for research before receiving the first answer
 byte; Gateway and MCP/CLI timeouts are bounded separately. Verify OpenCode,
 proxy and backend timeouts on the actual deployment. A deadline or missing
@@ -346,7 +361,7 @@ behavior and client request/tool continuation semantics stay unchanged.
 Upgrade the trusted package and apply the existing deployment on affected
 gateway/knowledge and worker hosts. No new service, port or database is
 needed. The existing session audit and Explorer show topic/review counts,
-requested HIGH calls, synthesis count and incomplete runs. Use the existing
+requested HIGH calls, synthesis count, repair/failure counts and incomplete runs. Use the existing
 `harness intelligence gateway-check` with `--live-research --idle-confirmed`
 on a real public multi-domain task to inspect the actual route and evidence;
 this is a transport/evidence injection check, not a factual-quality benchmark.

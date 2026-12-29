@@ -193,6 +193,13 @@ See [comparative research](docs/live-research.md#g--comparative-research-and-reu
   Deterministic contract tests do not establish factual quality or real model
   performance.
 
+- G6–G13 robustness follow-up: explicit response schemas and dynamic limits,
+  one shared-budget output repair, partial-plan/topic failure isolation,
+  sanitized stage and schema diagnostics, and independent public research on
+  failed local retrieval. Deterministic regressions cover oversized questions,
+  persistent invalid rows, failure isolation, budget and disclosure checks.
+  Real target acceptance and source quality measurement remain open.
+
 See [deep research](docs/live-research.md#deep-research-g6g13).
 
 
