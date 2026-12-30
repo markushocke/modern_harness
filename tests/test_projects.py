@@ -147,6 +147,9 @@ def test_gateway_uses_only_project_token_and_revocation(monkeypatch):
         trace=client.get(SESSION_PATH+"/events",headers=auth(model_key)).json()
         assert {e["stage"] for e in trace["events"]} >= {"request","context","headers","response"}
         assert all(e["session_id"]==str(g.session_id) for e in trace["events"])
+        incremental=client.get(SESSION_PATH+"/events",headers=auth(model_key),
+                               params={"stream_id":trace["stream_id"],"after":trace["events"][-1]["sequence"]}).json()
+        assert incremental["events"]==[] and incremental["start"]==trace["events"][-1]["sequence"]
         valid=False
         assert client.post("/v1/chat/completions",headers=auth(model_key),json=body).status_code==401
         assert client.get(SESSION_PATH+"/events",headers=auth(model_key)).status_code==403
@@ -249,3 +252,132 @@ def test_context_diagnostic_requires_ordered_nonce_recall():
                                      transport=httpx.MockTransport(handler)))
     assert result["recall_verified"] and result["prompt_tokens_reported"]==1400
     assert not result["kv_isolation_verified"]
+
+
+def test_remote_event_windows_exact_gap_and_separate_streams(tmp_path, monkeypatch):
+    from modern_harness import project_events as events
+    from modern_harness.project_events import RemoteEvents
+    monkeypatch.setattr(events, "MAX_REMOTE_EVENTS", 3)
+    g = grant()
+    store = EventStore(tmp_path/"events.db", g)
+    a, b = RemoteEvents(), RemoteEvents()
+    for _ in range(2):
+        a.append(g.session_id, uuid4(), "context", "ok")
+    first = a.export()
+    store.ingest_gateway(g.session_id, first)
+    for _ in range(5):
+        a.append(g.session_id, uuid4(), "context", "ok")
+    last = a.export()
+    store.ingest_gateway(g.session_id, last)
+    store.ingest_gateway(g.session_id, last)
+    store.ingest_gateway(g.session_id, first)
+    assert store.ingest_gateway(g.session_id, a.export(after=a.sequence)) == (str(a.stream_id), a.sequence)
+    b.append(g.session_id, uuid4(), "request", "ok")
+    store.ingest_gateway(g.session_id, b.export())
+    rows, lost = store.snapshot()
+    assert len(rows) == 6 and lost == 2
+    assert {row["stream_id"] for row in rows} == {str(a.stream_id), str(b.stream_id)}
+    with pytest.raises(ValueError):
+        store.ingest_gateway(uuid4(), last)
+    assert store.snapshot()[1] == 2
+
+
+def test_collector_delivers_while_running(tmp_path, monkeypatch):
+    import time
+    from modern_harness.project_events import RemoteEvents
+    from modern_harness.project_runtime import GatewayCollector
+    g = grant()
+    monkeypatch.setenv("HARNESS_PROJECT_RUNTIME", str(tmp_path))
+    monkeypatch.setenv("HARNESS_PROJECT_SESSION_ID", str(g.session_id))
+    monkeypatch.setenv("HARNESS_PROJECT_ID", str(g.project_id))
+    monkeypatch.setenv("HARNESS_PROJECT_GENERATION_NUMBER", str(g.generation))
+    remote = RemoteEvents()
+    remote.append(g.session_id, uuid4(), "request", "started")
+    def endpoint(request):
+        assert request.headers["authorization"] == "Bearer fixture"
+        if request.url.path.endswith("/events"):
+            params = request.url.params
+            return httpx.Response(200, json=remote.export(after=int(params.get("after", 0))))
+        return httpx.Response(500)
+    with httpx.Client(transport=httpx.MockTransport(endpoint)) as client:
+        with GatewayCollector(client, "http://example.test/session", "fixture", interval=.01):
+            store = EventStore(tmp_path/"events.db", g)
+            until = time.monotonic() + 2
+            while not store.snapshot()[0] and time.monotonic() < until:
+                time.sleep(.01)
+            assert store.snapshot()[0][0]["stage"] == "request"
+    rows, lost = store.snapshot()
+    assert sum(r["stage"]=="request" for r in rows) == 1 and lost == 0
+
+
+def test_legacy_freeze_backup_rehearsal_and_thaw(monkeypatch, tmp_path):
+    import importlib
+    from modern_harness import knowledge as knowledge_module
+    from modern_harness.project_access import LEGACY, ACTIVE
+    from modern_harness.legacy_migration import restore_check
+    legacy, admin = "legacy-key-not-production", "project-admin-not-production"
+    monkeypatch.setenv("HARNESS_API_KEY", legacy)
+    monkeypatch.setenv("HARNESS_PROJECT_ADMIN_KEY", admin)
+    monkeypatch.setenv("MEMORY_DB", str(tmp_path/"memory.db"))
+    monkeypatch.setenv("EMBED_DIM", "3")
+    db = QdrantClient(":memory:")
+    Knowledge = knowledge_module.Knowledge
+    def embed(texts, query=False):
+        return [{"index": n, "embedding": [1., 2., 3.],
+                 "sparse": {"indices": [1], "values": [1.]}} for n in range(len(texts))]
+    monkeypatch.setattr(knowledge_module, "Knowledge", lambda: Knowledge(db=db, embedder=embed))
+    monkeypatch.setattr(db,"close",lambda:None)
+    svc = importlib.reload(importlib.import_module("modern_harness.service"))
+    prefix = "/internal/projects/"
+    g = grant()
+    with TestClient(svc.app) as client:
+        token = client.post(prefix+"session", headers=auth(admin), json=g.model_dump(mode="json")).json()["api_key"]
+        body = {"source":"fixture.cpp","fragments":[{"source":"fixture.cpp","text":"old"}]}
+        assert client.put("/knowledge/source",headers=auth(legacy),json=body).status_code==200
+        assert client.post("/memory",headers=auth(legacy),json={"scope":"old","note":"old"}).status_code==200
+        scoped = {"source":"project.cpp","metadata":{"repository_id":str(g.repositories[0]),
+                  "repository_name":"fixture","repository_root":"/fixture","relative_path":"project.cpp","digest":"a"*64},
+                  "fragments":[{"source":"project.cpp","text":"new"}]}
+        assert client.put("/knowledge/source",headers=auth(token),json=scoped).status_code==200
+        assert client.post(prefix+"legacy-freeze",headers=auth(legacy)).status_code==403
+        ACTIVE[LEGACY] = 1
+        try:
+            assert client.post(prefix+"legacy-freeze",headers=auth(admin)).json()["active_requests"]==1
+            assert client.post(prefix+"legacy-backup",headers=auth(admin)).status_code==409
+        finally:
+            del ACTIVE[LEGACY]
+        assert client.get("/memory/search",headers=auth(legacy)).status_code==503
+        assert client.post("/mcp",headers=auth(legacy),json={}).status_code==503
+        assert client.get("/health").status_code==200
+        assert client.post("/knowledge/search",headers=auth(token),json={"query":"new"}).status_code==200
+        manifest=client.post(prefix+"legacy-backup",headers=auth(admin)).json()
+        assert list(manifest["collections"].values())==[1]
+        assert manifest["files_verified"] and not manifest["restore_verified"]
+        assert client.post(prefix+"legacy-backup",headers=auth(admin)).json()==manifest
+        archive=tmp_path/"legacy-backups-v1"/manifest["backup"]
+        receipt=restore_check(archive,tmp_path/"rehearsal")
+        assert receipt["logical_restore_verified"] and not receipt["production_restore_verified"]
+        assert client.get(prefix+"legacy-inventory",headers=auth(admin)).json()["state"]=="frozen"
+        assert client.post(prefix+"legacy-thaw",headers=auth(admin)).json()["state"]=="open"
+        assert client.get("/memory/search",headers=auth(legacy)).json()["total"]==1
+        assert archive.exists()
+    with (archive / "memory.sqlite").open("ab") as file:
+        file.write(b"corrupt")
+    with pytest.raises(RuntimeError):
+        restore_check(archive,tmp_path/"rehearsal2")
+
+
+def test_interrupted_reset_cannot_switch_to_delete(monkeypatch, tmp_path):
+    from fastapi import HTTPException
+    monkeypatch.setenv("MEMORY_DB", str(tmp_path/"memory.db"))
+    g = grant()
+    issue(g)
+    generation = ProjectGeneration(project_id=g.project_id, generation=g.generation)
+    def interrupted(_):
+        raise RuntimeError("interrupted")
+    with pytest.raises(RuntimeError):
+        reset_generation(generation, remove=interrupted)
+    with pytest.raises(HTTPException) as error:
+        reset_generation(generation, delete=True, remove=lambda _: None)
+    assert error.value.status_code == 409
+    assert reset_generation(generation, remove=lambda _: None)["generation"] == 2

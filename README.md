@@ -116,8 +116,9 @@ In development; not production-ready. Deep-research and visual feedback contract
 ## Isolated projects
 
 The project CLI enrollment, scoped Knowledge/Gateway, generation reset/delete,
-local lifecycle and event export are available in the first project-aware
-implementation. It requires an independent project administrator key and
+local lifecycle, continuous gateway event export, legacy admission freeze,
+logical backup and offline restore rehearsal are available. Production restore
+and physical legacy retirement still require qualification. It requires an independent project administrator key and
 updated Knowledge/Gateway deployments. See [project operations](docs/project-operations.md)
 for CLI, migration safeguards, browser/Strata diagnostics and remaining
 target-host acceptance. Legacy data is not automatically imported or deleted.

@@ -386,3 +386,24 @@ benchmark project mode or automatic destructive migration.
 
 See [project operations](docs/project-operations.md). No phase is declared
 fully accepted from mocked/unit tests alone.
+
+
+### Second implementation increment
+
+- P2: persistent legacy HTTP/MCP/Explorer admission freeze and drain status,
+  independent admin-only backup/thaw, exact legacy collection export with
+  full logical vectors/payloads/config and SQLite backup/integrity checks.
+  Local independent embedded-Qdrant restore rehearsal verifies point IDs,
+  counts, payloads and vectors. Interrupted reset/delete now binds its original
+  intent. Production restoration, worker-local coordinated backup and physical
+  retirement are still outstanding; no live data was erased.
+- P4: continuous owner-side gateway collection, stream-instance identity
+  across gateway registrations, transactional cursors, idempotent harvest
+  and exact accounting of overwritten remote sequences. Live logs and
+  exports no longer require a completed session. A durable gateway-service
+  journal and Explorer integration are still outstanding.
+- Actual installed Strata parallelism and full physical KV-cache isolation
+  (P7 scheduling subtask and P8 qualification) are explicitly deferred.
+  Continue P1-P7 project/tool configuration, isolation, migration, quality
+  and target deployment acceptance without adding another inference queue.
+

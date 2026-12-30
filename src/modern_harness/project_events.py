@@ -35,22 +35,28 @@ class Event(BaseModel):
     duration_ms: int | None = Field(default=None, ge=0, le=7*24*3600*1000)
     count: int | None = Field(default=None, ge=0, le=10**9)
     sequence: int | None = Field(default=None, ge=1)
+    stream_id: UUID | None = None
 
 
 class RemoteEvents:
     def __init__(self):
         self.events = deque(maxlen=MAX_REMOTE_EVENTS)
         self.sequence = 0
+        self.stream_id = uuid4()
 
     def append(self, session_id, trace_id, stage, outcome, *, duration_ms=None, count=None):
         self.sequence += 1
         self.events.append(Event(producer="gateway", session_id=session_id, trace_id=trace_id,
                                  component="research" if stage=="research" else "inference", stage=stage, outcome=outcome,
-                                 duration_ms=duration_ms, count=count, sequence=self.sequence))
+                                 duration_ms=duration_ms, count=count, sequence=self.sequence,
+                                 stream_id=self.stream_id))
 
-    def export(self):
-        return {"events": [x.model_dump(mode="json") for x in self.events],
-                "lost": self.sequence - len(self.events)}
+    def export(self, *, after=0):
+        lost = self.sequence - len(self.events)
+        start = max(lost, min(after, self.sequence))
+        return {"stream_id": str(self.stream_id), "start": start,
+                "events": [x.model_dump(mode="json") for x in self.events if x.sequence > start],
+                "lost": lost}
 
 
 class EventStore:
@@ -69,6 +75,10 @@ class EventStore:
         db.execute("CREATE TABLE IF NOT EXISTS gaps (id INTEGER PRIMARY KEY CHECK(id=1), count INTEGER NOT NULL)")
         db.execute("INSERT OR IGNORE INTO gaps VALUES(1,0)")
         db.execute("CREATE TABLE IF NOT EXISTS session_info (session TEXT PRIMARY KEY, record TEXT NOT NULL)")
+        db.execute("""CREATE TABLE IF NOT EXISTS remote_cursors (
+            session TEXT NOT NULL, stream TEXT NOT NULL, sequence INTEGER NOT NULL,
+            PRIMARY KEY(session,stream))""")
+        db.commit()
         return db
 
     def record_session(self, session, *, revision, model, backend, context, output, harness):
@@ -106,18 +116,61 @@ class EventStore:
     def add(self, event):
         self.add_many([event])
 
+    @staticmethod
+    def _insert(db, events):
+        for event in events:
+            event = Event.model_validate(event)
+            # Old databases already have a uniqueness constraint on the
+            # producer column. Namespace the internal key by producer instance
+            # without changing the externally visible component/producer.
+            producer = event.producer + (":" + str(event.stream_id) if event.stream_id else "")
+            db.execute("INSERT OR IGNORE INTO events(session,component,outcome,record,producer,sequence) VALUES (?,?,?,?,?,?)",
+                       (str(event.session_id), event.component, event.outcome,
+                        event.model_dump_json(), producer, event.sequence))
+
+    @staticmethod
+    def _account(db, lost):
+        count = db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
+        removed = max(0, count-MAX_EVENTS)
+        if removed:
+            db.execute("DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY id LIMIT ?)", (removed,))
+        db.execute("UPDATE gaps SET count=count+? WHERE id=1", (removed+lost,))
+
     def add_many(self, events, *, lost=0):
         with closing(self._open()) as db, db:
-            for event in events:
-                event = Event.model_validate(event)
-                db.execute("INSERT OR IGNORE INTO events(session,component,outcome,record,producer,sequence) VALUES (?,?,?,?,?,?)",
-                           (str(event.session_id), event.component, event.outcome,
-                            event.model_dump_json(), event.producer, event.sequence))
-            count = db.execute("SELECT COUNT(*) FROM events").fetchone()[0]
-            removed = max(0, count-MAX_EVENTS)
-            if removed:
-                db.execute("DELETE FROM events WHERE id IN (SELECT id FROM events ORDER BY id LIMIT ?)", (removed,))
-            db.execute("UPDATE gaps SET count=count+? WHERE id=1", (removed+lost,))
+            self._insert(db, events)
+            self._account(db, lost)
+
+    def ingest_gateway(self, session, value):
+        """Atomically ingest a bounded remote window and count missing spans once."""
+        session = UUID(str(session))
+        stream = UUID(value["stream_id"])
+        records, lost = value["events"], value["lost"]
+        start = value.get("start", lost)
+        if (not isinstance(records, list) or len(records) > MAX_REMOTE_EVENTS or
+                type(lost) is not int or type(start) is not int or
+                not 0 <= lost <= start < 2**63 - MAX_REMOTE_EVENTS):
+            raise ValueError("Invalid gateway trace window")
+        events = [Event.model_validate(record) for record in records]
+        if any(event.session_id != session or event.stream_id != stream or
+               event.producer != "gateway" or event.sequence != start+i
+               for i, event in enumerate(events, 1)):
+            raise ValueError("Gateway project trace scope or sequence mismatch")
+        with closing(self._open()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT sequence FROM remote_cursors WHERE session=? AND stream=?",
+                             (str(session), str(stream))).fetchone()
+            seen = row[0] if row else 0
+            end = start + len(events)
+            if start > max(lost, seen):
+                raise ValueError("Gateway response skipped unacknowledged sequences")
+            if end <= seen:
+                return str(stream), seen
+            self._insert(db, [event for event in events if event.sequence > seen])
+            self._account(db, max(0, lost-seen))
+            db.execute("INSERT INTO remote_cursors VALUES(?,?,?) ON CONFLICT(session,stream) DO UPDATE SET sequence=excluded.sequence",
+                       (str(session), str(stream), end))
+            return str(stream), end
 
     def snapshot(self, *, session=None, component=None, after=0, errors=False):
         if not self.path.exists():
@@ -145,7 +198,7 @@ class EventStore:
                     "sessions": self.sessions(session),
                     "component": component, "events": len(rows), "known_lost": lost,
                     "sha256": hashlib.sha256(raw).hexdigest(),
-                    "coverage": "host events and collected gateway spans; uncollected/crashed sessions and backend queue telemetry may be missing"}
+                    "coverage": "host events and continuously collected gateway spans; uncollected/crashed sessions and backend queue telemetry may be missing"}
         # Exclusive output creation; no existing user artifact gets replaced.
         with Path(output).open("xb") as file, zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("events.jsonl", raw)

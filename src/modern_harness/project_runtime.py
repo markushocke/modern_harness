@@ -93,33 +93,67 @@ def isolation_canary():
         yield paths
 
 
-def collect_gateway_events(http, url, token):
-    """Trusted owner callback; never grant the sandbox the event database."""
-    import httpx
-    from .project_events import Event, EventStore, host_event, MAX_REMOTE_EVENTS
-    from .project_namespace import ProjectGeneration
-    from uuid import UUID
-    session = UUID(os.environ["HARNESS_PROJECT_SESSION_ID"])
-    scope = ProjectGeneration(project_id=UUID(os.environ["HARNESS_PROJECT_ID"]),
-                              generation=int(os.environ["HARNESS_PROJECT_GENERATION_NUMBER"]))
-    store = EventStore(root() / "events.db", scope)
-    try:
-        response = http.get(url + "/events", headers={"Authorization": "Bearer " + token})
-        response.raise_for_status()
-        value = response.json()
-        records = value["events"]
-        lost = value["lost"]
-        if len(records) > MAX_REMOTE_EVENTS or type(lost) is not int or lost < 0:
-            raise ValueError("Invalid gateway trace")
-        events = [Event.model_validate(record) for record in records]
-        if any(event.session_id != session or event.producer != "gateway" for event in events):
-            raise ValueError("Gateway project trace scope mismatch")
-        store.add_many(events, lost=lost)
-        result = http.get(url + "/audit", headers={"Authorization": "Bearer " + token})
-        result.raise_for_status()
-        store.summarize_audit(session, result.json())
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        store.add(host_event(session, "gateway_trace", "unavailable", component="observability"))
+class GatewayCollector:
+    """Trusted owner pulls metadata while the agent runs; no sandbox DB access."""
+    def __init__(self, http, url, token, *, interval=2):
+        from threading import Event, Thread
+        from .project_events import EventStore
+        from .project_namespace import ProjectGeneration
+        from uuid import UUID
+        self.session = UUID(os.environ["HARNESS_PROJECT_SESSION_ID"])
+        scope = ProjectGeneration(project_id=UUID(os.environ["HARNESS_PROJECT_ID"]),
+                                  generation=int(os.environ["HARNESS_PROJECT_GENERATION_NUMBER"]))
+        self.store = EventStore(root() / "events.db", scope)
+        self.http, self.url = http, url
+        self.headers = {"Authorization": "Bearer " + token}
+        self.interval = interval
+        self.stop = Event()
+        self.thread = Thread(target=self._run, name="project-event-collector", daemon=True)
+        self.unavailable = False
+        self.cursor = {}
+
+    def _poll(self, *, final=False):
+        from .project_events import host_event
+        try:
+            response = self.http.get(self.url + "/events", headers=self.headers, params=self.cursor)
+            response.raise_for_status()
+            stream, after = self.store.ingest_gateway(self.session, response.json())
+            self.cursor = {"stream_id": stream, "after": after}
+            if self.unavailable:
+                self.store.add(host_event(self.session, "gateway_trace", "recovered", component="observability"))
+            self.unavailable = False
+        except Exception:
+            if not self.unavailable or final:
+                self.store.add(host_event(self.session, "gateway_trace", "unavailable", component="observability"))
+            self.unavailable = True
+
+    def _run(self):
+        import sys
+        while not self.stop.is_set():
+            try:
+                self._poll()
+            except Exception:
+                # A local disk error must not terminate agent execution.
+                print("Warning: project event persistence unavailable.", file=sys.stderr)
+            if self.stop.wait(self.interval):
+                return
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join()
+        # Last window and audit before revoking the gateway credential.
+        self._poll(final=True)
+        try:
+            result = self.http.get(self.url + "/audit", headers=self.headers)
+            result.raise_for_status()
+            self.store.summarize_audit(self.session, result.json())
+        except Exception:
+            from .project_events import host_event
+            self.store.add(host_event(self.session, "gateway_audit", "unavailable", component="observability"))
 
 
 def lifecycle_event(stage, outcome, *, count=None):

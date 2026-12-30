@@ -26,6 +26,7 @@ TOKEN = re.compile(r"mh-project-[A-Za-z0-9_-]{43}")
 SESSION_TTL = 24 * 3600
 LOCK = RLock()
 ACTIVE = Counter()
+LEGACY = "legacy"
 
 
 def hashed(token):
@@ -46,6 +47,13 @@ def database():
         db.execute("""CREATE TABLE IF NOT EXISTS grant_policy (
             project TEXT NOT NULL, generation INTEGER NOT NULL, policy TEXT NOT NULL,
             PRIMARY KEY(project,generation))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS reset_intents (
+            project TEXT NOT NULL, generation INTEGER NOT NULL, action TEXT NOT NULL,
+            PRIMARY KEY(project,generation))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS legacy_gate (
+            id INTEGER PRIMARY KEY CHECK(id=1), state TEXT NOT NULL CHECK(state IN ('open','frozen','retired')),
+            backup TEXT)""")
+        db.execute("INSERT OR IGNORE INTO legacy_gate VALUES(1,'open',NULL)")
         yield db
 
 
@@ -134,7 +142,29 @@ class ScopedMiddleware:
         request = Request(scope)
         auth = request.headers.getlist("authorization")
         if not any(value.startswith("Bearer mh-project-") for value in auth):
-            return await self.app(scope, receive, send)
+            # All legacy data routes, including the mounted MCP/Explorer, are
+            # fenced. Only non-data health/metrics and exact administration
+            # routes can continue. Unknown routes are fenced by default.
+            if request.url.path in ("/health", "/metrics", "/metrics/",
+                    "/internal/projects/session", "/internal/projects/scope",
+                    "/internal/projects/reset", "/internal/projects/revoke",
+                    "/internal/projects/legacy-inventory", "/internal/projects/legacy-freeze",
+                    "/internal/projects/legacy-backup", "/internal/projects/legacy-thaw"):
+                return await self.app(scope, receive, send)
+            with LOCK:
+                state = legacy_gate()["state"]
+                if state == "open":
+                    ACTIVE[LEGACY] += 1
+            if state != "open":
+                return await JSONResponse({"detail": "Legacy knowledge access is " + state},
+                                          status_code=503 if state == "frozen" else 410)(scope, receive, send)
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                with LOCK:
+                    ACTIVE[LEGACY] -= 1
+                    if ACTIVE[LEGACY] == 0:
+                        del ACTIVE[LEGACY]
         grant = None
         with LOCK:
             if len(auth) == 1 and auth[0].startswith("Bearer mh-project-"):
@@ -159,6 +189,30 @@ class ScopedMiddleware:
                     del ACTIVE[grant.namespace]
 
 
+def legacy_gate():
+    """Persistent admission state; caller holds LOCK during admission."""
+    if not (project_storage_root() / "registry.db").exists():
+        return {"state": "open", "backup": None}
+    with database() as db:
+        state, backup = db.execute("SELECT state,backup FROM legacy_gate WHERE id=1").fetchone()
+    return {"state": state, "backup": backup}
+
+
+def freeze_legacy():
+    with LOCK, database() as db:
+        db.execute("UPDATE legacy_gate SET state='frozen' WHERE id=1 AND state='open'")
+        state, backup = db.execute("SELECT state,backup FROM legacy_gate WHERE id=1").fetchone()
+        return {"state": state, "backup": backup, "active_requests": ACTIVE.get(LEGACY, 0)}
+
+
+def require_frozen():
+    with LOCK:
+        state = legacy_gate()
+        if state["state"] != "frozen" or ACTIVE.get(LEGACY):
+            raise HTTPException(409, "Freeze legacy access and wait for in-flight requests to drain")
+        return state
+
+
 def require_repository(rid, *, optional=False):
     scope = storage_scope.get()
     if scope is not None and scope.grant is not None:
@@ -178,12 +232,17 @@ def reset_generation(generation, *, delete=False, remove=None):
             target = (gen, "deleted") if delete else (gen+1, "active")
             if row == target:
                 return {"generation": target[0], "state": target[1], "complete": True}
+            action = "delete" if delete else "reset"
+            intent = db.execute("SELECT action FROM reset_intents WHERE project=? AND generation=?", (pid, gen)).fetchone()
+            if intent and intent[0] != action:
+                raise HTTPException(409, "Pending operation has a different reset/delete intent")
             if row is None and gen == 1:
                 db.execute("INSERT INTO projects VALUES (?,1,'resetting')", (pid,))
             elif row not in expected:
                 raise HTTPException(409, "Unexpected project generation")
             else:
                 db.execute("UPDATE projects SET state='resetting' WHERE id=?", (pid,))
+            db.execute("INSERT OR IGNORE INTO reset_intents VALUES(?,?,?)", (pid, gen, action))
             db.execute("DELETE FROM grants WHERE project=?", (pid,))
         if ACTIVE.get(generation.namespace):
             raise HTTPException(409, "Project fenced; retry after in-flight requests drain")
@@ -193,6 +252,7 @@ def reset_generation(generation, *, delete=False, remove=None):
         with database() as db:
             db.execute("UPDATE projects SET generation=?, state=? WHERE id=?", (*target, pid))
             db.execute("DELETE FROM grant_policy WHERE project=? AND generation=?", (pid, gen))
+            db.execute("DELETE FROM reset_intents WHERE project=? AND generation=?", (pid, gen))
         return {"generation": target[0], "state": target[1], "complete": True}
 
 
@@ -258,18 +318,25 @@ def configure_routes(app, legacy_key, admin_key):
     @router.get("/legacy-inventory")
     def legacy_inventory(request: Request):
         require_admin(request, legacy_key, admin_key)
-        from .knowledge import Knowledge
-        from .project_namespace import legacy_memory_path
-        db = Knowledge().db
-        try:
-            collections = [c.name for c in db.get_collections().collections
-                           if re.fullmatch(r"knowledge_v2_[a-f0-9]{12}", c.name)]
-            counts = {name: db.count(name, exact=True).count for name in collections}
-        finally:
-            db.close()
-        memory = legacy_memory_path()
-        return {"collections": counts, "sqlite_present": memory.is_file(),
-                "journal_present": memory.with_suffix(".source-journal.db").is_file(),
-                "backup_verified": False, "legacy_access_retired": False}
+        from .legacy_migration import inventory
+        return inventory()
+
+    @router.post("/legacy-freeze")
+    def legacy_freeze(request: Request):
+        require_admin(request, legacy_key, admin_key)
+        return freeze_legacy()
+
+    @router.post("/legacy-backup")
+    def legacy_backup(request: Request):
+        require_admin(request, legacy_key, admin_key)
+        from .legacy_migration import backup
+        return backup()
+
+    @router.post("/legacy-thaw")
+    def legacy_thaw(request: Request):
+        require_admin(request, legacy_key, admin_key)
+        from .legacy_migration import thaw
+        return thaw()
+
     app.include_router(router)
     app.add_middleware(ScopedMiddleware)

@@ -89,12 +89,14 @@ gateway request/context/header/response/explicit research spans, with project,
 generation, session, trace and producer sequence. ZIP contains JSONL, a manifest,
 hash, version/config metadata, validated aggregate gateway audit and coverage
 limitations. There is no raw prompt, hidden reasoning, raw command/environment,
-or credential export. Gateway spans are bounded in memory and collected at
-session exit before revocation, so live logs currently primarily show local
-lifecycle progress. A crashed/uncollected gateway may leave gaps. Project
-Explorer integration, continuous remote delivery, detailed fetch/tool/nono
-span collection and true per-request native queue metrics are not complete.
-Existing Prometheus metrics continue to be global and low-cardinality.
+or credential export. The trusted worker pulls gateway spans every two seconds
+while its model session is active, then performs a final pull and audit before
+revocation. Each gateway registration has its own stream ID; repeated windows
+are deduplicated and overwritten sequences are counted once. Logs/export work
+during the session. If the gateway/worker crashes before a pull, spans may be
+lost; the gateway ring is not a durable service-side journal. Project Explorer
+integration, detailed fetch/tool/nono spans and native queue telemetry are not
+complete. Existing Prometheus metrics remain global and low-cardinality.
 
 ## Reset and delete
 
@@ -119,18 +121,50 @@ invalidation is not established by this operation.
 
 ### Cold legacy migration
 
-`harness project migration-plan` reports the legacy collection inventory
-and SQLite/journal presence; it does not delete anything. New project tokens
-have no access to legacy data, even when repository IDs or public source IDs
-coincide. Physical cleanup of pre-project global data requires a separately
-coordinated backup, restore rehearsal and explicit host maintenance. Inventory
-the legacy Qdrant collections and their snapshots, SQLite/journal, Funes,
-OpenCode stores, graph/cache and reports; stop all legacy writers before
-backup, snapshot and copy to independent protected storage; restore into an
-isolated test deployment, check counts, notes/lessons and exact source
-digests. Only then retire the legacy deployment data. This implementation
-intentionally does **not** automate blanket legacy erasure or claim that a
-backup was verified. The legacy API remains usable by authorized operators.
+New project scopes never read legacy knowledge. The following explicit owner
+maintenance commands coordinate the **server Knowledge** portion of migration:
+
+```sh
+harness project migration-plan
+# Stop all legacy sessions, MCP clients, index watchers and direct DB writers first.
+harness project migration-freeze --confirm
+# Wait for active_requests=0 before proceeding.
+harness project migration-backup --confirm
+```
+
+Freeze is durable across service restarts and fences legacy HTTP/MCP/Explorer
+access, without blocking project-scoped requests, health or metrics. Backup
+exports only exact generation-less `knowledge_v2_<12 hex>` collections
+(configuration, point IDs, payloads, dense/sparse vectors), memory SQLite and
+the transaction journal. It writes a private immutable-by-convention archive
+under the Knowledge data volume's `legacy-backups-v1/legacy-<id>/`, with SHA-256
+file hashes and SQLite integrity checks. Repeating backup in the same freeze
+verifies and returns the existing manifest, not another archive. Neither
+command deletes data or changes source files. Freeze does not fence direct
+Qdrant/SQLite clients or detached MCP jobs, which the operator must stop.
+
+Copy the entire archive onto independent protected storage before running:
+
+```sh
+harness project migration-restore-check --archive /path/to/copied/archive \
+  --out /path/to/new/rehearsal --confirm
+```
+
+This builds a separate on-disk **embedded Qdrant** and SQLite copy, checking
+counts, IDs, payloads, vectors (float rounding tolerance) and database hashes.
+It is a logical restore rehearsal, not proof of production Qdrant shard/index
+or performance recovery. Allow disk and memory capacity for the entire corpus.
+The receipt explicitly says `production_restore_verified=false`. The output
+must not already exist. On failure it may contain a partial restore, never
+a success receipt. Worker-local OpenCode/Funes/graph/cache/report stores are
+not part of this archive and require coordinated independent backup.
+
+To explicitly abort before retirement: `harness project migration-thaw --confirm`.
+This reopens legacy access, invalidates the current backup receipt, and retains
+the archive. Physical legacy erasure is intentionally not exposed yet: production
+restore and complete coordinated worker backup must be qualified first. Never
+use a blanket volume or cache wipe. New scoped projects remain independent.
+
 
 ## Quality qualification
 

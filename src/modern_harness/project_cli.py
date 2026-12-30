@@ -36,6 +36,14 @@ def configure(sub):
     port.add_argument("port", type=int)
     migration = commands.add_parser("migration-plan")
     migration.add_argument("--config")
+    for action in ("migration-freeze", "migration-backup", "migration-thaw"):
+        maintenance = commands.add_parser(action)
+        maintenance.add_argument("--config")
+        maintenance.add_argument("--confirm", action="store_true", required=True)
+    restore = commands.add_parser("migration-restore-check")
+    restore.add_argument("--archive", required=True)
+    restore.add_argument("--out", required=True)
+    restore.add_argument("--confirm", action="store_true", required=True)
     browser = commands.add_parser("browser-check")
     browser.add_argument("name")
     browser.add_argument("--config")
@@ -330,6 +338,15 @@ def run(args):
                     "projects": [{"name": p.name, "active": registry.busy(p)} for p in registry.list()],
                     "purge_performed": False,
                     "next": "Stop legacy writers; verify coordinated backup/restore before retiring legacy data."}
+    if action in ("migration-freeze", "migration-backup", "migration-thaw"):
+        cfg, _ = load_config(args.config, skip_tools=("session_memory", "semantic_navigation"))
+        with admin_client(cfg) as admin:
+            response = admin.post("/internal/projects/" + action.replace("migration-", "legacy-"))
+            response.raise_for_status()
+            return response.json()
+    if action == "migration-restore-check":
+        from .legacy_migration import restore_check
+        return restore_check(args.archive, args.out)
     project = registry.get(args.name)
     if action == "browser-check":
         from .project_browser import qualify

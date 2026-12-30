@@ -66,7 +66,12 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             raise RuntimeError("Cannot register the intelligence session; check gateway deployment and administrator key") from None
         research_export, audit, retention, public_candidates = None, None, {}, ()
+        collector = None
         try:
+            if "X-Harness-Project-Session" in headers:
+                from .project_runtime import GatewayCollector
+                collector = GatewayCollector(http, url, token)
+                collector.__enter__()
             yield token
             # A normal agent return (including a reported failure) hands
             # only validated topic IDs to the existing host lifecycle queue.
@@ -96,10 +101,9 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                     retention["retention_failures"] = 1
                     print("Warning: live public documents could not be collected.", file=sys.stderr)
         finally:
-            if "X-Harness-Project-Session" in headers:
-                from .project_runtime import collect_gateway_events
+            if collector is not None:
                 try:
-                    collect_gateway_events(http, url, token)
+                    collector.__exit__(None, None, None)
                 except Exception:
                     print("Warning: project event export incomplete.", file=sys.stderr)
             if audit_callback is not None:

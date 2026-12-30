@@ -15,7 +15,7 @@ from collections import Counter as Counts
 
 import anyio
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from prometheus_client import CollectorRegistry, Counter, Histogram, make_asgi_app
 from starlette.requests import ClientDisconnect
@@ -519,11 +519,15 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                             headers={"Cache-Control": "no-store"})
 
     @app.get(SESSION_PATH + "/events")
-    async def session_events(request: Request):
+    async def session_events(request: Request, after: int = Query(0, ge=0, le=2**63-1),
+                             stream_id: str | None = Query(None, max_length=36)):
         ok, session = await authorized(request)
         if not ok or session is None or session.project_grant is None:
             return error(403, "Project session required", "forbidden")
-        return JSONResponse(session.events.export(), headers={"Cache-Control": "no-store"})
+        # A cursor is scoped to the specific gateway registration, not just
+        # the worker session (which can register more than one gateway).
+        return JSONResponse(session.events.export(after=after if stream_id == str(session.events.stream_id) else 0),
+                            headers={"Cache-Control": "no-store"})
 
     @app.get(SESSION_PATH + "/audit")
     async def session_audit(request: Request):

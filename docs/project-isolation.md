@@ -263,6 +263,10 @@ parallel projects. Existing tests and public deployment contracts must remain
 green at each increment. Avoid a flag-only project namespace that leaves old
 tools or shared credential endpoints able to bypass it. The current implementation
 uses an independent project administration key and one collection/SQLite namespace
-per project generation. Physical legacy retirement, continuous gateway event
-delivery, exclusive learning coordination, project Explorer and host acceptance
-are still pending; the target design above does not imply these are finished.
+per project generation. Durable legacy admission fencing, logical backup/restore rehearsal and continuous
+owner-side gateway event delivery are implemented. Physical legacy retirement,
+production restore qualification, service-side durable event journaling,
+exclusive learning coordination, project Explorer and host acceptance remain
+pending. Actual Strata scheduling and physical KV isolation qualification are
+explicitly postponed by the owner; they are not prerequisites for continuing
+the remaining project infrastructure work.
