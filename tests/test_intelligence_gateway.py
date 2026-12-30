@@ -474,6 +474,7 @@ def test_gateway_check_reports_actual_headers_and_finish(monkeypatch, tmp_path):
             return httpx.Response(200, json={"outcome": "enriched", "items": 2,
                     "references": [{"source": "a.cpp"}, {"source": "b.cpp"}]})
         assert request.url.path == "/v1/chat/completions"
+        assert request.extensions["timeout"]["read"] == 180
         assert json.loads(request.content)["stream"] is False
         return httpx.Response(200, headers={"X-Harness-Context": "enriched", "X-Harness-Context-Items": "2"},
             json={"choices": [{"finish_reason": "stop", "message": {"content": "not retained"}}],

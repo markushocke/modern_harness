@@ -199,6 +199,10 @@ See [comparative research](docs/live-research.md#g--comparative-research-and-reu
   failed local retrieval. Deterministic regressions cover oversized questions,
   persistent invalid rows, failure isolation, budget and disclosure checks.
   Real target acceptance and source quality measurement remain open.
+- Shared scoped pre-header budget across managed OpenCode (terminal/LAN),
+  gateway, live check and paired benchmark; ordinary sessions and streaming
+  bodies keep their existing timeout behavior. Permission, deadline and
+  delayed-stream regressions; real worker/mobile/proxy acceptance remains open.
 
 See [deep research](docs/live-research.md#deep-research-g6g13).
 

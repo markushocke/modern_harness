@@ -16,6 +16,7 @@ from .worker_mcp import TOOLS
 from .workspaces import Selection, single, decode
 from .worker_config import default_config
 from .worker_services import executable, state_dir
+from .gateway_timeouts import live_response_timeout_seconds, research_tool_timeout_seconds
 
 
 def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=(), graph_enabled=False, navigation_enabled=False, live_gateway=None, live_timeout=100):
@@ -41,7 +42,7 @@ def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0
     return result
 
 
-def merged_config(base, cfg, session=None, *, checkpoint=False, live_check=False):
+def merged_config(base, cfg, session=None, *, checkpoint=False, live_policy=None):
     if not isinstance(base, dict):
         raise ValueError("OpenCode configuration must be an object")
     # OpenCode V2 provider is generated from the same gateway contract as doctor.
@@ -60,6 +61,13 @@ def merged_config(base, cfg, session=None, *, checkpoint=False, live_check=False
                    "capabilities": {"tools": True, "input": ["text"], "output": ["text"]},
                    "limit": {"context": cfg.agent.context, "output": cfg.agent.output}}},
     }
+    if live_policy is not None:
+        if not cfg.server.intelligence:
+            raise ValueError("Live research requires the scoped Intelligence Gateway")
+        # OpenCode V2 waits for response headers before the stream starts.
+        # Only the actually authorized session receives the longer limit.
+        providers["harness"]["settings"]["headerTimeout"] = (
+            live_response_timeout_seconds(live_policy.timeout_seconds) * 1000)
     config["model"] = "harness/" + cfg.server.model
     mcp = config.setdefault("mcp", {})
     if not isinstance(mcp, dict):
@@ -78,8 +86,8 @@ def merged_config(base, cfg, session=None, *, checkpoint=False, live_check=False
                                            cfg.intelligence.public_research, checkpoint, life.learn_on_exit, topic_ids,
                                            graph_enabled=cfg.intelligence.code_graph,
                                            navigation_enabled=cfg.intelligence.semantic_navigation is not None,
-                                           live_gateway=cfg.server.gateway if ((checkpoint or live_check) and life.enabled and life.research and life.research.live) else None,
-                                           live_timeout=max(100, life.research.live.timeout_seconds + 10) if life.research and life.research.live else 100)
+                                           live_gateway=cfg.server.gateway if live_policy is not None else None,
+                                           live_timeout=research_tool_timeout_seconds(live_policy.timeout_seconds) if live_policy is not None else 100)
     from .intelligence import MCP_NAME, navigation_config
     servers.pop(MCP_NAME, None)
     if cfg.intelligence.semantic_navigation is not None:
@@ -328,9 +336,10 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             base = json5.load(source, allow_duplicate_keys=False)
     folder = state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    from .gateway_session import model_session
-    research = cfg.intelligence.lifecycle.research
-    check_live = bool(check and cfg.intelligence.lifecycle.enabled and research and research.live)
+    from .gateway_session import model_session, session_live_policy
+    live_policy = session_live_policy(cfg, selection, enabled=not refresh_only,
+                                      checkpoint=bool(checkpoint_id and not check), live_probe=check)
+    check_live = check and live_policy is not None
     with (tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp,
           model_session(cfg, selection, managed_cache(), enabled=not refresh_only,
                         checkpoint_id=checkpoint_id if not check else None, audit_callback=audit_callback, live_probe=check_live) as model_key):
@@ -341,7 +350,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
         if cfg.intelligence.session_memory is not None and not refresh_only:
             from .session_memory import prepare
             memory_path, memory_root = prepare(cfg.intelligence.session_memory, selection, managed_cache(), config_dir)
-        generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None, live_check=check_live)
+        generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None, live_policy=live_policy)
         from .lifecycle_config import selected_visual_capture
         visual_spec = selected_visual_capture(cfg.intelligence.lifecycle, selection) if (
             checkpoint_id and not check and not refresh_only and cfg.server.intelligence) else None
@@ -389,13 +398,9 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             life = cfg.intelligence.lifecycle
             env["HARNESS_LEARN_CHECKPOINT"] = "1" if life.learn_on_exit else "0"
             env["HARNESS_RESEARCH_TOPIC_IDS"] = json.dumps([t.id for t in life.research.topics] if life.research else [])
-            if life.enabled and life.research and life.research.live and not check:
-                env["HARNESS_LIVE_RESEARCH_ENABLED"] = "1"
-        if check_live:
+        if live_policy is not None:
             env["HARNESS_LIVE_RESEARCH_ENABLED"] = "1"
-        research = cfg.intelligence.lifecycle.research
-        if env.get("HARNESS_LIVE_RESEARCH_ENABLED") == "1" and research and research.live:
-            env["HARNESS_LIVE_RESEARCH_TIMEOUT"] = str(max(100, research.live.timeout_seconds + 10))
+            env["HARNESS_LIVE_RESEARCH_TIMEOUT"] = str(research_tool_timeout_seconds(live_policy.timeout_seconds))
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
         from .session_memory import scope_canary

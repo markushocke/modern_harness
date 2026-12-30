@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from .credentials import load_key
 from .gateway_session import model_session
+from .gateway_timeouts import live_response_timeout_seconds
 from .lifecycle_config import selected_live_policy
 from .outcomes import GatewayAudit
 from .verification import save_report
@@ -48,7 +49,7 @@ def compare(cfg, selection, cache, cases, *, repetitions=1, max_tokens=2048, idl
     endpoint = cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session"
     # Both variants are scoped with the same model, query, HIGH request and
     # output budget. Fresh session per attempt; no retained sources/lessons.
-    with httpx.Client(timeout=max(300, live.timeout_seconds + 300), trust_env=False,
+    with httpx.Client(timeout=live_response_timeout_seconds(live.timeout_seconds), trust_env=False,
                       follow_redirects=False, transport=transport) as http:
         for index, case in enumerate(cases):
             for repetition in range(repetitions):

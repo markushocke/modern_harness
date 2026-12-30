@@ -25,6 +25,7 @@ from .artifact_review import CaptureRequest, CaptureView, review
 from .lifecycle_config import LiveResearch
 from .live_research import LiveState, LiveDiscovery
 from .gateway_context import CHAT_FIELDS, LOCAL_EXTENSIONS, EMBED_FIELDS, Scope, TurnCache, enrich
+from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS, UPSTREAM_INFERENCE_TIMEOUT_SECONDS
 
 SESSION_TTL = 24 * 3600
 MAX_SESSIONS = 128
@@ -245,10 +246,10 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         headers = {"Authorization": "Bearer " + key, "Accept-Encoding": "identity"}
         async with (
             httpx.AsyncClient(base_url=upstream.rstrip("/"), headers=headers, trust_env=False,
-                              follow_redirects=False, timeout=httpx.Timeout(600, connect=5),
+                              follow_redirects=False, timeout=httpx.Timeout(UPSTREAM_INFERENCE_TIMEOUT_SECONDS, connect=5),
                               transport=upstream_transport) as model_http,
             httpx.AsyncClient(base_url=knowledge.rstrip("/"), headers=headers, trust_env=False,
-                              follow_redirects=False, timeout=5, transport=knowledge_transport) as knowledge_http
+                              follow_redirects=False, timeout=LOCAL_RETRIEVAL_TIMEOUT_SECONDS, transport=knowledge_transport) as knowledge_http
         ):
             app.state.model_http = model_http
             app.state.knowledge_http = knowledge_http
@@ -524,9 +525,15 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             headers = {"Content-Type": "application/json"} if raw is not None else {}
             outgoing = app.state.model_http.build_request(request.method, path, content=raw, headers=headers)
             try:
-                upstream_response = await app.state.model_http.send(outgoing, stream=True)
+                # Scoped live requests have a shared hard pre-header budget.
+                # Leave the normal route's existing inactivity timeouts and
+                # the streamed body unchanged; cancellation still owns the
+                # upstream response before headers are forwarded.
+                async with asyncio.timeout(UPSTREAM_INFERENCE_TIMEOUT_SECONDS
+                                           if scope is not None and scope.live_research else None):
+                    upstream_response = await app.state.model_http.send(outgoing, stream=True)
                 return (upstream_response, outcome, count)
-            except httpx.TimeoutException:
+            except (httpx.TimeoutException, TimeoutError):
                 responses.labels("timeout").inc()
                 if session:
                     session.transport_failures += 1

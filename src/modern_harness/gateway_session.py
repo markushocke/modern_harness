@@ -10,6 +10,14 @@ from .credentials import load_key
 from .gateway_context import MAX_AUTO_TOPICS, ResearchTrigger, Scope
 from .repository import identity
 from .lifecycle_config import selected_live_policy, selected_visual_capture
+from .gateway_timeouts import live_response_timeout_seconds
+
+
+def session_live_policy(cfg, selection, *, enabled=True, checkpoint=False, live_probe=False):
+    """The same live permission decision for registration and client config."""
+    if not cfg.server.intelligence or not enabled or not (checkpoint or live_probe):
+        return None
+    return selected_live_policy(cfg.intelligence.lifecycle, selection)
 
 
 @contextmanager
@@ -28,7 +36,8 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
     topics = tuple(ResearchTrigger(id=topic.id, terms=tuple(topic.gateway_triggers))
                    for topic in lifecycle.research.topics if topic.gateway_triggers
                    ) if checkpoint_id and lifecycle.enabled and lifecycle.research else ()
-    live = selected_live_policy(lifecycle, selection) if (checkpoint_id or live_probe) else None
+    live = session_live_policy(cfg, selection, enabled=enabled,
+                               checkpoint=bool(checkpoint_id), live_probe=live_probe)
     if live_probe and live is None:
         raise ValueError("Live research is disabled for this deployment or workspace")
     scope = Scope(repositories=tuple(identity(checkout.root, cache / "identity")["repository_id"]
@@ -129,8 +138,8 @@ def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transpo
         raise ValueError("Use a nonempty query of at most 4000 characters")
     load_key("HARNESS_API_KEY")
     with model_session(cfg, selection, cache, transport=transport, live_probe=live_research) as token:
-        live = selected_live_policy(cfg.intelligence.lifecycle, selection) if live_research else None
-        timeout = max(180, (live.timeout_seconds + 120) if live and live.deep else 180)
+        live = session_live_policy(cfg, selection, live_probe=live_research)
+        timeout = live_response_timeout_seconds(live.timeout_seconds) if live else 180
         with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False, transport=transport) as http:
             response = http.post(cfg.server.gateway + "/chat/completions",
                                  headers={"Authorization": "Bearer " + token},

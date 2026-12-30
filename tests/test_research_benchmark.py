@@ -24,6 +24,8 @@ def test_paired_research_benchmark_uses_fresh_sessions_and_human_scoring(monkeyp
         yield "deep" if live_probe else "baseline"
     monkeypatch.setattr(benchmark, "model_session", session)
     def respond(request):
+        from modern_harness.gateway_timeouts import live_response_timeout_seconds
+        assert request.extensions["timeout"]["read"] == live_response_timeout_seconds(policy.timeout_seconds)
         deep = request.headers["authorization"] == "Bearer deep"
         if request.url.path.endswith("/audit"):
             return httpx.Response(200, json={"live_research": {"deep_model_calls": 5, "deep_reviewed": 1} if deep else {}})

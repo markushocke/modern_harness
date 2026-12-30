@@ -16,6 +16,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contracts import PUBLIC_RESEARCH_ID
+from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS
 from .context_policy import validate_groups, interleave, ranked_lessons
 
 # Provider routing overrides and unknown top-level extensions are not a
@@ -241,7 +242,7 @@ async def retrieve(http, scope, query):
 
     # Knowledge currently serializes Qdrant/embedding queries. Use one total
     # deadline rather than a per-repository unbounded wait or retries.
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(LOCAL_RETRIEVAL_TIMEOUT_SECONDS):
         groups = await search_groups()
         if scope.lessons:
             for rid in ids + ([PUBLIC_RESEARCH_ID] if scope.public_research else []):

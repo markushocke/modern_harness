@@ -233,3 +233,69 @@ def test_changes_during_initial_pass_are_coalesced(tmp_path, monkeypatch):
     assert calls == [selection.primary, selection.primary]
     result = progress.read()
     assert result["state"] == "ready" and result["watcher"] == "failed"
+
+
+@pytest.mark.parametrize("lan,mode", [(True, "authorized"), (False, "authorized"),
+                                      (True, "veto"), (True, "unscoped"),
+                                      (True, "disabled"), (False, "probe")])
+def test_launcher_research_timeout_follows_actual_scope(tmp_path, monkeypatch, lan, mode):
+    from contextlib import contextmanager
+    from unittest.mock import MagicMock
+    from modern_harness import worker_agent, opencode_lan, gateway_session
+
+    selection = checkout(tmp_path)
+    lifecycle = {"enabled": True}
+    if mode != "disabled":
+        lifecycle["research"] = {"live": {"allow_model_query_disclosure": True,
+            "timeout_seconds": 600, "deep": {"model_aliases": ["coding"]}}}
+    if mode == "veto":
+        lifecycle["projects"] = [{"root": str(selection.cwd), "allow_live_research": False}]
+    cfg = WorkerConfig.model_validate({
+        "server": {"host": "storage.example.internal", "intelligence": True},
+        "agent": {"lan": {"bind": "192.168.10.5", "allow_from": "192.168.10.0/24", "allow_http": True}},
+        "intelligence": {"lifecycle": lifecycle}})
+    expected = mode in ("authorized", "probe")
+    monkeypatch.setattr(worker_agent, "validate_launch", lambda *a: selection)
+    monkeypatch.setattr(worker_agent, "global_config", lambda *a: None)
+    monkeypatch.setattr(worker_agent, "state_dir", lambda: tmp_path / "state")
+    monkeypatch.setattr(worker_agent, "managed_cache", lambda: tmp_path / "cache")
+    monkeypatch.setattr(worker_agent, "executable", lambda n: "/fixture/" + n)
+    monkeypatch.setenv("HARNESS_API_KEY", "fixture")
+    canary = MagicMock()
+    canary.__enter__.return_value = canary
+    monkeypatch.setattr(worker_agent.socket, "socket", lambda *a: canary)
+    calls = []
+
+    @contextmanager
+    def registered(config, selected, cache, *, enabled, checkpoint_id, live_probe, **kwargs):
+        live = gateway_session.session_live_policy(config, selected, enabled=enabled,
+                    checkpoint=bool(checkpoint_id), live_probe=live_probe)
+        assert (live is not None) == expected
+        yield "mh-session-" + "x" * 43
+
+    monkeypatch.setattr(gateway_session, "model_session", registered)
+
+    def consume(env):
+        generated = json.loads((Path(env["OPENCODE_CONFIG_DIR"]) / "opencode.json").read_text())
+        settings = generated["providers"]["harness"]["settings"]
+        mcp_env = generated["mcp"]["servers"]["harness_knowledge"]["environment"]
+        assert ("headerTimeout" in settings) == expected
+        assert ("HARNESS_LIVE_RESEARCH_ENABLED" in env) == expected
+        assert ("HARNESS_LIVE_RESEARCH_ENABLED" in mcp_env) == expected
+        assert "timeout" not in settings and "chunkTimeout" not in settings
+        if expected:
+            assert settings["headerTimeout"] == 1_235_000
+            assert env["HARNESS_LIVE_RESEARCH_TIMEOUT"] == mcp_env["HARNESS_LIVE_RESEARCH_TIMEOUT"] == "610"
+        calls.append("launched")
+        return 0
+
+    def lan_ready(config, command, cwd, env, *, context):
+        assert command("/fixture/bridge.sock")[-3:] == ["_agent_lan", "/fixture/opencode", "/fixture/bridge.sock"]
+        return consume(env)
+
+    monkeypatch.setattr(opencode_lan, "run_lan", lan_ready)
+    monkeypatch.setattr(opencode_lan, "run_owned", lambda result: result)
+    monkeypatch.setattr(worker_agent.subprocess, "call", lambda *a, **k: consume(k["env"]))
+    assert worker_agent.launch(cfg, tmp_path / "harness.toml", selection, lan=lan, check=mode == "probe",
+                               checkpoint_id=None if mode == "unscoped" else "test-checkpoint") == 0
+    assert calls == ["launched"]

@@ -116,6 +116,13 @@ client uses only its own loopback and the current session's private Unix
 frontend (`--block-net`, no gateway/knowledge credential, no extra cache grant).
 Reloading worker TOML does not broaden the active session's approved checkouts.
 
+The standalone TUI and the LAN server share the managed provider configuration.
+Only sessions authorized for live research receive the longer, bounded
+pre-header timeout described in [live research](live-research.md). Attached
+terminals and mobile clients use the LAN server's provider; no separate
+client model configuration is needed. Restart the owned session after
+upgrading the worker.
+
 Scan the automatically printed QR with the OpenCode app (or use the printed
 connection link in a compatible browser). A new password is
 generated each server start; the native one-time pairing code expires after

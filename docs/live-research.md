@@ -353,10 +353,18 @@ invalid output/schema/length counts, repair attempts and successes, and fixed
 stage/reason failure codes (never raw exception text). Opt-in reports include
 sanitized field/type diagnostics for unrecoverable model-output validation.
 The final client may wait for research before receiving the first answer
-byte; Gateway and MCP/CLI timeouts are bounded separately. Verify OpenCode,
-proxy and backend timeouts on the actual deployment. A deadline or missing
-evidence yields incomplete coverage, not fabricated approval. Basic failure
-behavior and client request/tool continuation semantics stay unchanged.
+byte. For an authorized live session, the managed OpenCode V2 provider's
+`settings.headerTimeout` is calculated from a shared bounded budget: 5 seconds
+of local retrieval, the configured live research deadline, 600 seconds for
+upstream inference headers, and 30 seconds of margin. For a 600-second
+research deadline this is 1,235,000 milliseconds. The live gateway check and
+paired research benchmark use the same client budget in seconds. The
+explicit MCP research tool retains its separate research-only timeout.
+Normal sessions retain their existing defaults; neither stream inactivity
+limits nor overall stream duration limits are modified. Verify the actual
+OpenCode runtime, any reverse proxy, and the backend on the deployment.
+A deadline or missing evidence yields incomplete coverage, not fabricated
+approval.
 
 Upgrade the trusted package and apply the existing deployment on affected
 gateway/knowledge and worker hosts. No new service, port or database is
