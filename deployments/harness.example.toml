@@ -31,11 +31,17 @@ prometheus = "storage"
 profile = "coding-fast" # existing saved Strata profile; no model download
 model_id = "strata" # actual model ID from /v1/models
 metrics_path = "/metrics/prometheus"
+# context_limit = 1048576 # only if the actual loaded model/profile supports it
+# request_timeout_seconds = 1800
 # allow_wildcard_listener = true # only if existing profile uses 0.0.0.0 and firewall is enforced
 
 [gateway]
 model = "coding"
 intelligence = true
+# request_limit_bytes = 16777216 # HTTP byte cap, independent of context tokens
+# [gateway.tokenizers.coding]
+# path = "/path/to/model/tokenizer.json" # local on gateway owner
+# sha256 = "<verified tokenizer SHA-256>"
 
 [embedding]
 # cache_dir = "~/models/embedding" # default: ~/.local/share/modern-harness/embedding
@@ -46,6 +52,8 @@ threads = 2
 [agent]
 context = 65536
 output = 8192
+# For a qualified 1M-token profile: context = 1000000, output = 32768.
+# See docs/long-context.md. Keep the default until native capacity is qualified.
 # Global OpenCode defaults: ~/.config/modern-harness/opencode.json(c)
 
 # Existing data? Set the exact existing project/volume names, e.g.

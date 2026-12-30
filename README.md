@@ -122,3 +122,11 @@ and physical legacy retirement still require qualification. It requires an indep
 updated Knowledge/Gateway deployments. See [project operations](docs/project-operations.md)
 for CLI, migration safeguards, browser/Strata diagnostics and remaining
 target-host acceptance. Legacy data is not automatically imported or deleted.
+
+
+## Long-context operation
+
+Configure up to 1,048,576 tokens from the canonical topology with an explicit
+served-profile ceiling, aligned agent/gateway limits and optional offline
+digest-pinned tokenizer. See [Long-context operation](docs/long-context.md).
+Configured capacity is not native model qualification.

@@ -11,6 +11,7 @@ from .gateway_context import MAX_AUTO_TOPICS, ResearchTrigger, Scope
 from .repository import identity
 from .lifecycle_config import selected_live_policy, selected_visual_capture
 from .gateway_timeouts import live_response_timeout_seconds
+from .context_limits import LEGACY_CONTEXT_LIMIT, DEFAULT_INFERENCE_TIMEOUT
 
 
 def session_live_policy(cfg, selection, *, enabled=True, checkpoint=False, live_probe=False):
@@ -45,7 +46,7 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                   model=cfg.server.model, context=cfg.agent.context, output=cfg.agent.output,
                   lessons=cfg.intelligence.learning, public_research=cfg.intelligence.public_research,
                   research_topics=topics, live_research=live is not None,
-                  estimated_context=os.environ["HARNESS_API_KEY"].startswith("mh-project-"),
+                  estimated_context=(cfg.agent.context > LEGACY_CONTEXT_LIMIT or os.environ["HARNESS_API_KEY"].startswith("mh-project-")),
                   artifact_review=bool(checkpoint_id and not live_probe and selected_visual_capture(lifecycle, selection)))
     url = cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session"
     with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, transport=transport) as http:
@@ -56,15 +57,32 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
             response = http.post(url, headers=headers, json=scope.model_dump(mode="json"))
             response.raise_for_status()
             payload = response.json()
-            if "X-Harness-Project-Session" in headers:
-                expected = os.environ.get("HARNESS_PROJECT_GENERATION")
-                if not expected or payload.get("project_generation") != expected:
-                    raise ValueError("Gateway did not acknowledge project scope")
             token = payload["api_key"]
             if not isinstance(token, str) or re.fullmatch(r"mh-session-[a-zA-Z0-9_-]{43}", token) is None:
                 raise ValueError("Invalid scoped credential")
+            expected = os.environ.get("HARNESS_PROJECT_GENERATION")
+            if (("X-Harness-Project-Session" in headers and
+                    (not expected or payload.get("project_generation") != expected)) or
+                    (cfg.agent.context > LEGACY_CONTEXT_LIMIT and (
+                     payload.get("context_limit") != cfg.agent.context or payload.get("output_limit") != cfg.agent.output))):
+                # Do not keep a valid but incorrectly acknowledged credential.
+                try:
+                    http.delete(url, headers={"Authorization": "Bearer " + token}).raise_for_status()
+                except httpx.HTTPError:
+                    print("Warning: mismatched gateway session revocation failed.", file=sys.stderr)
+                raise ValueError("Gateway did not acknowledge the exact scope or context limits")
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code == 409:
+                try:
+                    reason = exc.response.json().get("error", {}).get("code")
+                except (ValueError, AttributeError):
+                    reason = None
+                if reason == "context_limit":
+                    raise RuntimeError("Gateway context ceiling is lower than agent.context; redeploy consistent inference.context_limit") from None
+            raise RuntimeError(f"Cannot register intelligence session (HTTP {code}); check gateway deployment and administrator key") from None
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            raise RuntimeError("Cannot register the intelligence session; check gateway deployment and administrator key") from None
+            raise RuntimeError("Cannot register the intelligence session; check gateway deployment, context limits and administrator key") from None
         research_export, audit, retention, public_candidates = None, None, {}, ()
         collector = None
         try:
@@ -158,7 +176,10 @@ def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transpo
     load_key("HARNESS_API_KEY")
     with model_session(cfg, selection, cache, transport=transport, live_probe=live_research) as token:
         live = session_live_policy(cfg, selection, live_probe=live_research)
-        timeout = live_response_timeout_seconds(live.timeout_seconds) if live else 180
+        timeout = 180
+        if live or cfg.agent.context > LEGACY_CONTEXT_LIMIT or cfg.inference.request_timeout_seconds != DEFAULT_INFERENCE_TIMEOUT:
+            timeout = live_response_timeout_seconds(live.timeout_seconds if live else 0,
+                                                    cfg.inference.request_timeout_seconds)
         with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False, transport=transport) as http:
             response = http.post(cfg.server.gateway + "/chat/completions",
                                  headers={"Authorization": "Bearer " + token},

@@ -29,11 +29,14 @@ from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS, UPSTREAM_INFERENC
 from .project_gateway import ScopedKnowledge
 from .project_namespace import ProjectGrant
 from .project_events import RemoteEvents
+from .usage_observer import UsageObserver
+from .context_limits import (LEGACY_CONTEXT_LIMIT, MAX_CONTEXT_TOKENS, DEFAULT_REQUEST_BYTES,
+                             MAX_REQUEST_BYTES, MAX_INFERENCE_TIMEOUT)
 from uuid import uuid4
 
 SESSION_TTL = 24 * 3600
 MAX_SESSIONS = 128
-MAX_BODY = 8 * 1024 * 1024
+MAX_BODY = DEFAULT_REQUEST_BYTES
 SESSION_PATH = "/internal/intelligence/session"
 # Existing backend aliases, restricted for scope registration. A deployment
 # with different trusted local aliases must set HARNESS_INTELLIGENCE_MODELS.
@@ -220,11 +223,12 @@ def _invalid_constant(value):
     raise ValueError("Invalid JSON constant")
 
 
-async def limited_body(request):
+async def limited_body(request, limit=None):
+    limit = MAX_BODY if limit is None else limit
     chunks = bytearray()
     async with asyncio.timeout(30):
         async for part in request.stream():
-            if len(chunks) + len(part) > MAX_BODY:
+            if len(chunks) + len(part) > limit:
                 return None
             chunks.extend(part)
     return bytes(chunks)
@@ -232,7 +236,9 @@ async def limited_body(request):
 
 def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="http://knowledge:8001",
                models=DEFAULT_MODELS, upstream_transport=None, knowledge_transport=None, clock=time.monotonic,
-               live_policy=None, research_url="", research_key="", research_transport=None):
+               live_policy=None, research_url="", research_key="", research_transport=None,
+               context_limit=LEGACY_CONTEXT_LIMIT, request_limit=None,
+               inference_timeout=None, tokenizer_specs=None):
     if len(key) < 16 or key == "replace-with-random-secret":
         raise RuntimeError("Set a strong HARNESS_API_KEY")
     if admin_key and (len(admin_key) < 16 or _same(admin_key, key)):
@@ -249,6 +255,21 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
     if (live_policy and live_policy.deep and live_policy.deep.visual
             and live_policy.deep.visual.model_alias not in allowed_models):
         raise RuntimeError("Visual research requires an explicitly allowed local vision model")
+    if (type(context_limit) is not int or not 1024 <= context_limit <= MAX_CONTEXT_TOKENS or
+            (request_limit is not None and (type(request_limit) is not int or not 1024*1024 <= request_limit <= MAX_REQUEST_BYTES)) or
+            (inference_timeout is not None and (type(inference_timeout) is not int or
+             not 30 <= inference_timeout <= MAX_INFERENCE_TIMEOUT))):
+        raise ValueError("Invalid gateway context, transport or timeout ceiling")
+    inference_timeout = UPSTREAM_INFERENCE_TIMEOUT_SECONDS if inference_timeout is None else inference_timeout
+    tokenizer_specs = tokenizer_specs if tokenizer_specs is not None else {}
+    if not isinstance(tokenizer_specs, dict) or not set(tokenizer_specs) <= allowed_models:
+        raise ValueError("Tokenizer aliases must be configured local models")
+    from .tokenizer_budget import OfflineTokenizer
+    tokenizers = {}
+    for alias, spec in tokenizer_specs.items():
+        if not isinstance(spec, dict) or set(spec) != {"path", "sha256"}:
+            raise ValueError("Invalid tokenizer artifact declaration")
+        tokenizers[alias] = OfflineTokenizer(**spec)
     sessions = {}
     registry = CollectorRegistry()
     decisions = Counter("harness_gateway_context", "Context decisions without prompt or repository labels", ["outcome"], registry=registry)
@@ -263,7 +284,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         headers = {"Authorization": "Bearer " + key, "Accept-Encoding": "identity"}
         async with (
             httpx.AsyncClient(base_url=upstream.rstrip("/"), headers=headers, trust_env=False,
-                              follow_redirects=False, timeout=httpx.Timeout(UPSTREAM_INFERENCE_TIMEOUT_SECONDS, connect=5),
+                              follow_redirects=False, timeout=httpx.Timeout(inference_timeout, connect=5),
                               transport=upstream_transport) as model_http,
             httpx.AsyncClient(base_url=knowledge.rstrip("/"), headers=headers, trust_env=False,
                               follow_redirects=False, timeout=LOCAL_RETRIEVAL_TIMEOUT_SECONDS, transport=knowledge_transport) as knowledge_http
@@ -306,7 +327,9 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "scoped_sessions_enabled": bool(admin_key), "live_research_enabled": live_policy is not None}
+        return {"status": "ok", "scoped_sessions_enabled": bool(admin_key), "live_research_enabled": live_policy is not None,
+                "configured_context_limit": context_limit, "request_limit_bytes": request_limit or MAX_BODY,
+                "inference_timeout_seconds": inference_timeout, "native_context_verified": False}
 
     @app.post(SESSION_PATH)
     async def register(request: Request):
@@ -321,6 +344,10 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             scope = Scope.model_validate_json(raw)
         except (ValueError, TimeoutError, ClientDisconnect):
             return error(400, "Invalid workspace scope", "invalid_scope")
+        if scope.context > context_limit:
+            return error(409, "Requested context exceeds the configured gateway ceiling", "context_limit")
+        if scope.context > LEGACY_CONTEXT_LIMIT and not scope.estimated_context:
+            scope = scope.model_copy(update={"estimated_context": True})
         if scope.live_research and live_policy is None:
             return error(409, "Live research is not enabled on this gateway", "live_research_disabled")
         if scope.artifact_review and not (live_policy and live_policy.deep and live_policy.deep.visual
@@ -349,6 +376,9 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         sessions[_hash(token)] = Session(scope, clock() + SESSION_TTL,
                                            project_grant=grant, project_knowledge=scoped_http)
         return JSONResponse({"api_key": token, "expires_in": SESSION_TTL,
+                             "context_limit": scope.context, "output_limit": scope.output,
+                             "context_budget_method": ("tokenizer_json" if scope.model in tokenizers else
+                                                       "estimated_json" if scope.estimated_context else "byte_envelope"),
                              **({"project_generation": grant.namespace} if grant else {})},
                             headers={"Cache-Control": "no-store"})
 
@@ -546,7 +576,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         started = clock()
         if request.method == "POST":
             try:
-                raw = await limited_body(request)
+                raw = await limited_body(request, request_limit)
             except ClientDisconnect:
                 return Response(status_code=499)
             except TimeoutError:
@@ -577,13 +607,20 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 with lookup.time():
                     async def discover(query, candidates, turn):
                         return await session.discovery(app).discover(session.live, scope, query, candidates, turn)
+                    budget_meta = {}
                     raw, outcome, references = await enrich(body, raw, scope, session.knowledge(app),
                                                             session.cache, session.research_requests,
                                                             discover if app.state.discovery is not None else None,
                                                             on_local_failure=lambda: session.discovery(app).count(
-                                                                session.live, "local_retrieval_failures"))
+                                                                session.live, "local_retrieval_failures"),
+                                                            tokenizer=tokenizers.get(scope.model),
+                                                            request_limit=request_limit or MAX_BODY,
+                                                            on_budget=budget_meta.update)
                 count = len(references)
-                session.last_context.update(outcome=outcome, items=count, references=references)
+                session.last_context.update(outcome=outcome, items=count, references=references, budget=budget_meta)
+                if budget_meta:
+                    session.event(trace, "context_input_count", budget_meta["method"], count=budget_meta["serialized_input_count"])
+                    session.event(trace, "context_remaining", budget_meta["method"], count=budget_meta["remaining"])
                 session.observe(outcome, references)
                 session.event(trace, "context", outcome, duration_ms=max(0, int((clock()-started)*1000)), count=count)
             # Ordinary key is deliberately raw: internal learning/model
@@ -597,7 +634,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 # Leave the normal route's existing inactivity timeouts and
                 # the streamed body unchanged; cancellation still owns the
                 # upstream response before headers are forwarded.
-                async with asyncio.timeout(UPSTREAM_INFERENCE_TIMEOUT_SECONDS
+                async with asyncio.timeout(inference_timeout
                                            if scope is not None and scope.live_research else None):
                     upstream_response = await app.state.model_http.send(outgoing, stream=True)
                 if session:
@@ -635,11 +672,22 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
 
         async def chunks():
             completed = False
+            observer = (UsageObserver(upstream_response.headers.get("content-type", "")) if
+                        session and request.method == "POST" and 200 <= upstream_response.status_code < 300
+                        and upstream_response.headers.get("content-encoding", "identity") == "identity" else None)
             try:
                 async for part in upstream_response.aiter_raw():
+                    if observer is not None:
+                        observer.feed(part)
                     yield part
                 completed = True
             finally:
+                if completed and observer is not None:
+                    usage = observer.finish()
+                    for name, value in usage.items():
+                        session.event(trace, "backend_" + name, "reported", count=value)
+                    if "prompt_tokens" not in usage:
+                        session.event(trace, "backend_prompt_tokens", "unavailable")
                 responses.labels(f"http_{upstream_response.status_code // 100}xx" if completed else "stream_interrupted").inc()
                 if session and request.method == "POST":
                     session.event(trace, "response", "completed" if completed and 200 <= upstream_response.status_code < 300 else "failed", duration_ms=max(0, int((clock()-started)*1000)))
@@ -675,4 +723,8 @@ def from_env():
                       knowledge=os.getenv("HARNESS_KNOWLEDGE_URL", "http://knowledge:8001"),
                       live_policy=json.loads(policy) if policy else None,
                       research_url=os.getenv("HARNESS_RESEARCH_URL", ""),
-                      research_key=os.getenv("HARNESS_RESEARCH_KEY", ""))
+                      research_key=os.getenv("HARNESS_RESEARCH_KEY", ""),
+                      context_limit=int(os.getenv("HARNESS_CONTEXT_LIMIT", str(LEGACY_CONTEXT_LIMIT))),
+                      request_limit=int(os.getenv("HARNESS_REQUEST_LIMIT_BYTES", str(DEFAULT_REQUEST_BYTES))),
+                      inference_timeout=int(os.getenv("HARNESS_INFERENCE_TIMEOUT_SECONDS", str(UPSTREAM_INFERENCE_TIMEOUT_SECONDS))),
+                      tokenizer_specs=json.loads(os.getenv("HARNESS_CONTEXT_TOKENIZERS", "{}")))

@@ -132,7 +132,7 @@ def test_gateway_uses_only_project_token_and_revocation(monkeypatch):
         assert req.headers["authorization"] == "Bearer " + legacy
         class Wire(httpx.AsyncByteStream):
             async def __aiter__(self):
-                yield b'{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}'
+                yield b'{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":42,"completion_tokens":2}}'
         return httpx.Response(200,headers={"content-type":"application/json"},stream=Wire())
     with TestClient(create_app(key=legacy,admin_key=admin,models="coding",
                               knowledge_transport=httpx.MockTransport(knowledge),
@@ -147,6 +147,9 @@ def test_gateway_uses_only_project_token_and_revocation(monkeypatch):
         trace=client.get(SESSION_PATH+"/events",headers=auth(model_key)).json()
         assert {e["stage"] for e in trace["events"]} >= {"request","context","headers","response"}
         assert all(e["session_id"]==str(g.session_id) for e in trace["events"])
+        prompt_event = next(e for e in trace["events"] if e["stage"]=="backend_prompt_tokens")
+        assert prompt_event["count"]==42 and prompt_event["outcome"]=="reported"
+        assert prompt_event["trace_id"]==next(e["trace_id"] for e in trace["events"] if e["stage"]=="request")
         incremental=client.get(SESSION_PATH+"/events",headers=auth(model_key),
                                params={"stream_id":trace["stream_id"],"after":trace["events"][-1]["sequence"]}).json()
         assert incremental["events"]==[] and incremental["start"]==trace["events"][-1]["sequence"]

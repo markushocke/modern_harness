@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import yaml
 from .deployment_model import SERVICES, METRICS, VOLUME_TARGETS, resolve_local_bindings
 from .network_bind import private_ipv4
+from .context_limits import context_ceiling
 
 IMAGES = {"routing": "ghcr.io/berriai/litellm:main-stable",
           "qdrant": "qdrant/qdrant:v1.14.1",
@@ -116,7 +117,7 @@ def render(topology, host, folder, source=None, *, bindings=None):
                         "model": "openai/" + topology.embedding.model,
                         "api_base": topology.url("embedding", n) + "/v1", "api_key": "local"}}],
                     "general_settings": {"master_key": "os.environ/HARNESS_API_KEY"},
-                    "router_settings": {"timeout": 600, "num_retries": 0}
+                    "router_settings": {"timeout": topology.inference.request_timeout_seconds, "num_retries": 0}
                 }
                 path = folder / "litellm.yaml"
                 _write_yaml(path, config)
@@ -129,7 +130,21 @@ def render(topology, host, folder, source=None, *, bindings=None):
                        "HARNESS_GATEWAY_ADMIN_KEY": key("HARNESS_GATEWAY_ADMIN_KEY") if topology.gateway.intelligence else "",
                        "HARNESS_INTELLIGENCE_MODELS": ",".join(topology.aliases()),
                        "HARNESS_UPSTREAM_URL": topology.url("routing", n),
-                       "HARNESS_KNOWLEDGE_URL": topology.url("knowledge", n)}
+                       "HARNESS_KNOWLEDGE_URL": topology.url("knowledge", n),
+                       "HARNESS_CONTEXT_LIMIT": str(context_ceiling(topology.inference.context_limit)),
+                       "HARNESS_REQUEST_LIMIT_BYTES": str(topology.gateway.request_limit_bytes),
+                       "HARNESS_INFERENCE_TIMEOUT_SECONDS": str(topology.inference.request_timeout_seconds)}
+                if topology.gateway.tokenizers:
+                    from .tokenizer_budget import verified_file
+                    artifacts = {}
+                    for alias, spec in sorted(topology.gateway.tokenizers.items()):
+                        path, _ = verified_file(spec.path, spec.sha256)
+                        if "$" in str(path):
+                            raise ValueError("Tokenizer mount path must not contain Compose interpolation")
+                        target = "/app/context-tokenizers/" + alias + ".json"
+                        mounts.append(_mount(path, target))
+                        artifacts[alias] = {"path": target, "sha256": spec.sha256}
+                    env["HARNESS_CONTEXT_TOKENIZERS"] = json.dumps(artifacts, separators=(",", ":"))
                 research = topology.intelligence.lifecycle.research
                 if research and research.live:
                     env.update(HARNESS_LIVE_RESEARCH=research.live.model_dump_json(exclude={"retain"}),

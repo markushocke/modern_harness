@@ -4,7 +4,12 @@ Only an operator-issued scope determines which snapshots can be searched.
 No prompt, tool result, client header or model ID can grant repository access.
 """
 import asyncio
+from dataclasses import dataclass
+from functools import partial
+
+import anyio
 from collections import OrderedDict
+from collections.abc import Callable
 import hashlib
 import json
 import time
@@ -18,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .contracts import PUBLIC_RESEARCH_ID
 from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS
 from .context_policy import validate_groups, interleave, ranked_lessons, relevant_fragment, estimated_tokens
+from .context_limits import MAX_CONTEXT_TOKENS, DEFAULT_REQUEST_BYTES
 
 # Provider routing overrides and unknown top-level extensions are not a
 # generic reverse proxy API. Known local inference options pass unchanged;
@@ -69,7 +75,7 @@ class Scope(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     repositories: tuple[UUID, ...] = Field(min_length=1, max_length=8)
     model: str = Field(min_length=1, max_length=200)
-    context: int = Field(ge=1024, le=262144)
+    context: int = Field(ge=1024, le=MAX_CONTEXT_TOKENS)
     output: int = Field(ge=1)
     lessons: bool = False
     public_research: bool = False
@@ -123,20 +129,52 @@ class TurnCache:
             self.entries.popitem(last=False)
 
 
-def query_and_budget(body, raw, scope):
+@dataclass(frozen=True)
+class ContextBudget:
+    method: str
+    count: Callable[[bytes], int]
+    context: int
+    output: int
+    reserve: int
+    consumed: int
+    byte_allowance: int
+    request_limit: int
+
+    @property
+    def remaining(self):
+        return max(0, self.context - self.output - self.reserve - self.consumed)
+
+    def metadata(self):
+        # Counts of serialized JSON, not backend-chat-template token usage.
+        return {"method": self.method, "configured_context": self.context,
+                "reserved_output": self.output, "overhead_reserve": self.reserve,
+                "serialized_input_count": self.consumed, "remaining": self.remaining,
+                "reference_byte_limit": max(0, self.byte_allowance),
+                "native_token_count_verified": False}
+
+    def fits_block(self, block):
+        raw = encode(block)
+        return len(raw) <= self.byte_allowance and self.count(raw) <= self.remaining
+
+    def fits_request(self, raw):
+        return (len(raw) <= self.request_limit and
+                self.count(raw) + self.output + self.reserve <= self.context)
+
+
+def query_and_budget(body, raw, scope, *, tokenizer=None, request_limit=DEFAULT_REQUEST_BYTES):
     """Find the latest user text without reordering tool calls/results."""
     if not isinstance(body, dict) or set(body) - (CHAT_FIELDS | LOCAL_EXTENSIONS):
-        return None, 0, "unsupported", None
+        return None, None, "unsupported", None
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages or not isinstance(messages[-1], dict):
-        return None, 0, "unsupported", None
+        return None, None, "unsupported", None
     last_role = messages[-1].get("role")
     if last_role not in ("user", "tool", "assistant"):
-        return None, 0, "unsupported", None
+        return None, None, "unsupported", None
     pos = next((i for i in range(len(messages)-1, -1, -1)
                 if isinstance(messages[i], dict) and messages[i].get("role") == "user"), None)
     if pos is None:
-        return None, 0, "unsupported", None
+        return None, None, "unsupported", None
     content = messages[pos].get("content")
     if isinstance(content, list) and content and all(
         isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
@@ -146,32 +184,44 @@ def query_and_budget(body, raw, scope):
     elif isinstance(content, str):
         text = content
     else:
-        return None, 0, "unsupported", None
+        return None, None, "unsupported", None
     response_format = body.get("response_format")
     if (not text.strip()
             or (response_format is not None and (not isinstance(response_format, dict)
                 or response_format.get("type", "text") != "text"))):
-        return None, 0, "unsupported", None
+        return None, None, "unsupported", None
     if FIXED_NOTICE in text:
-        return None, 0, "already_present", None
+        return None, None, "already_present", None
     output = scope.output
     for name in ("max_tokens", "max_completion_tokens"):
         value = body.get(name)
         if value is not None:
             if type(value) is not int or value < 1:
-                return None, 0, "unsupported", None
+                return None, None, "unsupported", None
             output = max(output, value)
-    # Conservative byte envelope including messages/tools. Not a tokenizer
-    # or a guarantee of the backend's chat-template / token accounting.
-    if scope.estimated_context:
-        # Distinguish the raw body byte cap from an estimated model context.
-        # Extra reserve accounts for template overhead and estimator error.
-        consumed = estimated_tokens(encode(body))
-        budget = min(MAX_CONTEXT_BYTES, scope.context - output - max(1024, scope.context//16) - consumed)
+    # Do not estimate images/audio from base64 as if they were text.
+    if any(isinstance(message, dict) and isinstance(message.get("content"), list) and
+           any(isinstance(part, dict) and part.get("type") not in ("text", "refusal")
+               for part in message["content"]) for message in messages):
+        return None, None, "unsupported", None
+
+    # Text tokenizer counts the canonical serialized request, including tool
+    # schemas/results. It cannot know the backend's chat-template wrappers,
+    # hidden prefix, or media accounting. Reserve extra overhead, do not claim
+    # this is exact native usage, and never truncate the user's history.
+    if tokenizer is not None or scope.estimated_context:
+        count = tokenizer if tokenizer is not None else estimated_tokens
+        method = "tokenizer_json" if tokenizer is not None else "estimated_json"
+        reserve = max(1024, scope.context//16) + 16*len(messages)
+        if isinstance(body.get("tools"), list):
+            reserve += 32*len(body["tools"])
+        consumed = count(encode(body))
     else:
-        budget = min(MAX_CONTEXT_BYTES, scope.context - output - 1024 - len(raw))
-    if budget < 512:
-        return None, 0, "budget", None
+        count, method, reserve, consumed = len, "byte_envelope", 1024, len(raw)
+    budget = ContextBudget(method, count, scope.context, output, reserve, consumed,
+                           min(MAX_CONTEXT_BYTES, request_limit - len(raw)), request_limit)
+    if budget.remaining < 512 or budget.byte_allowance < 512:
+        return None, budget, "budget", None
     return text.strip()[:MAX_QUERY_CHARS], budget, "eligible" if last_role == "user" else "continuation", pos
 
 
@@ -269,11 +319,13 @@ def _inject(body, raw, pos, block, budget):
     messages[pos] = {**last, "content": content}
     try:
         result = encode({**body, "messages": messages})
-        # Compare serialized bodies as well as a raw-byte cap for the evidence
-        # block; input formatting may otherwise buy spurious extra budget.
-        if len(encode(block)) <= budget and len(result) <= len(raw) + budget:
+        # Final independent checks against both transport and context.
+        # Large request serialization/tokenization occurs only on the chosen
+        # evidence, not for each candidate fragment.
+        if (len(result) <= len(raw) + budget.byte_allowance and
+                budget.fits_block(block) and budget.fits_request(result)):
             return result
-    except (ValueError, UnicodeError, RecursionError):
+    except (ValueError, UnicodeError, RecursionError, RuntimeError):
         pass
     return None
 
@@ -299,8 +351,17 @@ def suggest_topics(scope, query, selected, queue):
             queue.append(topic.id)
 
 
-async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None, on_local_failure=None):
-    query, budget, outcome, pos = query_and_budget(body, raw, scope)
+async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None, on_local_failure=None,
+                 *, tokenizer=None, request_limit=DEFAULT_REQUEST_BYTES, on_budget=None):
+    # Tokenizers and multi-megabyte JSON accounting must not stall unrelated
+    # HTTP/stream requests on the event loop. This is not an inference queue.
+    try:
+        query, budget, outcome, pos = await anyio.to_thread.run_sync(partial(
+            query_and_budget, body, raw, scope, tokenizer=tokenizer, request_limit=request_limit))
+    except (ValueError, UnicodeError, RecursionError, RuntimeError):
+        return raw, "budget", []
+    if budget is not None and on_budget is not None:
+        on_budget(budget.metadata())
     if query is None:
         return raw, outcome, []
     try:
@@ -308,7 +369,7 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None,
         # request/session ID. Cache stores only the bounded reference block.
         # Include the preceding message prefix to avoid confusing separate
         # turns with identical user text and different conversation histories.
-        turn = hashlib.sha256(encode(body["messages"][:pos + 1])).digest()
+        turn = await anyio.to_thread.run_sync(lambda: hashlib.sha256(encode(body["messages"][:pos + 1])).digest())
     except (ValueError, UnicodeError, RecursionError):
         return raw, "unsupported", []
     if outcome == "continuation":
@@ -316,7 +377,7 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None,
         if cached is None:
             return raw, "continuation", []
         block, references = cached
-        result = _inject(body, raw, pos, block, budget)
+        result = await anyio.to_thread.run_sync(_inject, body, raw, pos, block, budget)
         return (result, "cached", references) if result is not None else (raw, "budget", [])
     # A new user turn always searches current indexed snapshots, even if a
     # prior identical turn existed. Remove that cache entry on failed retrieval.
@@ -358,17 +419,24 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None,
                       "artifact, use visual_review_status and review_visual_result with the current review ID. "
                       "Apply specific corrections and repeat within the remaining budget. Report incomplete "
                       "or unavailable review honestly; do not claim functional verification from images.]")
-        result = _inject(body, raw, pos, block, budget)
+        # Small block check only; one final whole-request count after selection.
         # Oversized fragments are skipped, not cut in the middle of a source.
-        if result is not None:
+        try:
+            fits = budget.fits_block(block)
+        except (ValueError, UnicodeError, RecursionError, RuntimeError):
+            return raw, "budget", []
+        if fits:
             selected = proposed
-            output, selected_block = result, block
+            selected_block = block
         if len(selected) == MAX_ROWS:
             break
     # An outage is not evidence that an operator-curated topic is missing.
     if not local_failed:
         suggest_topics(scope, query, selected, topic_queue)
     if selected:
+        output = await anyio.to_thread.run_sync(_inject, body, raw, pos, selected_block, budget)
+        if output is None:
+            return raw, "budget", []
         references = [{key: value for key, value in item.items() if key != "text"} for item in selected]
         cache.put(turn, selected_block, references)
         return output, "enriched", references

@@ -407,3 +407,26 @@ fully accepted from mocked/unit tests alone.
   Continue P1-P7 project/tool configuration, isolation, migration, quality
   and target deployment acceptance without adding another inference queue.
 
+
+
+### Third implementation increment — Long-context support (independent of deferred KV work)
+
+- Shared context contract up to 1,048,576 configured tokens; explicit
+  inference-profile ceiling above the prior 262,144 limit, validated worker
+  and canonical deployment, scoped gateway acknowledgement, consistent OpenCode
+  context/output and configured routing/gateway/header timeouts.
+- Independent configurable HTTP request byte cap; no estimator-driven user
+  history truncation. Reference selection and final serialized request checks
+  use independent token and byte budgets, without reserializing the whole
+  long request for each candidate.
+- Optional offline, per-alias SHA-256-pinned model tokenizer and serialized
+  JSON counts including tools/history; explicit heuristic fallback, reserved
+  chat-template/output overhead; numeric backend usage observation on the
+  same trace when reported. This is not exact native prompt accounting.
+- Capacity inspection on the actual placed inference owner (including split
+  worker/inference deployment); direct model metadata if exposed and bounded,
+  explicit idle-only byte/token-sized workload with nonce recall and usage.
+- Native long-window qualification (including actual backend configuration,
+  memory/latency/quality and OpenCode effective compaction) remains pending;
+  actual Strata parallelism and full physical KV isolation remain deferred.
+  No alternative engine or Harness inference queue has been introduced.

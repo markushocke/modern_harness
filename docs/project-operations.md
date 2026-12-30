@@ -170,8 +170,12 @@ use a blanket volume or cache wipe. New scoped projects remain independent.
 
 Project automatic context now rejects structural-only or lexically unrelated
 fragments, including public references; manual search remains available.
-A bounded token estimator separates request-body byte limits from the model
-context reserve. It is not a backend tokenizer or calibrated semantic threshold.
+An optional digest-pinned model tokenizer counts serialized JSON; the fallback
+estimator is explicitly labeled. Neither is exact backend chat-template usage.
+Configured context windows up to 1,048,576 tokens now pass through worker,
+gateway and OpenCode, with independent transport and output budgets.
+See [Long-context operation](long-context.md). Semantic thresholds are not
+calibrated.
 Measure relevance/recall and actual model usage; do not infer quality from
 reference count alone.
 
@@ -206,16 +210,16 @@ and completion times; it does not establish FIFO fairness, native queue
 wait or batching. Compare to installed Strata's native diagnostics as
 described in [Strata concurrency](strata-concurrency.md).
 
-An opt-in long-context synthetic nonce-recall check uses an explicitly
-selected **byte** workload, and reports backend prompt token counts if
-available, not an assumed context size:
+An opt-in long-context synthetic nonce-recall check supports an explicitly
+selected byte workload or a local tokenizer-sized workload:
 
 ```sh
 harness inference context-check --idle-confirmed --input-bytes 64000 --out context-check.json
 ```
 
-Increase the workload only in approved idle maintenance with appropriate
-memory monitoring. These tests can displace KV cache. No model/profile
-or capacity change, model download, or assertion of million-token capability
-or physical KV isolation is made. P7 actual target acceptance and P8 alternate
-backend / long context / KV qualification remain open.
+`capacity` reports owner declaration and explicit direct model metadata;
+neither is a native capacity proof. Increase workloads only during approved
+idle maintenance. See [Long-context operation](long-context.md) for tokenizer,
+timeout and configuration examples. Actual Strata scheduling and physical
+KV isolation remain deferred; native million-token capability and real
+OpenCode compaction behavior are not yet qualified.

@@ -14,6 +14,8 @@ from .network_bind import bind_selector, loopback_selector, resolve_ipv4, local_
 from .session_memory import SessionMemorySpec
 from .embedding_cache import validate_cache_setting
 from .tool_contracts import FunesDeclaration, SerenaDeclaration
+from .context_limits import (MAX_CONTEXT_TOKENS, DEFAULT_INFERENCE_TIMEOUT, MAX_INFERENCE_TIMEOUT,
+                             DEFAULT_REQUEST_BYTES, MAX_REQUEST_BYTES, validate_context)
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,9 @@ class InferenceSettings(Strict):
     profile: str = "coding-fast"
     model_id: str = "strata"
     startup_timeout: int = Field(default=300, ge=1, le=1800)
+    # Owner declaration for the loaded profile, not a measured native limit.
+    context_limit: int | None = Field(default=None, ge=1024, le=MAX_CONTEXT_TOKENS)
+    request_timeout_seconds: int = Field(default=DEFAULT_INFERENCE_TIMEOUT, ge=30, le=MAX_INFERENCE_TIMEOUT)
     metrics_path: str = "/metrics"
     metrics_auth: bool = True
     allow_wildcard_listener: bool = False
@@ -180,12 +185,20 @@ class EmbeddingSettings(Strict):
     startup_timeout: int = Field(default=60, ge=1, le=1800)
 
 
+class TokenizerArtifact(Strict):
+    path: str
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    _path = field_validator("path")(clean_path)
+
+
 class GatewaySettings(Strict):
     model: str = "coding"
     intelligence: bool = True
     # Model aliases are all served by the selected inference API. Additional
     # independent replicas/engines are a later extension, not implicit routing.
     aliases: dict[str, str] = Field(default_factory=dict, max_length=32)
+    request_limit_bytes: int = Field(default=DEFAULT_REQUEST_BYTES, ge=1024*1024, le=MAX_REQUEST_BYTES)
+    tokenizers: dict[str, TokenizerArtifact] = Field(default_factory=dict, max_length=32)
 
 
 class ExporterSettings(Strict):
@@ -294,8 +307,9 @@ class Topology(Strict):
                 not isinstance(model, str) or not model.strip() or len(model) > 200 or "$" in model
                 for a, model in aliases.items())):
             raise ValueError("Invalid local coding alias mapping or selected gateway.model")
-        if self.agent.output >= self.agent.context:
-            raise ValueError("Agent output must be less than context")
+        validate_context(self.agent.context, self.agent.output, self.inference.context_limit)
+        if not set(self.gateway.tokenizers) <= set(aliases):
+            raise ValueError("Tokenizer artifacts must name declared gateway aliases")
         if self.runtime("gateway") == "external" and self.gateway.intelligence:
             # External may be another Modern Harness; its session contract is
             # operator responsibility. Do not silently downgrade.

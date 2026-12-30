@@ -104,8 +104,10 @@ administrator credential file, if present. Never grant this file to nono.
    (e.g. /v1/responses or management) are not supported. Client-side function
    tools, reasoning fields, SSE and usage are passed through to/from LiteLLM.
 3. For a fresh text user turn, automatic analysis is deterministic: extract
-   up to 4,000 characters, determine eligibility and a conservative remaining
-   byte budget. One hybrid query embedding serves up to eight checkout
+   up to 4,000 characters, determine eligibility and independent remaining
+   context and transport budgets. An optional digest-pinned local tokenizer
+   counts serialized JSON; overhead and output are reserved. See
+   [Long-context operation](long-context.md) for precise limits/qualifications. One hybrid query embedding serves up to eight checkout
    rankings plus the optional pre-imported public reference scope, using
    existing Qdrant dense/BM25 retrieval. Current approved lessons with lexical
    overlap are optionally added. Scope and provenance are checked on all

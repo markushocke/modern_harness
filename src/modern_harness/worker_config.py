@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .lifecycle_config import Lifecycle
 from .embedding_cache import validate_cache_setting
 from .network_bind import PRIVATE_NETWORKS, bind_selector, resolve_ipv4
+from .context_limits import (MAX_CONTEXT_TOKENS, DEFAULT_INFERENCE_TIMEOUT, MAX_INFERENCE_TIMEOUT,
+                             validate_context)
 
 
 def default_config() -> Path:
@@ -67,6 +69,8 @@ class Inference(Strict):
     model_id: str = "strata"
     url: str = "http://127.0.0.1:8080"
     startup_timeout: int = Field(default=300, ge=1, le=1800)
+    context_limit: int | None = Field(default=None, ge=1024, le=MAX_CONTEXT_TOKENS)
+    request_timeout_seconds: int = Field(default=DEFAULT_INFERENCE_TIMEOUT, ge=30, le=MAX_INFERENCE_TIMEOUT)
 
     @field_validator("backend")
     @classmethod
@@ -183,7 +187,7 @@ class AgentLan(Strict):
 class Agent(Strict):
     executable: str = "opencode"
     config: str | None = None
-    context: int = Field(default=32768, ge=1024)
+    context: int = Field(default=32768, ge=1024, le=MAX_CONTEXT_TOKENS)
     output: int = Field(default=8192, ge=1)
     nono: str = "nono"
     profile: str = "harness-opencode"
@@ -298,8 +302,7 @@ class WorkerConfig(Strict):
             # Explicit opt-in to scoped gateway retrieval also prepares the
             # approved checkout index at agent startup, without a second flag.
             self.intelligence.auto_index = True
-        if self.agent.output >= self.agent.context:
-            raise ValueError("Agent output limit must be smaller than context limit")
+        validate_context(self.agent.context, self.agent.output, self.inference.context_limit)
         urls = [self.inference.url] if self.manages("strata") else []
         if self.embedding.enabled and self.manages("embedding"):
             urls.append(self.embedding.url)

@@ -18,6 +18,7 @@ from .worker_config import default_config
 from .worker_services import executable, state_dir as deployment_state
 from .project_runtime import state_dir, root as project_root, child_paths
 from .gateway_timeouts import live_response_timeout_seconds, research_tool_timeout_seconds
+from .context_limits import LEGACY_CONTEXT_LIMIT, DEFAULT_INFERENCE_TIMEOUT
 
 
 def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0, public_research=False, checkpoint=False, learn_checkpoint=False, topic_ids=(), graph_enabled=False, navigation_enabled=False, live_gateway=None, live_timeout=100):
@@ -68,7 +69,10 @@ def merged_config(base, cfg, session=None, *, checkpoint=False, live_policy=None
         # OpenCode V2 waits for response headers before the stream starts.
         # Only the actually authorized session receives the longer limit.
         providers["harness"]["settings"]["headerTimeout"] = (
-            live_response_timeout_seconds(live_policy.timeout_seconds) * 1000)
+            live_response_timeout_seconds(live_policy.timeout_seconds, cfg.inference.request_timeout_seconds) * 1000)
+    elif cfg.agent.context > LEGACY_CONTEXT_LIMIT or cfg.inference.request_timeout_seconds != DEFAULT_INFERENCE_TIMEOUT:
+        providers["harness"]["settings"]["headerTimeout"] = (
+            live_response_timeout_seconds(0, cfg.inference.request_timeout_seconds) * 1000)
     config["model"] = "harness/" + cfg.server.model
     mcp = config.setdefault("mcp", {})
     if not isinstance(mcp, dict):
