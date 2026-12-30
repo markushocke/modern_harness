@@ -155,7 +155,8 @@ def statistics(repository_id: str | None = None):
         })
         group["sources"] += 1
         group["fragments"] += row["fragments"]
-    counts = note_counts(repository_id)
+    active = storage_scope.get()
+    counts = note_counts(repository_id) if active is None or active.grant is None or active.grant.notes else {}
     for scope, count in counts.items():
         group = groups.setdefault(scope, {"repository_id": scope, "name": "Notes only",
                                          "root": scope, "sources": 0, "fragments": 0})

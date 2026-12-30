@@ -156,7 +156,65 @@ class GatewayCollector:
             self.store.add(host_event(self.session, "gateway_audit", "unavailable", component="observability"))
 
 
-def lifecycle_event(stage, outcome, *, count=None):
+class KnowledgeCollector(GatewayCollector):
+    """Owner drains the project-generation Knowledge API event log."""
+    def _poll(self, *, final=False):
+        from .project_events import Event, host_event
+        try:
+            # One page per poll; bounded final drain. Cursor is a server row ID,
+            # not a model-provided trace ID. Deduplicate after a failed retry.
+            for _ in range(200 if final else 1):
+                response = self.http.get("/internal/projects/events", headers=self.headers,
+                                         params={"after": self.cursor.get("after", 0)})
+                response.raise_for_status()
+                result = response.json()
+                rows = result["events"]
+                if not isinstance(rows, list) or len(rows) > 256:
+                    raise ValueError("Invalid Knowledge trace page")
+                after = self.cursor.get("after", 0)
+                validated = []
+                for item in rows:
+                    idx = item["id"]
+                    if (type(idx) is not int or idx <= after or
+                        item["project_id"] != str(self.store.generation.project_id) or
+                        item["generation"] != self.store.generation.generation):
+                        raise ValueError("Knowledge trace scope mismatch")
+                    event = Event.model_validate({k:v for k,v in item.items()
+                                                  if k not in ("id","project_id","generation")})
+                    if event.producer != "knowledge" or event.session_id != self.session:
+                        raise ValueError("Knowledge event session mismatch")
+                    validated.append(event.model_copy(update={"sequence":idx,"stream_id":self.session}))
+                    after = idx
+                self.store.add_many(validated)
+                self.cursor["after"] = after
+                lost = result["known_lost"]
+                if type(lost) is not int or lost < 0:
+                    raise ValueError("Invalid Knowledge retention counter")
+                if lost > self.cursor.get("lost",0):
+                    self.store.add(host_event(self.session,"knowledge_retention","incomplete",
+                                              component="observability",count=min(lost,10**9)))
+                    self.cursor["lost"] = lost
+                if len(rows) < 256:
+                    break
+            if self.unavailable:
+                self.store.add(host_event(self.session,"knowledge_trace","recovered",component="observability"))
+            self.unavailable = False
+        except Exception:
+            if not self.unavailable or final:
+                self.store.add(host_event(self.session,"knowledge_trace","unavailable",component="observability"))
+            self.unavailable = True
+
+    def __exit__(self, *exc):
+        self.stop.set()
+        self.thread.join()
+        try:
+            self._poll(final=True)
+        except (OSError, __import__("sqlite3").Error):
+            import sys
+            print("Warning: final Knowledge trace persistence unavailable.",file=sys.stderr)
+
+
+def component_event(stage, outcome, *, component, count=None, trace=None, duration_ms=None):
     if root() is None or not os.getenv("HARNESS_PROJECT_SESSION_ID"):
         return
     from .project_events import EventStore, host_event
@@ -166,4 +224,30 @@ def lifecycle_event(stage, outcome, *, count=None):
                               generation=int(os.environ["HARNESS_PROJECT_GENERATION_NUMBER"]))
     session = UUID(os.environ["HARNESS_PROJECT_SESSION_ID"])
     store = EventStore(root() / "events.db", scope)
-    store.add(host_event(session, stage, outcome, component="lifecycle", count=count))
+    try:
+        store.add(host_event(session, stage, outcome, component=component, count=count,
+                             trace=trace, duration_ms=duration_ms))
+    except (OSError, __import__("sqlite3").Error):
+        import sys
+        print("Warning: project component event unavailable.", file=sys.stderr)
+
+
+def lifecycle_event(stage, outcome, *, count=None):
+    component_event(stage,outcome,component="lifecycle",count=count)
+
+
+@contextmanager
+def host_span(component, stage):
+    import time
+    from uuid import uuid4
+    trace, started = uuid4(), time.monotonic()
+    component_event(stage,"started",component=component,trace=trace)
+    result = {"outcome":"completed"}
+    try:
+        yield result
+    except BaseException:
+        result["outcome"]="failed"
+        raise
+    finally:
+        component_event(stage,result["outcome"],component=component,trace=trace,
+                        duration_ms=int((time.monotonic()-started)*1000))

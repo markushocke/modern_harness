@@ -6,6 +6,7 @@ revokes first, then refuses cleanup until in-flight leases have drained.
 """
 from contextlib import closing, contextmanager
 import hashlib
+import json
 import hmac
 import re
 import secrets
@@ -14,6 +15,9 @@ import sqlite3
 import time
 from collections import Counter
 from threading import RLock
+from uuid import UUID, uuid4
+import anyio
+import logging
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -24,6 +28,7 @@ from .contracts import PUBLIC_RESEARCH_ID
 
 TOKEN = re.compile(r"mh-project-[A-Za-z0-9_-]{43}")
 SESSION_TTL = 24 * 3600
+VIEWER_TTL = 15 * 60
 LOCK = RLock()
 ACTIVE = Counter()
 LEGACY = "legacy"
@@ -44,6 +49,9 @@ def database():
         db.execute("""CREATE TABLE IF NOT EXISTS grants (
             digest TEXT PRIMARY KEY, project TEXT NOT NULL, generation INTEGER NOT NULL,
             session TEXT NOT NULL, expires REAL NOT NULL, grant TEXT NOT NULL)""")
+        db.execute("""CREATE TABLE IF NOT EXISTS viewers (
+            digest TEXT PRIMARY KEY, project TEXT NOT NULL, generation INTEGER NOT NULL,
+            expires REAL NOT NULL, grant TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS grant_policy (
             project TEXT NOT NULL, generation INTEGER NOT NULL, policy TEXT NOT NULL,
             PRIMARY KEY(project,generation))""")
@@ -65,7 +73,7 @@ def require_admin(request, legacy_key, admin):
 
 def issue(grant, *, clock=time.time):
     project, gen = str(grant.project_id), grant.generation
-    if len(set(grant.repositories)) != len(grant.repositories) or PUBLIC_RESEARCH_ID in map(str, grant.repositories):
+    if grant.read_only or len(set(grant.repositories)) != len(grant.repositories) or PUBLIC_RESEARCH_ID in map(str, grant.repositories):
         raise HTTPException(400, "Invalid project repository grant")
     with LOCK, database() as db:
         row = db.execute("SELECT generation,state FROM projects WHERE id=?", (project,)).fetchone()
@@ -75,7 +83,6 @@ def issue(grant, *, clock=time.time):
             db.execute("INSERT INTO projects VALUES (?,1,'active')", (project,))
         elif row != (gen, "active"):
             raise HTTPException(409, "Project generation is unavailable")
-        import json
         policy = json.dumps([sorted(map(str, grant.repositories)), grant.public_research])
         existing = db.execute("SELECT policy FROM grant_policy WHERE project=? AND generation=?", (project, gen)).fetchone()
         if existing and existing[0] != policy:
@@ -91,10 +98,33 @@ def issue(grant, *, clock=time.time):
     return token
 
 
+def issue_viewer(generation, *, clock=time.time):
+    from uuid import uuid4
+    pid, gen = str(generation.project_id), generation.generation
+    with LOCK, database() as db:
+        row = db.execute("""SELECT grant_policy.policy FROM grant_policy JOIN projects
+            ON projects.id=grant_policy.project AND projects.generation=grant_policy.generation
+            WHERE project=? AND grant_policy.generation=? AND projects.state='active'""", (pid, gen)).fetchone()
+        if row is None:
+            raise HTTPException(409, "Project generation must have been enrolled before inspection")
+        repositories, public = json.loads(row[0])
+        grant = ProjectGrant(**generation.model_dump(), session_id=uuid4(), repositories=repositories,
+                             public_research=public, read_only=True, live_research=False,
+                             deep_research=False, visual_research=False, artifact_review=False)
+        db.execute("DELETE FROM viewers WHERE expires<=?", (clock(),))
+        if db.execute("SELECT COUNT(*) FROM viewers WHERE project=? AND generation=?", (pid, gen)).fetchone()[0] >= 16:
+            raise HTTPException(429, "Too many active project viewers")
+        token = "mh-project-" + secrets.token_urlsafe(32)
+        db.execute("INSERT INTO viewers VALUES(?,?,?,?,?)",
+                   (hashed(token),pid,gen,clock()+VIEWER_TTL,grant.model_dump_json()))
+    return token
+
+
 def revoke(token):
     if TOKEN.fullmatch(token):
         with LOCK, database() as db:
             db.execute("DELETE FROM grants WHERE digest=?", (hashed(token),))
+            db.execute("DELETE FROM viewers WHERE digest=?", (hashed(token),))
 
 
 def resolve(token, *, clock=time.time):
@@ -105,6 +135,11 @@ def resolve(token, *, clock=time.time):
             ON projects.id=grants.project AND projects.generation=grants.generation
             WHERE grants.digest=? AND expires>? AND projects.state='active'""",
                          (hashed(token), clock())).fetchone()
+        if row is None:
+            row = db.execute("""SELECT viewers.grant FROM viewers JOIN projects
+                ON projects.id=viewers.project AND projects.generation=viewers.generation
+                WHERE viewers.digest=? AND expires>? AND projects.state='active'""",
+                             (hashed(token),clock())).fetchone()
     return ProjectGrant.model_validate_json(row[0]) if row else None
 
 
@@ -120,15 +155,49 @@ SCOPED_ROUTES = {
     ("POST", "/memory"), ("POST", "/learning/candidates"), ("GET", "/learning/candidates"),
     ("GET", "/learning/approved"), ("GET", "/intelligence/outcomes"),
     ("POST", "/intelligence/outcomes"), ("GET", "/internal/projects/scope"),
-    ("DELETE", "/internal/projects/session"),
+    ("DELETE", "/internal/projects/session"), ("GET", "/internal/projects/events"),
 }
 
 
-def allowed_route(method, path):
+VIEWER_ROUTES = {
+    ("GET","/internal/projects/scope"), ("DELETE","/internal/projects/session"),
+    ("GET","/knowledge/info"), ("GET","/knowledge/statistics"), ("GET","/knowledge/sources"),
+    ("POST","/knowledge/search"), ("POST","/knowledge/symbol"), ("POST","/knowledge/inspect"),
+    ("GET","/memory/search"), ("GET","/learning/candidates"), ("GET","/learning/approved"),
+    ("GET","/intelligence/outcomes"),
+}
+
+
+def allowed_route(method, path, grant=None):
+    if grant is not None:
+        if grant.read_only:
+            return ((method,path) in VIEWER_ROUTES or
+                    (method=="GET" and re.fullmatch(r"/learning/candidates/[0-9]+",path)))
+        if not grant.notes and path.startswith("/memory"):
+            return False
+        if not grant.learning and path.startswith("/learning"):
+            return False
     return ((method, path) in SCOPED_ROUTES or
             (method == "DELETE" and re.fullmatch(r"/memory/[0-9]+", path)) or
             (method == "GET" and re.fullmatch(r"/learning/candidates/[0-9]+", path)) or
             (method == "POST" and re.fullmatch(r"/learning/candidates/[0-9]+/(review|resolve)", path)))
+
+
+def project_event_store(grant):
+    from .project_events import EventStore
+    return EventStore(project_storage_root() / grant.namespace / "knowledge-events.db",
+                      ProjectGeneration(project_id=grant.project_id, generation=grant.generation))
+
+
+async def knowledge_event(grant, trace, stage, outcome, duration=None):
+    from .project_events import Event
+    event = Event(producer="knowledge", session_id=grant.session_id, trace_id=trace,
+                  component="knowledge", stage=stage, outcome=outcome, duration_ms=duration)
+    try:
+        # Keep SQLite I/O off the service's async request loop.
+        await anyio.to_thread.run_sync(project_event_store(grant).add, event)
+    except (OSError, sqlite3.Error):
+        logging.getLogger(__name__).warning("Project Knowledge event persistence unavailable")
 
 
 class ScopedMiddleware:
@@ -147,7 +216,8 @@ class ScopedMiddleware:
             # routes can continue. Unknown routes are fenced by default.
             if request.url.path in ("/health", "/metrics", "/metrics/",
                     "/internal/projects/session", "/internal/projects/scope",
-                    "/internal/projects/reset", "/internal/projects/revoke",
+                    "/internal/projects/reset", "/internal/projects/revoke", "/internal/projects/viewer",
+                    "/explorer", "/explorer/", "/explorer/style.css", "/explorer/app.js",
                     "/internal/projects/legacy-inventory", "/internal/projects/legacy-freeze",
                     "/internal/projects/legacy-backup", "/internal/projects/legacy-thaw"):
                 return await self.app(scope, receive, send)
@@ -171,7 +241,7 @@ class ScopedMiddleware:
                 grant = resolve(auth[0][7:])
             if grant is None:
                 error = JSONResponse({"detail": "Invalid or revoked project session"}, status_code=401)
-            elif not allowed_route(request.method, request.url.path):
+            elif not allowed_route(request.method, request.url.path, grant):
                 error = JSONResponse({"detail": "Route not available to project sessions"}, status_code=403)
             else:
                 error = None
@@ -179,14 +249,39 @@ class ScopedMiddleware:
         if error is not None:
             return await error(scope, receive, send)
         context = storage_scope.set(StorageScope(grant, grant))
+        record = not grant.read_only and not request.url.path.startswith("/internal/")
+        stage = re.sub(r"/[0-9]+", "/id", request.url.path).strip("/").replace("/", "_").replace("-", "_")
         try:
-            return await self.app(scope, receive, send)
+            trace = UUID(request.headers.get("x-harness-trace", ""))
+        except ValueError:
+            trace = uuid4()
+        status = 0
+        returned = False
+        started = time.monotonic()
+        async def observed_send(message):
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+            await send(message)
+        try:
+            if record:
+                await knowledge_event(grant, trace, stage, "started")
+            result = await self.app(scope, receive, observed_send)
+            returned = True
+            return result
         finally:
-            storage_scope.reset(context)
-            with LOCK:
-                ACTIVE[grant.namespace] -= 1
-                if ACTIVE[grant.namespace] == 0:
-                    del ACTIVE[grant.namespace]
+            try:
+                if record:
+                    with anyio.CancelScope(shield=True):
+                        await knowledge_event(grant, trace, stage,
+                            "completed" if returned and 200 <= status < 400 else "failed",
+                            int((time.monotonic()-started)*1000))
+            finally:
+                storage_scope.reset(context)
+                with LOCK:
+                    ACTIVE[grant.namespace] -= 1
+                    if ACTIVE[grant.namespace] == 0:
+                        del ACTIVE[grant.namespace]
 
 
 def legacy_gate():
@@ -244,6 +339,7 @@ def reset_generation(generation, *, delete=False, remove=None):
                 db.execute("UPDATE projects SET state='resetting' WHERE id=?", (pid,))
             db.execute("INSERT OR IGNORE INTO reset_intents VALUES(?,?,?)", (pid, gen, action))
             db.execute("DELETE FROM grants WHERE project=?", (pid,))
+            db.execute("DELETE FROM viewers WHERE project=?", (pid,))
         if ACTIVE.get(generation.namespace):
             raise HTTPException(409, "Project fenced; retry after in-flight requests drain")
         if remove is None:
@@ -287,6 +383,13 @@ def configure_routes(app, legacy_key, admin_key):
         return JSONResponse({"api_key": issue(grant), "expires_in": SESSION_TTL},
                             headers={"Cache-Control": "no-store"})
 
+    @router.post("/viewer")
+    def viewer(generation: ProjectGeneration, request: Request):
+        require_admin(request, legacy_key, admin_key)
+        return JSONResponse({"api_key":issue_viewer(generation),"expires_in":VIEWER_TTL,
+                             "project_id":str(generation.project_id),"generation":generation.generation,"read_only":True},
+                            headers={"Cache-Control":"no-store"})
+
     @router.delete("/session")
     def close_session(request: Request):
         token = request.headers.get("authorization", "").removeprefix("Bearer ")
@@ -301,6 +404,17 @@ def configure_routes(app, legacy_key, admin_key):
         if active is None or active.grant is None:
             raise HTTPException(403, "Project session required")
         return JSONResponse(active.grant.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+
+    @router.get("/events")
+    def project_events(after: int = 0):
+        active = storage_scope.get()
+        if active is None or active.grant is None or active.grant.read_only:
+            raise HTTPException(403, "Project writer required")
+        if after < 0 or after >= 2**63:
+            raise HTTPException(400, "Invalid cursor")
+        rows, lost = project_event_store(active.grant).snapshot(
+            session=active.grant.session_id, after=after, limit=256)
+        return JSONResponse({"events":rows, "known_lost":lost},headers={"Cache-Control":"no-store"})
 
     @router.post("/reset")
     def reset(generation: ProjectGeneration, request: Request, delete: bool = False):

@@ -82,9 +82,31 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
     with TestClient(service.app) as client:
         assert client.post("/internal/projects/session", headers=auth(legacy), json=a.model_dump(mode="json")).status_code == 403
         ta, tb = register(client, a), register(client, b)
+        restricted = grant().model_copy(update={"notes":False,"learning":False,"live_research":False})
+        tr=register(client,restricted)
+        assert client.get("/memory/search",headers=auth(tr)).status_code==403
+        assert client.get("/learning/approved",headers=auth(tr)).status_code==403
         assert client.get("/internal/projects/scope", headers=auth(ta)).json()["project_id"] == str(a.project_id)
         assert put(client, ta, a, "alpha").status_code == 200
         assert put(client, tb, b, "beta").status_code == 200
+        gen = {"project_id":str(a.project_id),"generation":a.generation}
+        assert client.post("/internal/projects/viewer",headers=auth(ta),json=gen).status_code==403
+        view = client.post("/internal/projects/viewer",headers=auth(administrator),json=gen)
+        assert view.status_code==200 and view.json()["expires_in"]==900
+        viewer = view.json()["api_key"]
+        assert client.get("/internal/projects/scope",headers=auth(viewer)).json()["read_only"]
+        assert client.post("/knowledge/search",headers=auth(viewer),json={"query":"fixture"}).json()[0]["text"]=="alpha"
+        assert put(client, viewer, a, "bad").status_code==403
+        assert client.get("/internal/projects/events",headers=auth(viewer)).status_code==403
+        assert client.post("/memory",headers=auth(viewer),json={"scope":str(a.repositories[0]),"note":"bad"}).status_code==403
+        trace_id = str(uuid4())
+        assert client.get("/knowledge/info",headers={**auth(ta),"X-Harness-Trace":trace_id}).status_code==200
+        spans = client.get("/internal/projects/events",headers=auth(ta)).json()["events"]
+        linked = [e for e in spans if e["trace_id"]==trace_id]
+        assert [e["outcome"] for e in linked]==["started","completed"]
+        assert all(e["session_id"]==str(a.session_id) for e in spans)
+        assert all(e["trace_id"]!=trace_id for e in client.get("/internal/projects/events",headers=auth(tb)).json()["events"])
+        assert client.get("/internal/projects/events",headers=auth(ta),params={"after":spans[-1]["id"]}).json()["events"]==[]
         for token, expected in ((ta, "alpha"), (tb, "beta")):
             result = client.post("/knowledge/search", headers=auth(token), json={"query":"fixture"}).json()
             assert [r["text"] for r in result] == [expected]
@@ -98,7 +120,7 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
         # Simulate an in-flight writer: reset fences immediately, refuses deletion.
         ACTIVE[a.namespace] = 1
         try:
-            assert client.post("/internal/projects/reset", headers=auth(administrator), json=a.model_dump(exclude={"session_id","repositories","public_research"},mode="json")).status_code == 409
+            assert client.post("/internal/projects/reset", headers=auth(administrator), json={"project_id":str(a.project_id),"generation":a.generation}).status_code == 409
             assert client.get("/knowledge/info", headers=auth(ta)).status_code == 401
         finally:
             del ACTIVE[a.namespace]
@@ -111,6 +133,7 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
         assert client.post("/knowledge/search",headers=auth(ta2),json={"query":"fixture"}).json() == []
         assert client.post("/knowledge/search",headers=auth(tb),json={"query":"fixture"}).json()[0]["text"] == "beta"
         assert not (tmp_path/"projects-v1"/a.namespace).exists()
+        assert client.get("/knowledge/info",headers=auth(viewer)).status_code==401
         assert client.post("/internal/projects/session",headers=auth(administrator),json=a.model_dump(mode="json")).status_code == 409
 
 
@@ -127,6 +150,7 @@ def test_gateway_uses_only_project_token_and_revocation(monkeypatch):
             return httpx.Response(200,json=g.model_dump(mode="json")) if valid else httpx.Response(401)
         body = json.loads(req.content)
         seen.append(body)
+        seen.append(req.headers["x-harness-trace"])
         return httpx.Response(200,json={"groups":[{"repository_id":str(g.repositories[0]),"results":[]}]})
     async def model(req):
         assert req.headers["authorization"] == "Bearer " + legacy
@@ -150,9 +174,12 @@ def test_gateway_uses_only_project_token_and_revocation(monkeypatch):
         prompt_event = next(e for e in trace["events"] if e["stage"]=="backend_prompt_tokens")
         assert prompt_event["count"]==42 and prompt_event["outcome"]=="reported"
         assert prompt_event["trace_id"]==next(e["trace_id"] for e in trace["events"] if e["stage"]=="request")
+        assert seen[1]==prompt_event["trace_id"]
         incremental=client.get(SESSION_PATH+"/events",headers=auth(model_key),
                                params={"stream_id":trace["stream_id"],"after":trace["events"][-1]["sequence"]}).json()
         assert incremental["events"]==[] and incremental["start"]==trace["events"][-1]["sequence"]
+        g = g.model_copy(update={"read_only":True})
+        assert client.post(SESSION_PATH,headers={**auth(admin),"X-Harness-Project-Session":token},json=scope).status_code==403
         valid=False
         assert client.post("/v1/chat/completions",headers=auth(model_key),json=body).status_code==401
         assert client.get(SESSION_PATH+"/events",headers=auth(model_key)).status_code==403
@@ -222,7 +249,7 @@ def test_project_launch_scoped_environment(monkeypatch, tmp_path):
     assert os.environ["HARNESS_API_KEY"]=="legacy-test-not-production"
     assert captured[0].project_id==p.project_id
     rows,_=project_cli.events(registry,p).snapshot()
-    assert [r["stage"] for r in rows] == ["launch","automatic_idle_learning","launch"]
+    assert [r["stage"] for r in rows] == ["launch","launch"]
 
 
 def test_parallel_http_diagnostic_submits_concurrently():
@@ -384,3 +411,87 @@ def test_interrupted_reset_cannot_switch_to_delete(monkeypatch, tmp_path):
         reset_generation(generation, delete=True, remove=lambda _: None)
     assert error.value.status_code == 409
     assert reset_generation(generation, remove=lambda _: None)["generation"] == 2
+
+
+def test_project_capabilities_narrow_deployment_and_revision(tmp_path):
+    from modern_harness.project_capabilities import Capabilities, project_config
+    from modern_harness.project_registry import revision
+    from modern_harness.worker_config import WorkerConfig
+    cfg=WorkerConfig.model_validate({"server":{"gateway":"http://example.test:4000/v1",
+        "knowledge":"http://example.test:8001","intelligence":True},"agent":{},
+        "intelligence":{"task_context":True,"learning":True,"public_research":True}})
+    root=tmp_path/"source"
+    root.mkdir()
+    registry=Registry(tmp_path/"registry")
+    project=registry.create("fixture",root)
+    narrow=project.model_copy(update={"capabilities":Capabilities(task_context=False,learning=False,
+                public_research=False,notes=False,browser_check=False)})
+    local, summary=project_config(cfg,narrow)
+    assert not any(summary[k] for k in ("task_context","learning","public_research","notes","browser_check"))
+    assert cfg.intelligence.task_context and not local.intelligence.task_context
+    assert revision(cfg,project)!=revision(local,narrow)
+    for policy in ({"deep_research":True},{"semantic_navigation":True},{"code_graph":True}):
+        with pytest.raises(ValueError):
+            project_config(cfg,project.model_copy(update={"capabilities":Capabilities(**policy)}))
+    with pytest.raises(ValueError):
+        Capabilities(public_research=False,deep_research=True)
+    with pytest.raises(ValueError):
+        Capabilities(browser_check=False,artifact_review=True)
+
+
+def test_rank_relevance_uses_text_over_path():
+    from modern_harness.context_policy import rank_relevant
+    rows=[{"text":"class Other {}","source":"giraffe.cpp"},
+          {"text":"Giraffe anatomy of skeletal structure.","source":"research"},
+          {"text":"}","source":"giraffe.cpp"}]
+    assert rank_relevant("giraffe anatomy",rows)==[rows[1],rows[0]]
+
+
+def test_knowledge_collector_deduplicates_and_keeps_scope(tmp_path,monkeypatch):
+    from modern_harness.project_runtime import KnowledgeCollector
+    from modern_harness.project_events import Event
+    g=grant()
+    for key,value in {"HARNESS_PROJECT_RUNTIME":tmp_path,"HARNESS_PROJECT_SESSION_ID":g.session_id,
+                      "HARNESS_PROJECT_ID":g.project_id,"HARNESS_PROJECT_GENERATION_NUMBER":g.generation}.items():
+        monkeypatch.setenv(key,str(value))
+    event=Event(producer="knowledge",component="knowledge",session_id=g.session_id,
+                trace_id=uuid4(),stage="knowledge_search",outcome="completed",duration_ms=12)
+    row={"id":3,**g.model_dump(include={"project_id","generation"},mode="json"),**event.model_dump(mode="json")}
+    def endpoint(request):
+        assert request.url.path=="/internal/projects/events"
+        assert request.headers["authorization"]=="Bearer fixture"
+        return httpx.Response(200,json={"events":[row] if int(request.url.params["after"])<3 else [],"known_lost":0})
+    with httpx.Client(base_url="http://example.test",transport=httpx.MockTransport(endpoint)) as client:
+        collector=KnowledgeCollector(client,"","fixture")
+        collector._poll()
+        collector._poll()
+        collector.cursor={}
+        collector._poll()
+        assert len(collector.store.snapshot()[0])==1
+        assert collector.store.snapshot()[0][0]["trace_id"]==str(event.trace_id)
+        # A foreign row is rejected and creates an observable gap, not an import.
+        row["session_id"]=str(uuid4())
+        collector.cursor={}
+        collector._poll()
+        rows,_=collector.store.snapshot()
+        assert [r["stage"] for r in rows]==["knowledge_search","knowledge_trace"]
+
+
+def test_research_http_events_are_metadata_only():
+    import asyncio
+    from modern_harness.project_gateway import ResearchTraceHTTP
+    events=[]
+    async def run():
+        async with httpx.AsyncClient(base_url="http://example.test",transport=httpx.MockTransport(
+                lambda req:httpx.Response(200,json={"private":"payload"}))) as http:
+            traced=ResearchTraceHTTP(http,lambda stage,outcome,**kw:events.append((stage,outcome,kw)))
+            async with traced.stream("POST","/fetch",json={"url":"https://private.example.org"}) as response:
+                await response.aread()
+            with pytest.raises(RuntimeError):
+                async with traced.stream("POST","/search",json={"query":"private"}):
+                    raise RuntimeError("private")
+    asyncio.run(run())
+    assert [(stage,outcome) for stage,outcome,_ in events]==[
+        ("research_http_fetch","started"),("research_http_fetch","completed"),
+        ("research_http_search","started"),("research_http_search","failed")]
+    assert "private" not in repr(events)

@@ -44,10 +44,10 @@ class RemoteEvents:
         self.sequence = 0
         self.stream_id = uuid4()
 
-    def append(self, session_id, trace_id, stage, outcome, *, duration_ms=None, count=None):
+    def append(self, session_id, trace_id, stage, outcome, *, duration_ms=None, count=None, component=None):
         self.sequence += 1
         self.events.append(Event(producer="gateway", session_id=session_id, trace_id=trace_id,
-                                 component="research" if stage=="research" else "inference", stage=stage, outcome=outcome,
+                                 component=component or ("research" if stage=="research" else "inference"), stage=stage, outcome=outcome,
                                  duration_ms=duration_ms, count=count, sequence=self.sequence,
                                  stream_id=self.stream_id))
 
@@ -172,7 +172,7 @@ class EventStore:
                        (str(session), str(stream), end))
             return str(stream), end
 
-    def snapshot(self, *, session=None, component=None, after=0, errors=False):
+    def snapshot(self, *, session=None, component=None, after=0, errors=False, limit=MAX_EVENTS):
         if not self.path.exists():
             return [], 0
         with closing(self._open()) as db, db:
@@ -186,7 +186,7 @@ class EventStore:
             if errors:
                 clauses.append("outcome IN ('failed','error','timeout','unavailable','interrupted','retrieval_error','incomplete','unqualified')")
             rows = db.execute("SELECT id,record FROM events WHERE " + " AND ".join(clauses) +
-                              " ORDER BY id", values).fetchall()
+                              " ORDER BY id LIMIT ?", [*values, max(1,min(limit,MAX_EVENTS))]).fetchall()
             lost = db.execute("SELECT count FROM gaps WHERE id=1").fetchone()[0]
             return [{"id": n, **self.generation.model_dump(mode="json"),
                      **Event.model_validate_json(value).model_dump(mode="json")} for n, value in rows], lost
@@ -198,7 +198,7 @@ class EventStore:
                     "sessions": self.sessions(session),
                     "component": component, "events": len(rows), "known_lost": lost,
                     "sha256": hashlib.sha256(raw).hexdigest(),
-                    "coverage": "host events and continuously collected gateway spans; uncollected/crashed sessions and backend queue telemetry may be missing"}
+                    "coverage": "host lifecycle, gateway/research and Knowledge API spans; internal tool operations, broker engine internals, uncollected/crashed sessions and backend queue telemetry may be missing"}
         # Exclusive output creation; no existing user artifact gets replaced.
         with Path(output).open("xb") as file, zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("events.jsonl", raw)

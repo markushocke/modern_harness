@@ -77,6 +77,25 @@ def relevant_fragment(query, text, source=""):
     return bool(wanted & present)
 
 
+def rank_relevant(query, rows, *, public=False, limit=3):
+    wanted = meaningful_terms(query)
+    identifiers = explicit_symbols(query)
+    ranked = []
+    for row in rows:
+        source = "" if public else row.get("relative_path",row.get("source",""))
+        if not isinstance(source,str):
+            source = ""
+        value = row.get("text","")
+        if not relevant_fragment(query,value,source):
+            continue
+        direct = len(wanted & meaningful_terms(value))
+        path = len(wanted & meaningful_terms(source))
+        exact = sum(identifier in value for identifier in identifiers)
+        ranked.append(((exact,direct,path),row))
+    ranked.sort(key=lambda hit: hit[0], reverse=True)
+    return [row for _,row in ranked[:limit]]
+
+
 def estimated_tokens(payload):
     """Bounded conservative heuristic, NOT a provider tokenizer.
 

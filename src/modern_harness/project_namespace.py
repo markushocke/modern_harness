@@ -26,6 +26,13 @@ class ProjectGrant(ProjectGeneration):
     session_id: UUID
     repositories: tuple[UUID, ...] = Field(min_length=1, max_length=8)
     public_research: bool = False
+    learning: bool = True
+    notes: bool = True
+    live_research: bool = True
+    deep_research: bool = True
+    visual_research: bool = True
+    artifact_review: bool = True
+    read_only: bool = False
 
     def allows(self, rid):
         from .contracts import PUBLIC_RESEARCH_ID

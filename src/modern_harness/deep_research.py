@@ -578,8 +578,9 @@ class DeepWorkflow:
                 await self.topic_stage(topic, self.assess)
                 if topic.status == "reviewed":
                     self.count("deep_indexed_reviewed")
-        # Breadth first across unresolved domains; retained fragments are
-        # combined with freshly collected evidence, never assumed correct.
+        # Complete a first evidence/assessment pass per domain. A deadline
+        # can otherwise leave every topic empty despite successful fetches.
+        # Subsequent refinement remains round-robin.
         for topic in self.topics:
             if topic.status == "reviewed" or topic.failed:
                 continue
@@ -587,7 +588,6 @@ class DeepWorkflow:
             if query.casefold() in self.used_queries:
                 query = topic.topic.query
             await self.topic_stage(topic, self.search, query)
-        for topic in self.topics:
             if topic.rounds and self.calls + 3 <= self.cfg.max_model_calls:
                 await self.topic_stage(topic, self.assess)
         # Optional visual comparison is an independent, advisory track.

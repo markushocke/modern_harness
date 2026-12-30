@@ -430,3 +430,23 @@ fully accepted from mocked/unit tests alone.
   memory/latency/quality and OpenCode effective compaction) remains pending;
   actual Strata parallelism and full physical KV isolation remain deferred.
   No alternative engine or Harness inference queue has been introduced.
+
+
+### Fourth implementation increment — Project policies, Explorer, traces and quality
+
+- Project capability policy and effective configuration inspection; strict
+  narrowing of approved tools, independent notes/learning/research grants and
+  revision tracking. Project owner edits only while stopped.
+- Read-only, expiring generation-bound Explorer credentials; concurrent
+  inspection, existing source/note/lesson/outcome UI, reset revocation.
+- Correlated gateway, research broker/model HTTP and Knowledge API traces;
+  server-side bounded Knowledge journal and owner collection; host-owned
+  OpenCode/nono/session-memory boundaries. Native internal tool events and
+  engine/queue telemetry, crash-proof gateway history and target-host acceptance
+  remain open.
+- Automatic context ranks direct text hits over path-only matches and screens
+  more candidates. Live research uses a usable-document budget, retains unique
+  relevant evidence and assesses each topic before moving to the next unresolved
+  domain. Lexical screening is not a semantic/visual benchmark.
+- Native Strata scheduling and physical KV-cache isolation remain deferred.
+  No additional inference scheduler or benchmark mode.

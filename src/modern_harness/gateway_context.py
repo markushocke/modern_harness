@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contracts import PUBLIC_RESEARCH_ID
 from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS
-from .context_policy import validate_groups, interleave, ranked_lessons, relevant_fragment, estimated_tokens
+from .context_policy import validate_groups, interleave, ranked_lessons, relevant_fragment, rank_relevant, estimated_tokens
 from .context_limits import MAX_CONTEXT_TOKENS, DEFAULT_REQUEST_BYTES
 
 # Provider routing overrides and unknown top-level extensions are not a
@@ -283,15 +283,17 @@ async def retrieve(http, scope, query):
     ids = [str(rid) for rid in scope.repositories]
     async def search_groups():
         requested = ids + ([PUBLIC_RESEARCH_ID] if scope.public_research else [])
+        limit = 5 if scope.estimated_context else 3
         response = await http.post("/knowledge/context-search", json={
-            "repository_ids": requested, "query": query, "limit": 3})
+            "repository_ids": requested, "query": query, "limit": limit})
         response.raise_for_status()
-        groups = validate_groups(response.json(), requested, 3)
-        return [[hit for row in rows
-                 if (hit := _hit(row, rid, rid == PUBLIC_RESEARCH_ID)) is not None
-                    and (not scope.estimated_context or relevant_fragment(query, hit["text"],
-                         "" if rid == PUBLIC_RESEARCH_ID else hit["source"]))]
-                for rid, rows in zip(requested, groups, strict=True)]
+        groups = validate_groups(response.json(), requested, limit)
+        validated = [[hit for row in rows
+                      if (hit := _hit(row, rid, rid == PUBLIC_RESEARCH_ID)) is not None]
+                     for rid,rows in zip(requested,groups,strict=True)]
+        return ([rank_relevant(query,rows,public=rid==PUBLIC_RESEARCH_ID)
+                 for rid,rows in zip(requested,validated,strict=True)]
+                if scope.estimated_context else validated)
 
 
     async def lessons(rid):

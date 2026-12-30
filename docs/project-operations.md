@@ -1,4 +1,4 @@
-# Project-scoped operation (first implementation)
+# Project-scoped operation
 
 This release adds an ordinary, explicit project lifecycle. It is not a
 benchmark mode, and no new inference scheduler is introduced. Existing
@@ -75,6 +75,53 @@ Legacy work/agent names and roots that are enrolled use the project launcher;
 legacy workspace writable overlaps are refused. Legacy operator inspection
 commands still access only legacy storage, not project collections.
 
+## Project-specific capabilities and Explorer
+
+The project owner can narrow the approved deployment while the project is
+stopped. The policy is stored in the project registry and included in its
+configuration revision. Omitted values inherit the deployment policy; an
+explicit true for an unavailable tool is rejected. Plain directories cannot
+enable Git-only graph/Serena tools. No project policy can install arbitrary
+tools, change the nono allowlist, redirect service URLs, or set credentials.
+
+Example owner-local `giraffe-tools.toml`:
+
+```toml
+code_graph = false
+semantic_navigation = false
+session_memory = true
+public_research = true
+live_research = true
+deep_research = true
+browser_check = true
+notes = true
+```
+
+```sh
+harness project capabilities giraffe
+harness project capabilities giraffe --file giraffe-tools.toml
+harness project start giraffe --lan
+harness project explorer giraffe
+```
+
+The example requires Session Memory and deep research to be installed/enabled
+in the trusted deployment. Other selectors: watch_files, task_context,
+learning, lifecycle, visual_research and artifact_review. The browser check
+also requires the separately approved local browser installation. This
+command replaces the policy, not merges it. Changes to repository or public
+knowledge access after enrollment require a generation reset. Per-session
+grants deny disabled notes, learning and research operations at the API boundary.
+OpenCode and nono continue to use the approved host configuration.
+
+The Explorer command returns the existing Explorer URL and a short-lived
+(15 minute) read-only key after a generation has been enrolled. Paste it
+into the Explorer login; never send an admin or writer key to the browser.
+It can coexist with the active writer, and only reads the project's sources,
+fragments, notes, lessons and outcomes. This owner-inspection key can read
+historical data from the same generation even if the corresponding agent
+capability is now disabled. Logout revokes the viewer; reset/delete revokes all
+viewers and writers. No key is placed into the URL or browser persistent storage.
+
 ## Logs and export
 
 ```sh
@@ -85,8 +132,12 @@ harness project export giraffe --format jsonl --out giraffe-events.jsonl
 ```
 
 The owner-only generation store contains local lifecycle events and collected
-gateway request/context/header/response/explicit research spans, with project,
-generation, session, trace and producer sequence. ZIP contains JSONL, a manifest,
+gateway request/context/header/response spans, research search/fetch/model
+HTTP operations, research counters, durable Knowledge API spans, and host-owned
+OpenCode/nono/session-memory lifecycle boundaries, with project, generation,
+session, trace and producer sequence. Gateway-initiated Knowledge operations
+share the gateway request trace ID. Direct Knowledge tool requests get their
+own trace under the same session. ZIP contains JSONL, a manifest,
 hash, version/config metadata, validated aggregate gateway audit and coverage
 limitations. There is no raw prompt, hidden reasoning, raw command/environment,
 or credential export. The trusted worker pulls gateway spans every two seconds
@@ -94,9 +145,27 @@ while its model session is active, then performs a final pull and audit before
 revocation. Each gateway registration has its own stream ID; repeated windows
 are deduplicated and overwritten sequences are counted once. Logs/export work
 during the session. If the gateway/worker crashes before a pull, spans may be
-lost; the gateway ring is not a durable service-side journal. Project Explorer
-integration, detailed fetch/tool/nono spans and native queue telemetry are not
-complete. Existing Prometheus metrics remain global and low-cardinality.
+lost; the gateway ring is not a durable service-side journal. Knowledge writes a bounded generation-local journal and the owner collects
+its session-filtered pages during the run and before revocation. Knowledge
+retention warnings are generation-wide; exact per-session server retention
+losses are not known. Native OpenCode/nono tool internals, SearXNG engine
+internals, and native queue telemetry are not captured exhaustively. Existing
+Prometheus metrics remain global and low-cardinality.
+
+## Research and context quality
+
+Project automatic retrieval considers five ranked candidates per scope, rejects
+structural/unrelated text and ranks direct term hits ahead of path-only hits,
+then injects at most three. This remains a lexical safeguard, not calibrated
+semantic similarity. Live research samples at most ten broker results per search;
+failed or duplicate downloads do not consume the usable-document quota.
+Deep evidence requires term overlap in the actual extracted fragment and a
+retained snapshot; the filter can miss synonym-only material. Initial search and
+assessment are interleaved by topic to preserve completed evidence if a later
+stage fails or times out. Independent critique and the existing shared search,
+model-call and deadline budgets remain in force. New audit counts distinguish
+fetch attempts, failures, duplicate/irrelevant/unretained results and usable
+documents. No quality gain on the actual giraffe task has yet been measured.
 
 ## Reset and delete
 

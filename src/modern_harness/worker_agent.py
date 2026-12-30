@@ -37,6 +37,8 @@ def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0
                                      HARNESS_GATEWAY_URL=live_gateway,
                                      HARNESS_LIVE_RESEARCH_TIMEOUT=str(live_timeout),
                                      HARNESS_MODEL_KEY="{env:HARNESS_MODEL_KEY}")
+    if os.getenv("HARNESS_PROJECT_NOTES") == "0":
+        result["environment"]["HARNESS_PROJECT_NOTES"] = "0"
     if checkpoint:
         result["environment"]["HARNESS_CHECKPOINT_ID"] = "{env:HARNESS_CHECKPOINT_ID}"
         result["environment"]["HARNESS_LEARN_CHECKPOINT"] = "1" if learn_checkpoint else "0"
@@ -427,6 +429,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                    HARNESS_LEARNING="1" if cfg.intelligence.learning else "0",
                    HARNESS_REFRESH_INTERVAL=str(cfg.intelligence.refresh_interval_seconds),
                    HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0",
+                   HARNESS_PROJECT_NOTES=os.getenv("HARNESS_PROJECT_NOTES","1"),
                    HARNESS_CODE_GRAPH="1" if cfg.intelligence.code_graph else "0",
                    HARNESS_NAVIGATION="1" if cfg.intelligence.semantic_navigation is not None else "0")
         if memory_path is not None:
@@ -483,26 +486,37 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                 except (ValueError, OSError, subprocess.SubprocessError):
                     print("Session memory maintenance failed; existing memory preserved.", file=sys.stderr)
                     return {"status": "failed", "sessions": 0, "new_turns": 0, "edited_sessions": 0, "truncated": False}
+            from .project_runtime import host_span
             if memory_path is not None and not check:
-                memory_maintenance()  # recover completed prior transcripts after an interrupted run
+                with host_span("session_memory","recover") as span:
+                    observation = memory_maintenance()
+                    if observation and observation.get("status") == "failed":
+                        span["outcome"]="failed"
             if refresh_only:
                 return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, refresh=True, memory_probe=memory_probe), cwd=root, env=env)
-            if lan:
-                from .opencode_lan import run_lan, run_owned
-                if check or cfg.agent.lan is None:
-                    raise ValueError("Configure [agent.lan]; --lan cannot be combined with --check")
-                # The sandbox owns its background indexer. LAN readiness and
-                # pairing no longer wait for the full initial source ingest.
-                code = run_owned(run_lan(cfg.agent.lan,
-                    lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge, memory_probe=memory_probe),
-                    root, env, context={"worker": cfg.model_dump(mode="json"),
-                                        "config_path": str(config_path),
-                                        "workspace": selection.encode(), "cwd": str(root)}))
-            else:
-                code = subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check, memory_probe=memory_probe),
-                                       cwd=root, env=env)
+            with host_span("nono", "sandbox_lifetime") as sandbox_span, host_span(
+                    "opencode", "lan_lifetime" if lan else "cli_lifetime") as agent_span:
+                if lan:
+                    from .opencode_lan import run_lan, run_owned
+                    if check or cfg.agent.lan is None:
+                        raise ValueError("Configure [agent.lan]; --lan cannot be combined with --check")
+                    # The sandbox owns its background indexer. LAN readiness and
+                    # pairing no longer wait for the full initial source ingest.
+                    code = run_owned(run_lan(cfg.agent.lan,
+                        lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge, memory_probe=memory_probe),
+                        root, env, context={"worker": cfg.model_dump(mode="json"),
+                                            "config_path": str(config_path),
+                                            "workspace": selection.encode(), "cwd": str(root)}))
+                else:
+                    code = subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check, memory_probe=memory_probe),
+                                           cwd=root, env=env)
+                if code:
+                    sandbox_span["outcome"] = agent_span["outcome"] = "failed"
             if memory_path is not None and not check:
-                observation = memory_maintenance()
+                with host_span("session_memory","index") as span:
+                    observation = memory_maintenance()
+                    if observation and observation.get("status") == "failed":
+                        span["outcome"]="failed"
                 if memory_callback is not None:
                     memory_callback(observation)
             return code
@@ -520,6 +534,8 @@ async def _mcp_check():
             await session.initialize()
             tools = {t.name for t in (await session.list_tools()).tools}
             expected = TOOLS | ({"context_for_task"} if os.getenv("HARNESS_TASK_CONTEXT") == "1" else set())
+            if os.getenv("HARNESS_PROJECT_NOTES", "1") == "0":
+                expected -= {"search_notes", "save_note"}
             if os.getenv("HARNESS_LEARNING") == "1":
                 expected.add("approved_lessons")
             if os.getenv("HARNESS_PUBLIC_RESEARCH") == "1":

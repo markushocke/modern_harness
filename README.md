@@ -130,3 +130,8 @@ Configure up to 1,048,576 tokens from the canonical topology with an explicit
 served-profile ceiling, aligned agent/gateway limits and optional offline
 digest-pinned tokenizer. See [Long-context operation](docs/long-context.md).
 Configured capacity is not native model qualification.
+
+
+For project capability policy, read-only project Knowledge Explorer access,
+and exportable correlated research/Knowledge events, see
+[Project-scoped operation](docs/project-operations.md).

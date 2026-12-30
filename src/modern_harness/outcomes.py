@@ -53,7 +53,7 @@ class GatewayAudit(Strict):
     deep_reports_truncated: bool = False
     artifact_review: ReviewReceipt | None = None
     live_research: dict[Literal["planned", "no_gap", "searches", "documents", "denied", "failed",
-                                "fetch_failures", "busy", "retained", "retention_failures", "tool_requests", "tool_results", "empty_result",
+                                "fetch_failures", "fetch_attempts", "fetch_duplicate", "fetch_irrelevant", "fetch_unretained", "usable_documents", "busy", "retained", "retention_failures", "tool_requests", "tool_results", "empty_result",
                                 "analysis_attempts", "analysis_failures", "followup_searches", "findings",
                                 "single_source", "multiple_origins", "conflicted", "retained_findings", "finding_retention_failures",
                                 "deep_model_calls", "deep_reasoning_reported", "deep_prompt_tokens", "deep_completion_tokens", "deep_reasoning_tokens", "deep_planned", "deep_topics", "deep_critic_reviews", "deep_syntheses",

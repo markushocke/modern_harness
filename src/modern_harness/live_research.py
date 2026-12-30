@@ -123,7 +123,9 @@ class LiveDiscovery:
         data = await post_json(self.broker, "/search", {"query": search})
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise ValueError("Invalid broker search results")
-        seen = set()
+        seen, accepted_urls, accepted_digests = set(), set(), set()
+        previous = {f.evidence.digest:f.evidence.source for f in (fragments or [])
+                    if isinstance(f,(SourceFragment,IndexedFragment))}
         rows = data["results"][:10]
         if diverse:
             # Search rank is a discovery hint, not a quality judgment.
@@ -147,6 +149,7 @@ class LiveDiscovery:
             except (ValueError, UnicodeError):
                 continue
             seen.add(url)
+            self.count(state, "fetch_attempts")
             try:
                 doc = state.documents.get(url)
                 if doc is None:
@@ -159,8 +162,29 @@ class LiveDiscovery:
                         if not body.get("allow_pdf"):
                             raise ValueError("PDF research is not enabled")
                         self.count(state, "deep_pdf_documents")
-                    state.remember(doc)
                     self.count(state, "documents")
+                if (doc.canonical_url in accepted_urls or doc.text_sha256 in accepted_digests
+                        or (doc.text_sha256 in previous and previous[doc.text_sha256] != doc.canonical_url)):
+                    self.count(state, "fetch_duplicate")
+                    continue
+                # Search ranking is not evidence. Deep research requires actual
+                # term overlap in the chosen source chunk, not merely its title.
+                if diverse:
+                    from .context_policy import meaningful_terms
+                    selected = pick_fragment(doc, tokens(search))
+                    wanted = meaningful_terms(search)
+                    if wanted and not wanted.intersection(meaningful_terms(selected.text)):
+                        self.count(state, "fetch_irrelevant")
+                        continue
+                state.remember(doc)
+                if fragments is not None:
+                    saved = state.documents.get(doc.canonical_url)
+                    if saved is None or saved.text_sha256 != doc.text_sha256:
+                        self.count(state, "fetch_unretained")
+                        continue
+                accepted_urls.add(doc.canonical_url)
+                accepted_digests.add(doc.text_sha256)
+                self.count(state, "usable_documents")
                 if fragments is None:
                     hits.append(excerpt(doc, search))
                 else:
@@ -183,7 +207,7 @@ class LiveDiscovery:
                         hits.append(excerpt(doc, search))
             except (ValueError, OSError, httpx.HTTPError, UnicodeError):
                 self.count(state, "fetch_failures")
-            if len(seen) >= self.policy.max_documents:
+            if len(accepted_urls) >= self.policy.max_documents:
                 break
 
     async def discover_deep(self, state, scope, query, candidates, turn, *, artifact_plan=True):

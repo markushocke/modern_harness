@@ -16,6 +16,7 @@ from .project_registry import Registry, atomic_json, revision
 from .project_namespace import ProjectGrant
 from .project_events import EventStore, host_event
 from .project_runtime import use, prepare
+from .project_capabilities import Capabilities, project_config
 from .worker_config import load_config
 from .credentials import load_key
 from .repository import identity
@@ -31,6 +32,13 @@ def configure(sub):
     create.add_argument("--write", action="append", default=[])
     create.add_argument("--port", type=int)
     commands.add_parser("list")
+    capabilities = commands.add_parser("capabilities")
+    capabilities.add_argument("name")
+    capabilities.add_argument("--config")
+    capabilities.add_argument("--file", help="Replace the owner policy from a local TOML file")
+    explorer = commands.add_parser("explorer")
+    explorer.add_argument("name")
+    explorer.add_argument("--config")
     port = commands.add_parser("set-port")
     port.add_argument("name")
     port.add_argument("port", type=int)
@@ -96,7 +104,9 @@ def knowledge_session(cfg, grant):
                 r.raise_for_status()
                 if ProjectGrant.model_validate(r.json()) != grant:
                     raise ValueError("Knowledge did not acknowledge the exact project grant")
-            yield token
+                from .project_runtime import KnowledgeCollector
+                with KnowledgeCollector(http, "", token):
+                    yield token
         finally:
             # Operator-authorized revoke also works after an expired session.
             r = admin.post("/internal/projects/revoke", json={
@@ -161,7 +171,10 @@ def stop(registry, project):
 def start(registry, project, *, config=None, lan=False):
     if project.state not in ("stopped", "failed"):
         raise ValueError("Project not stopped; inspect/recover or finish pending reset")
-    cfg, path = load_config(config)
+    skip_tools = tuple(name for name in ("session_memory","semantic_navigation")
+                       if getattr(project.capabilities, name) is False)
+    cfg, path = load_config(config, skip_tools=skip_tools)
+    cfg, effective = project_config(cfg, project)
     if not cfg.server.intelligence:
         raise ValueError("Projects require the scoped Intelligence Gateway")
     if lan:
@@ -177,16 +190,6 @@ def start(registry, project, *, config=None, lan=False):
         data["port"] = project.port
         cfg.agent.lan = type(cfg.agent.lan).model_validate(data)
     selection = project.selection()
-    if any(not (checkout.root / ".git").exists() for checkout in selection.checkouts):
-        # Plain directories are first-class. Git-specific recipes must be
-        # explicitly reworked/qualified; never initialize a Git repo silently.
-        if cfg.intelligence.semantic_navigation or cfg.intelligence.code_graph:
-            cfg = cfg.model_copy(deep=True)
-            cfg.intelligence.semantic_navigation = None
-            cfg.intelligence.code_graph = False
-        for spec in cfg.intelligence.lifecycle.projects:
-            if spec.root in (str(c.root) for c in selection.checkouts) and (spec.graph or spec.verification):
-                raise ValueError("Git-specific verification/graph recipe needs a Git checkout")
     load_key("HARNESS_API_KEY")
     load_key("HARNESS_GATEWAY_ADMIN_KEY")
     # Keep agent requests concurrent, but do not claim idle-confirmed host
@@ -208,7 +211,10 @@ def start(registry, project, *, config=None, lan=False):
             ids = tuple(UUID(identity(c.root, runtime / "cache/identity")["repository_id"])
                         for c in selection.checkouts)
         grant = ProjectGrant(**project.scope.model_dump(), session_id=session_id, repositories=ids,
-                             public_research=cfg.intelligence.public_research)
+                             public_research=cfg.intelligence.public_research,
+                             learning=effective["learning"], notes=effective["notes"],
+                             live_research=effective["live_research"], deep_research=effective["deep_research"],
+                             visual_research=effective["visual_research"], artifact_review=effective["artifact_review"])
         project = registry.update(project, state="starting", configuration_revision=revision(cfg, project))
         atomic_json(control, {"project_id": str(project.project_id), "generation": project.generation,
                               "session_id": str(session_id), "pid": os.getpid(),
@@ -226,11 +232,12 @@ def start(registry, project, *, config=None, lan=False):
         completed = False
         started = time.monotonic()
         extra = {"HARNESS_PROJECT_SESSION_ID": str(session_id), "HARNESS_PROJECT_ID": str(project.project_id),
-                 "HARNESS_PROJECT_GENERATION": project.namespace, "HARNESS_PROJECT_GENERATION_NUMBER": str(project.generation)}
+                 "HARNESS_PROJECT_GENERATION": project.namespace, "HARNESS_PROJECT_GENERATION_NUMBER": str(project.generation),
+                 "HARNESS_PROJECT_NOTES": "1" if effective["notes"] else "0"}
         previous = {k: os.environ.get(k) for k in extra}
         try:
             os.environ.update(extra)
-            with knowledge_session(cfg, grant) as token, use(runtime, key=token):
+            with use(runtime), knowledge_session(cfg, grant) as token, use(runtime, key=token):
                 project = registry.update(project, state="running")
                 from .worker_agent import launch
                 if cfg.intelligence.lifecycle.enabled:
@@ -348,7 +355,32 @@ def run(args):
         from .legacy_migration import restore_check
         return restore_check(args.archive, args.out)
     project = registry.get(args.name)
+    if action == "capabilities":
+        import tomllib
+        chosen = project.capabilities
+        if args.file:
+            with Path(args.file).expanduser().open("rb") as file:
+                chosen = Capabilities.model_validate(tomllib.load(file))
+        candidate = project.model_copy(update={"capabilities": chosen})
+        skip = tuple(n for n in ("session_memory","semantic_navigation") if getattr(chosen,n) is False)
+        cfg, _ = load_config(args.config, skip_tools=skip)
+        _, effective = project_config(cfg, candidate)
+        if args.file:
+            with registry.lease(project):
+                if project.state not in ("stopped","failed") or _control_path(registry,project).exists():
+                    raise ValueError("Stop/recover project before editing capabilities")
+                registry.update(project, capabilities=chosen, configuration_revision=None)
+        return {"project": project.name,"configured":chosen.model_dump(exclude_none=True),"effective":effective,
+                "note":"Changing public-research access of an already enrolled generation requires reset"}
+    if action == "explorer":
+        cfg, _ = load_config(args.config, skip_tools=("session_memory","semantic_navigation"))
+        with admin_client(cfg) as admin:
+            response = admin.post("/internal/projects/viewer", json=project.scope.model_dump(mode="json"))
+            response.raise_for_status()
+            return {"url":cfg.server.knowledge.rstrip("/")+"/explorer", **response.json()}
     if action == "browser-check":
+        if not project.capabilities.browser_check:
+            raise ValueError("Project browser-check capability is disabled")
         from .project_browser import qualify
         cfg,path=load_config(args.config,skip_tools=("session_memory","semantic_navigation"))
         return qualify(registry,project,cfg,path,args.entry,args.browser,args.times_ms)

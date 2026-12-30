@@ -17,6 +17,7 @@ from filelock import FileLock, Timeout
 from pydantic import BaseModel, ConfigDict, Field
 
 from .project_namespace import ProjectGeneration
+from .project_capabilities import Capabilities
 from .worker_services import state_dir as deployment_state
 from .workspaces import Checkout, Selection, validate_selection, valid_name
 
@@ -35,6 +36,7 @@ class Project(ProjectGeneration):
     state: Literal["stopped","starting","running","stopping","failed","resetting","deleting"] = "stopped"
     port: int | None = Field(default=None, ge=1024, le=65535)
     configuration_revision: str | None = None
+    capabilities: Capabilities = Field(default_factory=Capabilities)
 
     def selection(self):
         return validate_selection(self.primary, [Checkout(r.name, Path(r.root), r.access)
@@ -185,4 +187,4 @@ class Registry:
 def revision(cfg, project):
     return sha256(json.dumps({"worker": cfg.model_dump(mode="json"),
                               "resources": [r.model_dump() for r in project.resources],
-                              "port": project.port}, sort_keys=True).encode()).hexdigest()
+                              "port": project.port, "capabilities": project.capabilities.model_dump()}, sort_keys=True).encode()).hexdigest()

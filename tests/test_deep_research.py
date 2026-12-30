@@ -33,7 +33,7 @@ class DeepProviders(Providers):
             A: "Anatomical measurements distinguish segment proportions.",
             A2: "A duplicate result from the same origin.",
             B: "Measured giraffe morphology includes body segment measurements.",
-            C: "Stride measurements vary by movement speed.",
+            C: "Giraffe stride measurements vary by movement speed.",
             D: "Walking gait is dependent on locomotion speed.",
             E: "Independent observations describe gait variation at different speeds.",
             F: "Joint angles vary during gait cycles.",
@@ -94,7 +94,7 @@ def audit(client, scoped):
     return GatewayAudit.model_validate(client.get(SESSION_PATH + "/audit", headers=auth(scoped)).json()).live_research
 
 
-def test_breadth_then_independent_critique_and_followup_before_agent_inference():
+def test_first_pass_assessment_and_followup_before_agent_inference():
     p = DeepProviders()
     with TestClient(p.app(**deep_config())) as client:
         scoped = token(client, public_research=True, live_research=True)
@@ -371,3 +371,23 @@ def test_salvaged_plan_does_not_bypass_disclosure_validation():
         counts = audit(client, scoped)
         assert counts["deep_stage_validation_failures"] == 1
         assert counts["deep_incomplete"] == 1 and not p.broker_calls
+
+
+def test_deadline_keeps_assessed_first_topic():
+    import asyncio
+    class SlowSecondTopic(DeepProviders):
+        async def broker(self,request):
+            if request.url.path=="/search" and json.loads(request.content)["query"]==ANIMATION:
+                await asyncio.sleep(10)
+            return await super().broker(request)
+    p=SlowSecondTopic()
+    config=deep_config(record_reports=True)
+    config["timeout_seconds"]=5
+    with TestClient(p.app(**config)) as client:
+        scoped=token(client,public_research=True,live_research=True)
+        assert client.post("/v1/chat/completions",headers=auth(scoped),json=prompt()).status_code==200
+        report=GatewayAudit.model_validate(client.get(SESSION_PATH+"/audit",headers=auth(scoped)).json())
+        assert report.deep_reports[0].status=="incomplete"
+        assert report.deep_reports[0].topics[0].status=="reviewed"
+        assert report.deep_reports[0].topics[0].findings
+        assert report.deep_reports[0].topics[1].status!="reviewed"

@@ -71,7 +71,7 @@ class Providers:
         self.broker_calls = []
         self.plan = {"query": "C++ cooperative cancellation stop token documentation"}
         self.broker_status = 200
-        self.docs = {URL: doc(), SECOND: doc(SECOND)}
+        self.docs = {URL: doc(), SECOND: doc(SECOND, text=WEB_TEXT + " A second source describes cancellation checks.")}
         self.results = [{"url": URL}, {"url": SECOND}]
         self.finish = "stop"
 
@@ -155,7 +155,7 @@ def test_same_turn_injection_followup_and_export():
         assert client.post("/v1/chat/completions", headers=auth(scoped), json=original).status_code == 200
         assert len(p.broker_calls) == 3  # identical turn reuses bounded web evidence
         audit = client.get(SESSION_PATH + "/audit", headers=auth(scoped)).json()
-        assert audit["live_research"] == {"planned": 1, "searches": 1, "documents": 2}
+        assert audit["live_research"] == {"planned": 1, "searches": 1, "documents": 2, "fetch_attempts":2, "usable_documents":2}
         assert len(audit["live_references"]) == 2
         assert WEB_TEXT not in json.dumps(audit) and p.plan["query"] not in json.dumps(audit)
         assert "PrivateCheckout" not in json.dumps(audit)
@@ -466,3 +466,32 @@ def test_live_request_hard_header_deadline_preserves_ordinary_requests_and_strea
         # overall streaming-body deadline.
         p.delay_headers = False
         assert client.post("/v1/chat/completions", headers=auth(live), json=prompt("Another public task")).status_code == 200
+
+def test_fetch_budget_skips_failed_and_duplicate_documents():
+    import asyncio
+    from modern_harness.live_research import LiveDiscovery, LiveState
+    from modern_harness.lifecycle_config import LiveResearch
+    urls = [f"https://source{i}.example.org/article" for i in range(5)]
+    def respond(request):
+        if request.url.path=="/search":
+            return httpx.Response(200,json={"results":[{"url":u} for u in urls]})
+        url=json.loads(request.content)["url"]
+        if url==urls[0]:
+            return httpx.Response(503)
+        text=("Giraffe anatomy and vertebrae" if url in urls[1:3] else
+              "Unrelated finance report" if url==urls[3] else
+              "Giraffe anatomy and limb proportions")
+        return httpx.Response(200,json=doc(url,text=text).model_dump(mode="json"))
+    async def run():
+        policy=LiveResearch(allow_model_query_disclosure=True,max_documents=2,
+                            deep={"model_aliases":["coding"]})
+        async with httpx.AsyncClient(base_url="http://broker.example.internal",transport=httpx.MockTransport(respond)) as http:
+            state,hits,fragments=LiveState(),[],[]
+            discovery=LiveDiscovery(policy,http,http)
+            await discovery.search(state,"giraffe anatomy",hits,fragments,diverse=True)
+            assert len(fragments)==2
+            assert state.counts["fetch_attempts"]==5
+            assert state.counts["fetch_failures"]==state.counts["fetch_duplicate"]==state.counts["fetch_irrelevant"]==1
+            assert state.counts["usable_documents"]==2
+            assert {f.evidence.source for f in fragments}=={urls[1],urls[4]}
+    asyncio.run(run())

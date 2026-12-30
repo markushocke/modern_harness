@@ -4,7 +4,11 @@ The gateway's privileged client is never mutated. Concurrent project requests
 (including deep research's indexed public evidence) cannot change its bearer.
 """
 from copy import copy
-from dataclasses import dataclass, field
+from contextlib import asynccontextmanager
+import time
+from dataclasses import dataclass, field, replace
+from uuid import UUID
+from collections.abc import Callable
 
 import httpx
 from .project_namespace import ProjectGrant
@@ -15,25 +19,66 @@ class ScopedKnowledge:
     http: httpx.AsyncClient
     token: str = field(repr=False)
 
+    trace_id: UUID | None = None
+
+    def traced(self, trace):
+        return replace(self, trace_id=trace)
+
+    def headers(self):
+        result = {"Authorization": "Bearer " + self.token}
+        if self.trace_id is not None:
+            result["X-Harness-Trace"] = str(self.trace_id)
+        return result
+
     def get(self, endpoint, **kwargs):
-        return self.http.get(endpoint, headers={"Authorization": "Bearer " + self.token}, **kwargs)
+        return self.http.get(endpoint, headers=self.headers(), **kwargs)
 
     def post(self, endpoint, **kwargs):
-        return self.http.post(endpoint, headers={"Authorization": "Bearer " + self.token}, **kwargs)
+        return self.http.post(endpoint, headers=self.headers(), **kwargs)
 
     def stream(self, method, endpoint, **kwargs):
-        return self.http.stream(method, endpoint, headers={"Authorization": "Bearer " + self.token}, **kwargs)
+        return self.http.stream(method, endpoint, headers=self.headers(), **kwargs)
 
     async def grant(self):
         r = await self.get("/internal/projects/scope", timeout=5)
         r.raise_for_status()
         return ProjectGrant.model_validate(r.json())
 
-    def discovery(self, original):
+    def discovery(self, original, grant=None):
         if original is None:
             return None
         scoped = copy(original)
         scoped.knowledge = self
         scoped.credentials = (*original.credentials, self.token)
+        if grant is not None:
+            scoped.policy = original.policy.model_copy(deep=True)
+            if not grant.deep_research:
+                scoped.policy.deep = None
+                scoped.policy.timeout_seconds = min(scoped.policy.timeout_seconds,90)
+            if scoped.policy.deep and not grant.visual_research:
+                scoped.policy.deep.visual = None
+            if scoped.policy.deep and scoped.policy.deep.visual and not grant.artifact_review:
+                scoped.policy.deep.visual.review_artifacts = False
         # Keep the existing process-wide research capacity/semaphore shared.
         return scoped
+
+@dataclass(frozen=True)
+class ResearchTraceHTTP:
+    """Trace only fixed research HTTP operations, including body streaming."""
+    http: httpx.AsyncClient
+    emit: Callable
+
+    @asynccontextmanager
+    async def stream(self, method, endpoint, **kwargs):
+        stages = {"/search": "search", "/fetch": "fetch", "/search-images":"search_images",
+                  "/fetch-image":"fetch_image", "/v1/chat/completions":"model"}
+        stage = "research_http_" + stages[endpoint]
+        started = time.monotonic()
+        self.emit(stage,"started")
+        outcome = "failed"
+        try:
+            async with self.http.stream(method,endpoint,**kwargs) as result:
+                yield result
+                outcome = "completed" if result.is_success else "failed"
+        finally:
+            self.emit(stage,outcome,duration_ms=int((time.monotonic()-started)*1000))

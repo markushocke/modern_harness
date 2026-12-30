@@ -26,7 +26,7 @@ from .lifecycle_config import LiveResearch
 from .live_research import LiveState, LiveDiscovery
 from .gateway_context import CHAT_FIELDS, LOCAL_EXTENSIONS, EMBED_FIELDS, Scope, TurnCache, enrich
 from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS, UPSTREAM_INFERENCE_TIMEOUT_SECONDS
-from .project_gateway import ScopedKnowledge
+from .project_gateway import ScopedKnowledge, ResearchTraceHTTP
 from .project_namespace import ProjectGrant
 from .project_events import RemoteEvents
 from .usage_observer import UsageObserver
@@ -66,11 +66,26 @@ class Session:
         if self.project_grant is not None:
             self.events.append(self.project_grant.session_id, trace, stage, outcome, **data)
 
-    def knowledge(self, app):
-        return self.project_knowledge or app.state.knowledge_http
+    def knowledge(self, app, trace=None):
+        return self.project_knowledge.traced(trace) if self.project_knowledge else app.state.knowledge_http
 
-    def discovery(self, app):
-        return self.project_knowledge.discovery(app.state.discovery) if self.project_knowledge else app.state.discovery
+    def discovery(self, app, trace=None):
+        if not self.project_knowledge:
+            return app.state.discovery
+        scoped = self.knowledge(app, trace).discovery(app.state.discovery, self.project_grant)
+        if scoped is not None and trace is not None:
+            original = scoped.observe
+            def observe(event, amount=1):
+                original(event, amount)
+                outcome = ("failed" if event.endswith("_failures") or event == "failed"
+                           else "incomplete" if event.endswith("_incomplete") else "observed")
+                self.event(trace, "research_" + event, outcome, count=amount, component="research")
+            scoped.observe = observe
+            def emit(stage,outcome,**values):
+                self.event(trace,stage,outcome,component="research",**values)
+            scoped.model = ResearchTraceHTTP(scoped.model,emit)
+            scoped.broker = ResearchTraceHTTP(scoped.broker,emit)
+        return scoped
 
     def observe_live(self, references):
         for ref in references:
@@ -367,8 +382,11 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             scoped_http = ScopedKnowledge(app.state.knowledge_http, project_token)
             try:
                 grant = await scoped_http.grant()
-                if (set(scope.repositories) != set(grant.repositories) or
-                        scope.public_research != grant.public_research):
+                if (grant.read_only or set(scope.repositories) != set(grant.repositories) or
+                        scope.public_research != grant.public_research or
+                        (scope.lessons and not grant.learning) or
+                        (scope.live_research and not grant.live_research) or
+                        (scope.artifact_review and not (grant.artifact_review and grant.visual_research and grant.deep_research))):
                     raise ValueError("Scope mismatch")
             except (httpx.HTTPError, ValueError):
                 return error(403, "Project credential or scope unavailable", "project_scope")
@@ -429,8 +447,8 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         started = clock()
         session.event(trace, "research", "started")
         async def discover():
-            session.discovery(app).count(session.live, "tool_requests")
-            refs = await session.discovery(app).discover(session.live, session.scope,
+            session.discovery(app, trace).count(session.live, "tool_requests")
+            refs = await session.discovery(app, trace).discover(session.live, session.scope,
                 question.strip(), [], turn, artifact_plan=False)
             # Align the server's serialized response with the MCP client's
             # 64 KiB wire bound, preserving primary evidence before assessments.
@@ -443,7 +461,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 if len(JSONResponse(payload).body) > 65536:
                     selected.pop()
             if selected:
-                session.discovery(app).count(session.live, "tool_results")
+                session.discovery(app, trace).count(session.live, "tool_results")
                 session.observe_live(selected)
             else:
                 payload["status"] = "no_reference"
@@ -470,7 +488,8 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         ok, session = await authorized(request)
         if not ok or session is None or not session.scope.artifact_review or app.state.discovery is None:
             return error(403, "Artifact review scope required", "forbidden")
-        discovery = session.discovery(app)
+        trace = uuid4()
+        discovery = session.discovery(app, trace)
         plan = session.live.review_plan
         if plan is None:
             return error(409, "No active research-backed artifact review", "review_not_planned")
@@ -606,12 +625,12 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             if scope is not None and request.method == "POST":
                 with lookup.time():
                     async def discover(query, candidates, turn):
-                        return await session.discovery(app).discover(session.live, scope, query, candidates, turn)
+                        return await session.discovery(app, trace).discover(session.live, scope, query, candidates, turn)
                     budget_meta = {}
-                    raw, outcome, references = await enrich(body, raw, scope, session.knowledge(app),
+                    raw, outcome, references = await enrich(body, raw, scope, session.knowledge(app, trace),
                                                             session.cache, session.research_requests,
                                                             discover if app.state.discovery is not None else None,
-                                                            on_local_failure=lambda: session.discovery(app).count(
+                                                            on_local_failure=lambda: session.discovery(app, trace).count(
                                                                 session.live, "local_retrieval_failures"),
                                                             tokenizer=tokenizers.get(scope.model),
                                                             request_limit=request_limit or MAX_BODY,

@@ -15,8 +15,8 @@
   <main>
     <section id="login" class="login panel">
       <h2>Connect to knowledge</h2>
-      <p>Access persisted repository fragments and saved notes using your server API key. The key stays in this tab's memory.</p>
-      <form id="login-form"><label for="key">Harness API key</label><div class="inline"><input id="key" type="password" required autocomplete="off"><button type="submit" class="primary">Connect</button></div></form>
+      <p>Access persisted project knowledge with a short-lived read-only key from harness project explorer NAME. A legacy server API key accesses legacy data only. Keys stay in this tab's memory.</p>
+      <form id="login-form"><label for="key">Explorer key or legacy API key</label><div class="inline"><input id="key" type="password" required autocomplete="off"><button type="submit" class="primary">Connect</button></div></form>
     </section>
     <div id="notice" role="status" aria-live="polite"></div>
     <section id="workspace" hidden>
@@ -74,6 +74,6 @@
       </section>
     </section>
   </main>
-  <footer>Stored snapshots, not live files. Checkout identity is a retrieval scope, not an access-control boundary.</footer>
+  <footer>Stored snapshots, not live files. Project credentials are bound to one project generation; checkout selection filters that scope.</footer>
 </body>
 </html>
