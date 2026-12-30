@@ -10,13 +10,15 @@ import os
 import socket
 import subprocess
 import tempfile
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from .visual_capture import relative_path, read_regular
 from .project_runtime import use, prepare, isolation_canary
 from .project_events import host_event
+from .tool_collector import collect_tools
+from .tool_telemetry import observe
 
 
 class Timeline(BaseModel):
@@ -24,6 +26,8 @@ class Timeline(BaseModel):
     entry: str
     browser: str
     output: str
+    trace_id: UUID | None = None
+    parent_span_id: UUID | None = None
     times_ms: list[int] = Field(min_length=1, max_length=16)
 
 
@@ -32,7 +36,8 @@ def capture_inside(file):
     from .html_capture import render
     check_ipc()
     spec = Timeline.model_validate_json(Path(file).read_text())
-    render(spec.entry, spec.output, spec.browser, spec.times_ms, deterministic=True)
+    with observe("browser","timeline",trace_id=spec.trace_id,parent_span_id=spec.parent_span_id):
+        render(spec.entry, spec.output, spec.browser, spec.times_ms, deterministic=True)
 
 
 def qualify(registry, project, cfg, config_path, entry, browser, times):
@@ -58,11 +63,13 @@ def qualify(registry, project, cfg, config_path, entry, browser, times):
         identifier = uuid4()
         output = registry.generation_dir(project) / "captures" / identifier.hex
         output.mkdir(mode=0o700,parents=True)
-        spec = Timeline(entry=entry,browser=str(browser),output=str(output),times_ms=times)
+        span=uuid4()
+        spec = Timeline(entry=entry,browser=str(browser),output=str(output),times_ms=times,trace_id=identifier,parent_span_id=span)
         store = events(registry,project)
-        store.add(host_event(identifier,"timeline","started",component="browser"))
+        store.add(host_event(identifier,"timeline","started",component="browser",trace=identifier,span_id=span))
         try:
-            with tempfile.TemporaryDirectory(prefix="browser-",dir=registry.generation_dir(project)/"state") as folder, \
+            with collect_tools(store,identifier,registry.generation_dir(project),expect_opencode=False), \
+                 tempfile.TemporaryDirectory(prefix="browser-",dir=registry.generation_dir(project)/"state") as folder, \
                  tempfile.TemporaryDirectory(prefix="mh-browser-ipc-",dir="/tmp") as tmp, \
                  socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as canary, isolation_canary() as probes:
                 config = Path(folder)
@@ -83,9 +90,9 @@ def qualify(registry, project, cfg, config_path, entry, browser, times):
                 name=f"view-{index}.png"
                 if row["file"]!=name or row["time_ms"]!=t or hashlib.sha256(read_regular(output,name,8*1024*1024)).hexdigest()!=row["sha256"]:
                     raise ValueError("Capture digest mismatch")
-            store.add(host_event(identifier,"timeline","completed",component="browser",count=len(rows)))
+            store.add(host_event(identifier,"timeline","completed",component="browser",count=len(rows),trace=identifier,span_id=span))
             return {"output":str(output),"captures":len(rows),"webgl_available":manifest["webgl_available"],
                     "functional_animation_verified":False,"note":"Local capture and digests only; independent gait/physics/loop tests remain necessary"}
         except Exception:
-            store.add(host_event(identifier,"timeline","failed",component="browser"))
+            store.add(host_event(identifier,"timeline","failed",component="browser",trace=identifier,span_id=span))
             raise

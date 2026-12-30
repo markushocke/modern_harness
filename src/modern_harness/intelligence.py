@@ -195,19 +195,23 @@ async def serve_navigation(path):
 
                 @server.call_tool()
                 async def call_tool(name, arguments):
-                    if name not in NAVIGATION_TOOLS:
-                        raise ValueError("Tool is not approved")
-                    # All file arguments in the qualified API are relative to the primary checkout.
-                    for k in ("relative_path",):
-                        value = arguments.get(k)
-                        if value is not None:
-                            p = Path(value)
-                            if p.is_absolute() or not (selection.cwd / p).resolve().is_relative_to(selection.cwd):
-                                raise ValueError("Path outside approved primary checkout")
-                    result = await asyncio.wait_for(upstream.call_tool(name, arguments), timeout=spec.timeout)
-                    if len(result.model_dump_json()) > 120_000:
-                        raise ValueError("Navigation output too large; narrow the query")
-                    return CallToolResult.model_validate(result.model_dump())
+                    from .tool_telemetry import observe,record_protocol_result
+                    with observe("mcp_serena",name,producer="sandbox_mcp") as span:
+                        if name not in NAVIGATION_TOOLS:
+                            raise ValueError("Tool is not approved")
+                        # All file arguments in the qualified API are relative to the primary checkout.
+                        for k in ("relative_path",):
+                            value = arguments.get(k)
+                            if value is not None:
+                                p = Path(value)
+                                if p.is_absolute() or not (selection.cwd / p).resolve().is_relative_to(selection.cwd):
+                                    raise ValueError("Path outside approved primary checkout")
+                        result = await asyncio.wait_for(upstream.call_tool(name, arguments), timeout=spec.timeout)
+                        if len(result.model_dump_json()) > 120_000:
+                            raise ValueError("Navigation output too large; narrow the query")
+                        validated=CallToolResult.model_validate(result.model_dump())
+                        record_protocol_result(validated,span)
+                        return validated
 
                 async with stdio_server() as (client_read, client_write):
                     await server.run(client_read, client_write, server.create_initialization_options())

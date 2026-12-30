@@ -58,7 +58,7 @@ def configure(sub):
     browser.add_argument("--entry",default="index.html")
     browser.add_argument("--browser",required=True)
     browser.add_argument("--times-ms",nargs="+",type=int,default=[0,4000,8000,12000,16000,20000])
-    for action in ("start", "status", "attach", "pair", "stop", "logs", "export", "reset", "delete", "recover"):
+    for action in ("start", "status", "attach", "pair", "stop", "logs", "export", "telemetry", "reset", "delete", "recover"):
         cmd = commands.add_parser(action)
         cmd.add_argument("name", nargs="?" if action in ("start", "status", "attach") else None)
         if action in ("start", "reset", "delete", "recover"):
@@ -69,9 +69,13 @@ def configure(sub):
             mode = cmd.add_mutually_exclusive_group(required=True)
             mode.add_argument("--plan", action="store_true")
             mode.add_argument("--confirm", action="store_true")
-        if action in ("logs", "export"):
+        if action in ("logs", "export", "telemetry"):
             cmd.add_argument("--session")
             cmd.add_argument("--component")
+            cmd.add_argument("--trace",help="Select the correlated trace UUID")
+            cmd.add_argument("--stage",help="Select the exact tool/stage name")
+            cmd.add_argument("--producer",help="Select the event producer")
+            cmd.add_argument("--conversation",help="Select the pseudonymous OpenCode conversation UUID")
         if action == "logs":
             cmd.add_argument("--follow", action="store_true")
             cmd.add_argument("--errors", action="store_true")
@@ -237,7 +241,8 @@ def start(registry, project, *, config=None, lan=False):
         previous = {k: os.environ.get(k) for k in extra}
         try:
             os.environ.update(extra)
-            with use(runtime), knowledge_session(cfg, grant) as token, use(runtime, key=token):
+            from .tool_collector import collect_tools
+            with use(runtime), collect_tools(store,session_id,runtime), knowledge_session(cfg, grant) as token, use(runtime, key=token):
                 project = registry.update(project, state="running")
                 from .worker_agent import launch
                 if cfg.intelligence.lifecycle.enabled:
@@ -297,6 +302,9 @@ def destructive(registry, project, action, config, confirm):
             with admin_client(cfg) as admin:
                 r = admin.post("/internal/projects/revoke", json=project.scope.model_dump(mode="json"))
                 r.raise_for_status()
+            if control.exists() and record.get("session_id"):
+                from .tool_collector import recover_tools
+                recover_tools(events(registry,project),UUID(record["session_id"]),registry.generation_dir(project))
             control.unlink(missing_ok=True)
             registry.update(project, state="stopped")
             return {**plan, "completed": True, "orphan_cleanup": "operator confirmation"}
@@ -400,10 +408,13 @@ def run(args):
     if action in ("reset", "delete", "recover"):
         return destructive(registry, project, action, args.config, args.confirm)
     store = events(registry, project)
+    filters = {name:getattr(args,name,None) for name in ("session","component","trace","stage","producer","conversation")}
+    if action == "telemetry":
+        return store.telemetry_summary(**filters)
     if action == "logs":
         after = 0
         while True:
-            rows, lost = store.snapshot(session=args.session, component=args.component, after=after, errors=args.errors)
+            rows, lost = store.snapshot(**filters,after=after,errors=args.errors)
             for row in rows:
                 print(json.dumps(row), flush=True)
                 after = row["id"]
@@ -415,8 +426,8 @@ def run(args):
     if action == "export":
         if args.format == "zip":
             path = args.out or f"{project.name}-g{project.generation}-{int(time.time())}.zip"
-            return {"output": path, **store.bundle(path, session=args.session, component=args.component)}
-        rows, lost = store.snapshot(session=args.session, component=args.component)
+            return {"output": path, **store.bundle(path,**filters)}
+        rows, lost = store.snapshot(**filters)
         raw = "".join(json.dumps(row)+"\n" for row in rows)
         if args.out:
             with Path(args.out).open("x") as f:

@@ -127,6 +127,11 @@ viewers and writers. No key is placed into the URL or browser persistent storage
 ```sh
 harness project logs giraffe --follow
 harness project logs giraffe --component research --errors
+harness project logs giraffe --stage bash --errors
+harness project logs giraffe --trace <uuid>
+harness project logs giraffe --conversation <uuid>
+harness project telemetry giraffe
+harness project telemetry giraffe --producer opencode_hook
 harness project export giraffe --out giraffe-trace.zip
 harness project export giraffe --format jsonl --out giraffe-events.jsonl
 ```
@@ -148,9 +153,47 @@ during the session. If the gateway/worker crashes before a pull, spans may be
 lost; the gateway ring is not a durable service-side journal. Knowledge writes a bounded generation-local journal and the owner collects
 its session-filtered pages during the run and before revocation. Knowledge
 retention warnings are generation-wide; exact per-session server retention
-losses are not known. Native OpenCode/nono tool internals, SearXNG engine
-internals, and native queue telemetry are not captured exhaustively. Existing
-Prometheus metrics remain global and low-cardinality.
+losses are not known. Existing Prometheus metrics remain global and low-cardinality.
+
+### Internal tool telemetry
+
+The project owner collects bounded, structured observations from:
+- OpenCode V2 local plugin: actual tool start/end/error, timing, pseudonymous
+  conversation/message/tool-call IDs, and model-request correlation for the
+  Harness provider. Unknown tools have hashed names. See the [server plugin API](https://opencode.ai/docs/build/plugins/server/).
+- Managed Knowledge, Code Graph, Funes and Serena MCP servers: actual
+  invocation/result or protocol failure, including nested index, graph,
+  memory, browser and verification operations. Trace/parent metadata follows
+  scoped HTTP requests to Knowledge and research.
+- Headless HTML capture: launch, navigation, each screenshot, WebGL probe and
+  close, on the same timeline trace, including standalone browser-check.
+- Native nono: supported project-local audit session event streams, sanitized
+  event kinds, policy/network/capability decisions and command classifications.
+  See [nono audit](https://www.nono.sh/docs/cli/features/audit).
+
+`telemetry` groups outcomes and durations (p50/p95 when samples exist) by
+producer, component, stage and operation. Do not add across layers to count
+unique logical calls. MCP stdio does not currently carry OpenCode's tool-call
+ID, so exact parentage across that boundary is unavailable. Native nono
+sessions likewise have independent traces in the same project/session.
+
+Only metadata is exported: no tool arguments/results, file contents, raw
+URLs, command line, prompts or credentials. The local observation journal
+is capped at 16 MiB per owner session, retained under the project generation
+until reset/delete; native nono audit files are managed by nono and may
+contain more sensitive details. The owner sanitizes them on import and does
+not export their raw contents. No extra network or sandbox grants are added.
+Sandbox observations are untrusted diagnostic evidence, not tamper-proof
+audits; missing hooks, gaps, unclosed spans, unavailable audit schemas and
+capacity limits are recorded explicitly. Interrupted means no observed
+terminal event, not proven cancellation.
+
+Actual OpenCode/nono integration and Chromium/WebGL qualification on the
+target host remain acceptance gates. The tests exercise the plugin adapter,
+actual managed MCP stdio, journal import and browser/audit fixtures, not a
+real target installation. Native nono unmediated syscalls, cryptographic
+audit integrity, SearXNG engine internals and native inference queues/KV
+internals are not exhaustively observed. 
 
 ## Research and context quality
 

@@ -363,6 +363,8 @@ def runtime_env(*, with_key=False):
                  "LC_ALL", "LC_CTYPE", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
                  "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME",
                  "SSL_CERT_FILE", "SSL_CERT_DIR"}
+    if project_root() is not None:
+        names.add("HARNESS_TOOL_EVENTS")
     if with_key:
         names.add("HARNESS_API_KEY")
     return {name: value for name, value in os.environ.items() if name in names}
@@ -404,6 +406,12 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             from .session_memory import prepare
             memory_path, memory_root = prepare(cfg.intelligence.session_memory, selection, managed_cache(), config_dir)
         generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None, live_policy=live_policy)
+        if project_root() is not None and not check and not refresh_only:
+            from .tool_telemetry import install_open_code_plugin,JOURNAL_ENV
+            install_open_code_plugin(config_dir,generated)
+            if os.getenv(JOURNAL_ENV):
+                for server in generated["mcp"]["servers"].values():
+                    server.setdefault("environment",{})[JOURNAL_ENV]="{env:"+JOURNAL_ENV+"}"
         from .lifecycle_config import selected_visual_capture
         visual_spec = selected_visual_capture(cfg.intelligence.lifecycle, selection) if (
             checkpoint_id and not check and not refresh_only and cfg.server.intelligence) else None

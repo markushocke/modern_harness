@@ -450,3 +450,20 @@ fully accepted from mocked/unit tests alone.
   domain. Lexical screening is not a semantic/visual benchmark.
 - Native Strata scheduling and physical KV-cache isolation remain deferred.
   No additional inference scheduler or benchmark mode.
+
+
+### Fifth implementation increment — Internal tool observability
+
+- Bounded metadata-only OpenCode V2 tool and model-request hooks, managed MCP
+  execution and nested local tool spans, with pseudonymous conversation/message
+  IDs and propagated HTTP correlation. No raw arguments or response content.
+- Project owner collects strict-schema journals and sanitized native nono audit
+  events, with sequence deduplication, gaps, unavailable coverage and unclosed
+  call reporting. Sandbox producer observations are not trusted authorization.
+- Per-project trace/conversation/stage/producer selection, grouped outcome and
+  latency summaries, and export coverage metadata; standalone headless capture
+  shares an explicit timeline trace.
+- Runtime acceptance on the target OpenCode/nono/Chromium installation,
+  exact OpenCode-to-stdio MCP tool-call correlation, native engine and queue
+  telemetry, and full physical KV-cache isolation remain open. No new sandbox
+  permissions or inference scheduler.

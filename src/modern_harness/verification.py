@@ -60,8 +60,21 @@ def kill_group(proc):
     proc.wait()
 
 
-def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False, output=None, env=None):
+def execute(argv, cwd, timeout, *, max_output=MAX_OUTPUT, show_output=False, output=None, env=None,
+            telemetry_component="verification"):
     """Run argv without shell, bound elapsed time and streamed output, reap owned group."""
+    from .tool_telemetry import observe
+    stage={"verification":"execute","graph_build":"execute","funes":"execute","browser":"capture"}[telemetry_component]
+    with observe(telemetry_component,stage) as span:
+        result=_execute(argv,cwd,timeout,max_output=max_output,show_output=show_output,output=output,env=env)
+        if result["termination"]=="timeout":
+            span["outcome"]="timeout"
+        elif not succeeded(result):
+            span["outcome"]="failed"
+        return result
+
+
+def _execute(argv,cwd,timeout,*,max_output,show_output,output,env):
     started = time.monotonic()
     digest = hashlib.sha256()
     size = 0

@@ -186,7 +186,8 @@ class WorkerKnowledge:
         return Progress(self.selected(), self.url, folder=self.state.parent if self.state else None).read()
 
     def index(self, force: bool = False, repository=None, *, on_progress=None) -> dict:
-        with self.client() as http:
+        from .tool_telemetry import observe
+        with observe("indexer","sync"), self.client() as http:
             return sync_repository(http, self.selected().get(repository).root, force=force, state=self.state,
                                    on_progress=on_progress)
 
@@ -206,8 +207,9 @@ def live_web_question(gateway, token, question, *, transport=None, timeout_secon
         raise ValueError("Managed live research session and short public question required")
     # Use the same nono-mediated route as inference. Never access the broker
     # directly, never pass the ordinary knowledge key or a privileged key.
+    from .tool_telemetry import trace_headers
     with httpx.Client(timeout=max(100, min(910, timeout_seconds)), follow_redirects=False, transport=transport,
-                      headers={"Authorization": "Bearer " + token}) as http:
+                      headers={"Authorization": "Bearer " + token,**trace_headers()}) as http:
         with http.stream("POST", gateway.removesuffix("/v1") + "/internal/intelligence/session/live-research",
                          json={"question": question.strip()}) as response:
             response.raise_for_status()
@@ -220,7 +222,8 @@ def live_web_question(gateway, token, question, *, transport=None, timeout_secon
 
 
 def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True) -> FastMCP:
-    mcp = FastMCP("modern-harness-knowledge", instructions=(
+    from .tool_telemetry import observed_mcp
+    mcp = observed_mcp("mcp_knowledge","modern-harness-knowledge", instructions=(
         "Use list_repositories to locate explicitly approved checkout aliases and read/write access. "
         "Check index_status before requesting indexing; the managed background writer may already be active. "
         "Search can return incomplete or older snapshots until a pass finishes. Index only approved Git repositories. "

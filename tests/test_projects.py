@@ -100,10 +100,13 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
         assert client.get("/internal/projects/events",headers=auth(viewer)).status_code==403
         assert client.post("/memory",headers=auth(viewer),json={"scope":str(a.repositories[0]),"note":"bad"}).status_code==403
         trace_id = str(uuid4())
-        assert client.get("/knowledge/info",headers={**auth(ta),"X-Harness-Trace":trace_id}).status_code==200
+        parent_span=str(uuid4())
+        assert client.get("/knowledge/info",headers={**auth(ta),"X-Harness-Trace":trace_id,"X-Harness-Parent-Span":parent_span}).status_code==200
         spans = client.get("/internal/projects/events",headers=auth(ta)).json()["events"]
         linked = [e for e in spans if e["trace_id"]==trace_id]
         assert [e["outcome"] for e in linked]==["started","completed"]
+        assert linked[0]["span_id"]==linked[1]["span_id"]
+        assert all(e["parent_span_id"]==parent_span for e in linked)
         assert all(e["session_id"]==str(a.session_id) for e in spans)
         assert all(e["trace_id"]!=trace_id for e in client.get("/internal/projects/events",headers=auth(tb)).json()["events"])
         assert client.get("/internal/projects/events",headers=auth(ta),params={"after":spans[-1]["id"]}).json()["events"]==[]
@@ -166,7 +169,10 @@ def test_gateway_uses_only_project_token_and_revocation(monkeypatch):
         assert r.status_code==200 and r.json()["project_generation"]==g.namespace
         model_key = r.json()["api_key"]
         body={"model":"coding","messages":[{"role":"user","content":"giraffe anatomy"}]}
-        assert client.post("/v1/chat/completions",headers=auth(model_key),json=body).status_code==200
+        client_trace,client_parent,conversation,message=map(str,(uuid4(),uuid4(),uuid4(),uuid4()))
+        assert client.post("/v1/chat/completions",headers={**auth(model_key),"X-Harness-Trace":client_trace,
+                "X-Harness-Parent-Span":client_parent,"X-Harness-Agent-Conversation":conversation,
+                "X-Harness-Agent-Message":message},json=body).status_code==200
         assert seen[0]["repository_ids"]==scope["repositories"]
         trace=client.get(SESSION_PATH+"/events",headers=auth(model_key)).json()
         assert {e["stage"] for e in trace["events"]} >= {"request","context","headers","response"}
@@ -174,7 +180,9 @@ def test_gateway_uses_only_project_token_and_revocation(monkeypatch):
         prompt_event = next(e for e in trace["events"] if e["stage"]=="backend_prompt_tokens")
         assert prompt_event["count"]==42 and prompt_event["outcome"]=="reported"
         assert prompt_event["trace_id"]==next(e["trace_id"] for e in trace["events"] if e["stage"]=="request")
-        assert seen[1]==prompt_event["trace_id"]
+        assert seen[1]==prompt_event["trace_id"]==client_trace
+        assert prompt_event["parent_span_id"]==client_parent
+        assert prompt_event["agent_conversation_id"]==conversation and prompt_event["agent_message_id"]==message
         incremental=client.get(SESSION_PATH+"/events",headers=auth(model_key),
                                params={"stream_id":trace["stream_id"],"after":trace["events"][-1]["sequence"]}).json()
         assert incremental["events"]==[] and incremental["start"]==trace["events"][-1]["sequence"]
@@ -249,7 +257,8 @@ def test_project_launch_scoped_environment(monkeypatch, tmp_path):
     assert os.environ["HARNESS_API_KEY"]=="legacy-test-not-production"
     assert captured[0].project_id==p.project_id
     rows,_=project_cli.events(registry,p).snapshot()
-    assert [r["stage"] for r in rows] == ["launch","launch"]
+    assert [r["stage"] for r in rows if r["component"]=="project"] == ["launch","launch"]
+    assert {r["stage"] for r in rows if r["outcome"]=="unavailable"} >= {"opencode_hook_coverage","nono_audit_coverage"}
 
 
 def test_parallel_http_diagnostic_submits_concurrently():

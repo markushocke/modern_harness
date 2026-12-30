@@ -322,8 +322,8 @@ class Graph:
 
 
 def build_mcp(graph):
-    from mcp.server.fastmcp import FastMCP
-    mcp = FastMCP(NAME, instructions="Read-only imported SCIP symbols and relationships in the primary checkout. Verify live source. References are not call edges.")
+    from .tool_telemetry import observed_mcp
+    mcp = observed_mcp("mcp_graph",NAME, instructions="Read-only imported SCIP symbols and relationships in the primary checkout. Verify live source. References are not call edges.")
     @mcp.tool()
     def graph_status() -> dict:
         return graph.status()

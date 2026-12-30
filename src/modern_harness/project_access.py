@@ -189,10 +189,11 @@ def project_event_store(grant):
                       ProjectGeneration(project_id=grant.project_id, generation=grant.generation))
 
 
-async def knowledge_event(grant, trace, stage, outcome, duration=None):
+async def knowledge_event(grant, trace, stage, outcome, duration=None, *, span=None,parent=None):
     from .project_events import Event
     event = Event(producer="knowledge", session_id=grant.session_id, trace_id=trace,
-                  component="knowledge", stage=stage, outcome=outcome, duration_ms=duration)
+                  component="knowledge", stage=stage, outcome=outcome, duration_ms=duration,
+                  span_id=span,parent_span_id=parent)
     try:
         # Keep SQLite I/O off the service's async request loop.
         await anyio.to_thread.run_sync(project_event_store(grant).add, event)
@@ -251,10 +252,9 @@ class ScopedMiddleware:
         context = storage_scope.set(StorageScope(grant, grant))
         record = not grant.read_only and not request.url.path.startswith("/internal/")
         stage = re.sub(r"/[0-9]+", "/id", request.url.path).strip("/").replace("/", "_").replace("-", "_")
-        try:
-            trace = UUID(request.headers.get("x-harness-trace", ""))
-        except ValueError:
-            trace = uuid4()
+        from .project_events import request_correlation
+        trace,parent=request_correlation(request.headers)
+        span=uuid4()
         status = 0
         returned = False
         started = time.monotonic()
@@ -265,7 +265,7 @@ class ScopedMiddleware:
             await send(message)
         try:
             if record:
-                await knowledge_event(grant, trace, stage, "started")
+                await knowledge_event(grant, trace, stage, "started",span=span,parent=parent)
             result = await self.app(scope, receive, observed_send)
             returned = True
             return result
@@ -275,7 +275,7 @@ class ScopedMiddleware:
                     with anyio.CancelScope(shield=True):
                         await knowledge_event(grant, trace, stage,
                             "completed" if returned and 200 <= status < 400 else "failed",
-                            int((time.monotonic()-started)*1000))
+                            int((time.monotonic()-started)*1000),span=span,parent=parent)
             finally:
                 storage_scope.reset(context)
                 with LOCK:

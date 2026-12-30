@@ -28,7 +28,7 @@ from .gateway_context import CHAT_FIELDS, LOCAL_EXTENSIONS, EMBED_FIELDS, Scope,
 from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS, UPSTREAM_INFERENCE_TIMEOUT_SECONDS
 from .project_gateway import ScopedKnowledge, ResearchTraceHTTP
 from .project_namespace import ProjectGrant
-from .project_events import RemoteEvents
+from .project_events import RemoteEvents,request_correlation,request_agent_ids
 from .usage_observer import UsageObserver
 from .context_limits import (LEGACY_CONTEXT_LIMIT, MAX_CONTEXT_TOKENS, DEFAULT_REQUEST_BYTES,
                              MAX_REQUEST_BYTES, MAX_INFERENCE_TIMEOUT)
@@ -66,23 +66,23 @@ class Session:
         if self.project_grant is not None:
             self.events.append(self.project_grant.session_id, trace, stage, outcome, **data)
 
-    def knowledge(self, app, trace=None):
-        return self.project_knowledge.traced(trace) if self.project_knowledge else app.state.knowledge_http
+    def knowledge(self, app, trace=None,parent=None):
+        return self.project_knowledge.traced(trace,parent) if self.project_knowledge else app.state.knowledge_http
 
-    def discovery(self, app, trace=None):
+    def discovery(self, app, trace=None,parent=None):
         if not self.project_knowledge:
             return app.state.discovery
-        scoped = self.knowledge(app, trace).discovery(app.state.discovery, self.project_grant)
+        scoped = self.knowledge(app, trace,parent).discovery(app.state.discovery, self.project_grant)
         if scoped is not None and trace is not None:
             original = scoped.observe
             def observe(event, amount=1):
                 original(event, amount)
                 outcome = ("failed" if event.endswith("_failures") or event == "failed"
                            else "incomplete" if event.endswith("_incomplete") else "observed")
-                self.event(trace, "research_" + event, outcome, count=amount, component="research")
+                self.event(trace, "research_" + event, outcome, count=amount, component="research",parent_span_id=parent)
             scoped.observe = observe
             def emit(stage,outcome,**values):
-                self.event(trace,stage,outcome,component="research",**values)
+                self.event(trace,stage,outcome,component="research",parent_span_id=parent,**values)
             scoped.model = ResearchTraceHTTP(scoped.model,emit)
             scoped.broker = ResearchTraceHTTP(scoped.broker,emit)
         return scoped
@@ -443,12 +443,13 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         # Same planner, broker, session budget and credential boundary as the
         # transparent request path, not a generic URL-fetch or egress proxy.
         turn = _hash("mcp:" + question.strip())
-        trace = uuid4()
+        trace,parent=request_correlation(request.headers) if session.project_grant else (uuid4(),None)
+        span=uuid4()
         started = clock()
-        session.event(trace, "research", "started")
+        session.event(trace, "research", "started",span_id=span,parent_span_id=parent)
         async def discover():
-            session.discovery(app, trace).count(session.live, "tool_requests")
-            refs = await session.discovery(app, trace).discover(session.live, session.scope,
+            session.discovery(app, trace,span).count(session.live, "tool_requests")
+            refs = await session.discovery(app, trace,span).discover(session.live, session.scope,
                 question.strip(), [], turn, artifact_plan=False)
             # Align the server's serialized response with the MCP client's
             # 64 KiB wire bound, preserving primary evidence before assessments.
@@ -461,15 +462,15 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 if len(JSONResponse(payload).body) > 65536:
                     selected.pop()
             if selected:
-                session.discovery(app, trace).count(session.live, "tool_results")
+                session.discovery(app, trace,span).count(session.live, "tool_results")
                 session.observe_live(selected)
             else:
                 payload["status"] = "no_reference"
-            session.event(trace, "research", "completed" if selected else "incomplete", duration_ms=max(0,int((clock()-started)*1000)), count=len(selected))
+            session.event(trace, "research", "completed" if selected else "incomplete", duration_ms=max(0,int((clock()-started)*1000)), count=len(selected),span_id=span,parent_span_id=parent)
             return JSONResponse(payload, headers={"Cache-Control": "no-store"})
         result = await prepare_until_disconnect(request, discover)
         if result is None:
-            session.event(trace, "research", "interrupted")
+            session.event(trace, "research", "interrupted",span_id=span,parent_span_id=parent)
         return result if result is not None else Response(status_code=499)
 
     @app.get(SESSION_PATH + "/artifact-review")
@@ -488,8 +489,9 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         ok, session = await authorized(request)
         if not ok or session is None or not session.scope.artifact_review or app.state.discovery is None:
             return error(403, "Artifact review scope required", "forbidden")
-        trace = uuid4()
-        discovery = session.discovery(app, trace)
+        trace,parent=request_correlation(request.headers) if session.project_grant else (uuid4(),None)
+        span=uuid4()
+        discovery = session.discovery(app, trace,span)
         plan = session.live.review_plan
         if plan is None:
             return error(409, "No active research-backed artifact review", "review_not_planned")
@@ -513,6 +515,8 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         plan.view_digests = ()
         plan.reference_digests = ()
         discovery.count(session.live, "artifact_review_rounds")
+        started=clock()
+        session.event(trace,"artifact_review","started",component="research",span_id=span,parent_span_id=parent)
         async def compare():
             try:
                 # Decode and normalize again at the trusted boundary, not just
@@ -542,6 +546,9 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 plan.busy = False
         try:
             result = await prepare_until_disconnect(request, compare)
+            outcome="interrupted" if result is None else "completed" if 200<=result.status_code<400 else "failed"
+            session.event(trace,"artifact_review",outcome,component="research",span_id=span,parent_span_id=parent,
+                          duration_ms=max(0,int((clock()-started)*1000)))
             return result if result is not None else Response(status_code=499)
         finally:
             # The operation may be cancelled before the coroutine starts.
@@ -591,7 +598,13 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         if not ok:
             return error(401, "Invalid or expired API credential", "unauthorized")
         outcome, count, raw = "unscoped", 0, None
-        trace = uuid4()
+        project=bool(session and session.project_grant)
+        trace,parent=request_correlation(request.headers) if project else (uuid4(),None)
+        span=uuid4()
+        agent_ids=request_agent_ids(request.headers) if project else {}
+        def emit(stage,outcome,**kwargs):
+            if session:
+                session.event(trace,stage,outcome,span_id=span,parent_span_id=parent,**agent_ids,**kwargs)
         started = clock()
         if request.method == "POST":
             try:
@@ -621,16 +634,16 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         async def prepare():
             nonlocal raw, outcome, count
             if session:
-                session.event(trace, "request", "started")
+                emit("request", "started")
             if scope is not None and request.method == "POST":
                 with lookup.time():
                     async def discover(query, candidates, turn):
-                        return await session.discovery(app, trace).discover(session.live, scope, query, candidates, turn)
+                        return await session.discovery(app, trace,span).discover(session.live, scope, query, candidates, turn)
                     budget_meta = {}
-                    raw, outcome, references = await enrich(body, raw, scope, session.knowledge(app, trace),
+                    raw, outcome, references = await enrich(body, raw, scope, session.knowledge(app, trace,span),
                                                             session.cache, session.research_requests,
                                                             discover if app.state.discovery is not None else None,
-                                                            on_local_failure=lambda: session.discovery(app, trace).count(
+                                                            on_local_failure=lambda: session.discovery(app, trace,span).count(
                                                                 session.live, "local_retrieval_failures"),
                                                             tokenizer=tokenizers.get(scope.model),
                                                             request_limit=request_limit or MAX_BODY,
@@ -638,10 +651,10 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 count = len(references)
                 session.last_context.update(outcome=outcome, items=count, references=references, budget=budget_meta)
                 if budget_meta:
-                    session.event(trace, "context_input_count", budget_meta["method"], count=budget_meta["serialized_input_count"])
-                    session.event(trace, "context_remaining", budget_meta["method"], count=budget_meta["remaining"])
+                    emit("context_input_count", budget_meta["method"], count=budget_meta["serialized_input_count"])
+                    emit("context_remaining", budget_meta["method"], count=budget_meta["remaining"])
                 session.observe(outcome, references)
-                session.event(trace, "context", outcome, duration_ms=max(0, int((clock()-started)*1000)), count=count)
+                emit("context", outcome, duration_ms=max(0, int((clock()-started)*1000)), count=count)
             # Ordinary key is deliberately raw: internal learning/model
             # benchmarks and unregistered clients cannot recursively augment.
             decisions.labels(outcome).inc()
@@ -657,19 +670,19 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                                            if scope is not None and scope.live_research else None):
                     upstream_response = await app.state.model_http.send(outgoing, stream=True)
                 if session:
-                    session.event(trace, "headers", "received", duration_ms=max(0, int((clock()-started)*1000)), count=upstream_response.status_code)
+                    emit("headers", "received", duration_ms=max(0, int((clock()-started)*1000)), count=upstream_response.status_code)
                 return (upstream_response, outcome, count)
             except (httpx.TimeoutException, TimeoutError):
                 responses.labels("timeout").inc()
                 if session:
                     session.transport_failures += 1
-                    session.event(trace, "headers", "timeout")
+                    emit("headers", "timeout")
                 return error(504, "Inference gateway timed out", "upstream_timeout")
             except httpx.HTTPError:
                 responses.labels("unavailable").inc()
                 if session:
                     session.transport_failures += 1
-                    session.event(trace, "headers", "unavailable")
+                    emit("headers", "unavailable")
                 return error(502, "Inference gateway unavailable", "upstream_unavailable")
 
         prepared = await prepare_until_disconnect(request, prepare)
@@ -677,7 +690,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             responses.labels("client_disconnected").inc()
             if session:
                 session.transport_failures += 1
-                session.event(trace, "response", "interrupted")
+                emit("response", "interrupted")
             return Response(status_code=499)
         if isinstance(prepared, Response):
             return prepared
@@ -704,12 +717,12 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 if completed and observer is not None:
                     usage = observer.finish()
                     for name, value in usage.items():
-                        session.event(trace, "backend_" + name, "reported", count=value)
+                        emit("backend_" + name, "reported", count=value)
                     if "prompt_tokens" not in usage:
-                        session.event(trace, "backend_prompt_tokens", "unavailable")
+                        emit("backend_prompt_tokens", "unavailable")
                 responses.labels(f"http_{upstream_response.status_code // 100}xx" if completed else "stream_interrupted").inc()
                 if session and request.method == "POST":
-                    session.event(trace, "response", "completed" if completed and 200 <= upstream_response.status_code < 300 else "failed", duration_ms=max(0, int((clock()-started)*1000)))
+                    emit("response", "completed" if completed and 200 <= upstream_response.status_code < 300 else "failed", duration_ms=max(0, int((clock()-started)*1000)))
                     if completed and 200 <= upstream_response.status_code < 300:
                         session.completed_2xx += 1
                     else:

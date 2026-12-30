@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .visual_capture import relative_path
+from .tool_telemetry import observe
 
 
 def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=1024, height=768, *, deterministic=False):
@@ -28,9 +29,10 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
     with sync_playwright() as playwright:
         # Keep Chromium's native sandbox on. No no-sandbox fallback; target
         # compatibility is an explicit operator acceptance gate.
-        browser = playwright.chromium.launch(executable_path=str(executable), headless=True,
-            chromium_sandbox=True, timeout=30_000, args=["--disable-background-networking",
-                "--disable-component-update", "--host-resolver-rules=MAP * ~NOTFOUND"])
+        with observe("browser","launch"):
+            browser = playwright.chromium.launch(executable_path=str(executable), headless=True,
+                chromium_sandbox=True, timeout=30_000, args=["--disable-background-networking",
+                    "--disable-component-update", "--host-resolver-rules=MAP * ~NOTFOUND"])
         try:
             context = browser.new_context(viewport={"width": width, "height": height},
                                           service_workers="block", accept_downloads=False)
@@ -56,22 +58,26 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
             page.on("pageerror", lambda _: failures.append("Page script exception"))
             page.on("requestfailed", lambda _: failures.append("Resource load failed"))
             page.on("console", lambda m: failures.append("Console error") if m.type == "error" else None)
-            page.goto(page_path.as_uri(), wait_until="load", timeout=30_000)
-            if deterministic:
-                page.clock.run_for(16)  # let the initial requestAnimationFrame paint
-            previous = 0
-            for index, timestamp in enumerate(times_ms, 1):
+            with observe("browser","navigate"):
+                page.goto(page_path.as_uri(), wait_until="load", timeout=30_000)
                 if deterministic:
-                    if timestamp > previous:
-                        page.clock.run_for(timestamp - previous)
-                else:
-                    page.wait_for_timeout(timestamp - previous)
-                previous = timestamp
+                    page.clock.run_for(16)  # let the initial requestAnimationFrame paint
                 if failures or page.url != page_path.as_uri():
                     raise ValueError("HTML capture failed: script/resource/navigation error")
-                # Fresh filenames expected by the spec; the enclosing worker
-                # enforces input digests, process deadline and image limits.
-                page.screenshot(path=str(target / f"view-{index}.png"), timeout=15_000)
+            previous = 0
+            for index, timestamp in enumerate(times_ms, 1):
+                with observe("browser","snapshot"):
+                    if deterministic:
+                        if timestamp > previous:
+                            page.clock.run_for(timestamp - previous)
+                    else:
+                        page.wait_for_timeout(timestamp - previous)
+                    previous = timestamp
+                    if failures or page.url != page_path.as_uri():
+                        raise ValueError("HTML capture failed: script/resource/navigation error")
+                    # Fresh filenames expected by the spec; the enclosing worker
+                    # enforces input digests, process deadline and image limits.
+                    page.screenshot(path=str(target / f"view-{index}.png"), timeout=15_000)
             if failures:
                 raise ValueError("HTML capture reported errors")
             if deterministic:
@@ -79,15 +85,18 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
                 captures = [{"time_ms": t, "file": f"view-{i}.png",
                              "sha256": hashlib.sha256((target / f"view-{i}.png").read_bytes()).hexdigest()}
                             for i, t in enumerate(times_ms, 1)]
-                (target / "capture.json").write_text(json.dumps({
-                    "schema": 1, "clock": "playwright_virtual_time", "captures": captures,
-                    "webgl_available": page.evaluate("""() => {
+                with observe("browser","webgl_probe"):
+                    available = page.evaluate("""() => {
                         const canvas = document.createElement('canvas');
                         return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'));
-                    }"""), "functional_animation_verified": False
+                    }""")
+                (target / "capture.json").write_text(json.dumps({
+                    "schema": 1, "clock": "playwright_virtual_time", "captures": captures,
+                    "webgl_available": available, "functional_animation_verified": False
                 }, indent=2))
         finally:
-            browser.close()
+            with observe("browser","close"):
+                browser.close()
 
 
 def main():

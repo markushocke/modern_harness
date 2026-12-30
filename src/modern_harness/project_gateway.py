@@ -7,7 +7,7 @@ from copy import copy
 from contextlib import asynccontextmanager
 import time
 from dataclasses import dataclass, field, replace
-from uuid import UUID
+from uuid import UUID,uuid4
 from collections.abc import Callable
 
 import httpx
@@ -20,14 +20,17 @@ class ScopedKnowledge:
     token: str = field(repr=False)
 
     trace_id: UUID | None = None
+    parent_span_id: UUID | None = None
 
-    def traced(self, trace):
-        return replace(self, trace_id=trace)
+    def traced(self, trace,parent=None):
+        return replace(self, trace_id=trace,parent_span_id=parent)
 
     def headers(self):
         result = {"Authorization": "Bearer " + self.token}
         if self.trace_id is not None:
             result["X-Harness-Trace"] = str(self.trace_id)
+        if self.parent_span_id is not None:
+            result["X-Harness-Parent-Span"]=str(self.parent_span_id)
         return result
 
     def get(self, endpoint, **kwargs):
@@ -74,11 +77,12 @@ class ResearchTraceHTTP:
                   "/fetch-image":"fetch_image", "/v1/chat/completions":"model"}
         stage = "research_http_" + stages[endpoint]
         started = time.monotonic()
-        self.emit(stage,"started")
+        span=uuid4()
+        self.emit(stage,"started",span_id=span)
         outcome = "failed"
         try:
             async with self.http.stream(method,endpoint,**kwargs) as result:
                 yield result
                 outcome = "completed" if result.is_success else "failed"
         finally:
-            self.emit(stage,outcome,duration_ms=int((time.monotonic()-started)*1000))
+            self.emit(stage,outcome,span_id=span,duration_ms=int((time.monotonic()-started)*1000))

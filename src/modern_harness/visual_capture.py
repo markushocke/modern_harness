@@ -95,7 +95,8 @@ def capture(root, spec):
         env.update(HOME=str(home), XDG_CACHE_HOME=str(home), XDG_CONFIG_HOME=str(home),
                    XDG_DATA_HOME=str(home), XDG_RUNTIME_DIR=str(home), TMPDIR=str(home))
         argv = [str(out) if x == "{output}" else x for x in spec.render]
-        result = execute(argv, root, spec.timeout_seconds, max_output=1024*1024, env=env)
+        result = execute(argv, root, spec.timeout_seconds, max_output=1024*1024, env=env,
+                         telemetry_component="browser")
         if not succeeded(result):
             raise ValueError("Fresh renderer failed or exceeded its limits")
         views = []
@@ -120,8 +121,9 @@ def local_review(gateway, token, root, spec, *, timeout_seconds=910, transport=N
     endpoint = gateway.removesuffix("/v1") + "/internal/intelligence/session/artifact-review"
 
     def request(method, body=None):
+        from .tool_telemetry import trace_headers
         with httpx.Client(timeout=timeout_seconds, follow_redirects=False, transport=transport,
-                          headers={"Authorization": "Bearer " + token}) as http:
+                          headers={"Authorization": "Bearer " + token,**trace_headers()}) as http:
             with http.stream(method, endpoint, json=body) as response:
                 response.raise_for_status()
                 raw = bytearray()

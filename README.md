@@ -133,5 +133,6 @@ Configured capacity is not native model qualification.
 
 
 For project capability policy, read-only project Knowledge Explorer access,
-and exportable correlated research/Knowledge events, see
+and exportable correlated research/Knowledge/tool events (including
+`harness project telemetry NAME`), see
 [Project-scoped operation](docs/project-operations.md).

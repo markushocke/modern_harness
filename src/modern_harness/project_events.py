@@ -1,7 +1,7 @@
 """Small bounded metadata-only event contract and project-local export.
 
 No raw request/response data, reasoning, paths, command lines or credentials.
-Producers are host-owned. Missing remote events are explicit export gaps.
+Host/service events and explicitly labelled sandbox observations. Missing events are explicit export gaps.
 """
 from collections import deque
 from contextlib import closing
@@ -26,9 +26,16 @@ class Event(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     schema_version: int = 1
     timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp_basis: str | None = Field(default=None,pattern=r"^(source|ingested)$")
     producer: str = Field(pattern=CODE)
     session_id: UUID
     trace_id: UUID
+    span_id: UUID | None = None
+    parent_span_id: UUID | None = None
+    agent_conversation_id: UUID | None = None
+    agent_message_id: UUID | None = None
+    tool_call_id: UUID | None = None
+    operation: str | None = Field(default=None,pattern=CODE)
     component: str = Field(pattern=CODE)
     stage: str = Field(pattern=CODE)
     outcome: str = Field(pattern=CODE)
@@ -44,11 +51,14 @@ class RemoteEvents:
         self.sequence = 0
         self.stream_id = uuid4()
 
-    def append(self, session_id, trace_id, stage, outcome, *, duration_ms=None, count=None, component=None):
+    def append(self, session_id, trace_id, stage, outcome, *, duration_ms=None, count=None, component=None,
+               span_id=None,parent_span_id=None,agent_conversation_id=None,agent_message_id=None):
         self.sequence += 1
         self.events.append(Event(producer="gateway", session_id=session_id, trace_id=trace_id,
                                  component=component or ("research" if stage=="research" else "inference"), stage=stage, outcome=outcome,
                                  duration_ms=duration_ms, count=count, sequence=self.sequence,
+                                 span_id=span_id,parent_span_id=parent_span_id,
+                                 agent_conversation_id=agent_conversation_id,agent_message_id=agent_message_id,
                                  stream_id=self.stream_id))
 
     def export(self, *, after=0):
@@ -78,6 +88,9 @@ class EventStore:
         db.execute("""CREATE TABLE IF NOT EXISTS remote_cursors (
             session TEXT NOT NULL, stream TEXT NOT NULL, sequence INTEGER NOT NULL,
             PRIMARY KEY(session,stream))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS tool_cursors (
+            session TEXT NOT NULL,producer TEXT NOT NULL,stream TEXT NOT NULL,sequence INTEGER NOT NULL,
+            PRIMARY KEY(session,producer,stream))""")
         db.commit()
         return db
 
@@ -172,7 +185,37 @@ class EventStore:
                        (str(session), str(stream), end))
             return str(stream), end
 
-    def snapshot(self, *, session=None, component=None, after=0, errors=False, limit=MAX_EVENTS):
+    def ingest_tool_observations(self,session,events,*,invalid=0):
+        """Idempotent high-water cursors for untrusted journal replay."""
+        session=str(UUID(str(session)))
+        validated=[Event.model_validate(e) for e in events]
+        if any(str(e.session_id)!=session or e.producer not in (
+                "opencode_hook","sandbox_mcp","sandbox_internal","nono_audit_observed")
+                or e.stream_id is None or e.sequence is None for e in validated):
+            raise ValueError("Invalid tool observation scope")
+        lost=0
+        with closing(self._open()) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            cursors={}
+            fresh=[]
+            for e in validated:
+                key=(session,e.producer,str(e.stream_id))
+                if key not in cursors:
+                    row=db.execute("SELECT sequence FROM tool_cursors WHERE session=? AND producer=? AND stream=?",key).fetchone()
+                    cursors[key]=row[0] if row else 0
+                seen=cursors[key]
+                if e.sequence<=seen:continue
+                lost+=e.sequence-seen-1
+                cursors[key]=e.sequence
+                fresh.append(e)
+            self._insert(db,fresh)
+            self._account(db,lost+invalid)
+            db.executemany("INSERT INTO tool_cursors VALUES(?,?,?,?) ON CONFLICT(session,producer,stream) DO UPDATE SET sequence=excluded.sequence",
+                           [(*key,value) for key,value in cursors.items()])
+        return lost
+
+    def snapshot(self, *, session=None, component=None, trace=None, stage=None, producer=None,
+                 conversation=None,after=0, errors=False, limit=MAX_EVENTS):
         if not self.path.exists():
             return [], 0
         with closing(self._open()) as db, db:
@@ -183,22 +226,64 @@ class EventStore:
             if component:
                 clauses.append("component=?")
                 values.append(component)
+            if trace:
+                clauses.append("json_extract(record,'$.trace_id')=?")
+                values.append(str(UUID(str(trace))))
+            if conversation:
+                cid=str(UUID(str(conversation)))
+                # Include exact descendant trace records without a direct
+                # conversation ID; match only within this generation/session.
+                clauses.append("(json_extract(record,'$.agent_conversation_id')=? OR "
+                    "(session,json_extract(record,'$.trace_id')) IN (SELECT session,json_extract(record,'$.trace_id') "
+                    "FROM events WHERE json_extract(record,'$.agent_conversation_id')=?))")
+                values.extend((cid,cid))
+            if stage:
+                clauses.append("json_extract(record,'$.stage')=?")
+                values.append(stage)
+            if producer:
+                clauses.append("json_extract(record,'$.producer')=?")
+                values.append(producer)
             if errors:
-                clauses.append("outcome IN ('failed','error','timeout','unavailable','interrupted','retrieval_error','incomplete','unqualified')")
+                clauses.append("outcome IN ('failed','error','timeout','unavailable','interrupted','retrieval_error','incomplete','unqualified','unmatched','denied','unclassified','unmediated')")
             rows = db.execute("SELECT id,record FROM events WHERE " + " AND ".join(clauses) +
                               " ORDER BY id LIMIT ?", [*values, max(1,min(limit,MAX_EVENTS))]).fetchall()
             lost = db.execute("SELECT count FROM gaps WHERE id=1").fetchone()[0]
             return [{"id": n, **self.generation.model_dump(mode="json"),
                      **Event.model_validate_json(value).model_dump(mode="json")} for n, value in rows], lost
 
-    def bundle(self, output, *, session=None, component=None):
-        rows, lost = self.snapshot(session=session, component=component)
+    def telemetry_summary(self,**filters):
+        """Group distinct observation layers; never sum them as invocations."""
+        from collections import Counter
+        from math import ceil
+        rows,lost=self.snapshot(**filters)
+        groups={}
+        for row in rows:
+            key=(row["producer"],row["component"],row["stage"],row.get("operation"))
+            group=groups.setdefault(key,{"outcomes":Counter(),"durations":[]})
+            group["outcomes"][row["outcome"]]+=1
+            if row["duration_ms"] is not None:group["durations"].append(row["duration_ms"])
+        result=[]
+        for (producer,component,stage,operation),group in groups.items():
+            durations=sorted(group["durations"])
+            result.append({"producer":producer,"component":component,"stage":stage,"operation":operation,
+                           "events":sum(group["outcomes"].values()),"outcomes":dict(group["outcomes"]),
+                           "duration_samples":len(durations),
+                           "duration_p50_ms":durations[ceil(.5*len(durations))-1] if durations else None,
+                           "duration_p95_ms":durations[ceil(.95*len(durations))-1] if durations else None})
+        result.sort(key=lambda row:(row["producer"],row["component"],row["stage"],row["operation"] or ""))
+        return {**self.generation.model_dump(mode="json"),"filters":filters,"events":len(rows),
+                "known_lost_generation":lost,"groups":result,
+                "note":"Observation layers overlap; outcome counts and durations are not unique tool invocation totals."}
+
+    def bundle(self, output, *, session=None, component=None,trace=None,stage=None,producer=None,conversation=None):
+        rows, lost = self.snapshot(session=session, component=component,trace=trace,stage=stage,producer=producer,conversation=conversation)
         raw = "".join(json.dumps(row, ensure_ascii=False, separators=(",", ":"))+"\n" for row in rows).encode()
         manifest = {"schema": 1, **self.generation.model_dump(mode="json"), "session": session,
                     "sessions": self.sessions(session),
-                    "component": component, "events": len(rows), "known_lost": lost,
+                    "component": component,"trace":trace,"stage":stage,"producer":producer,"conversation":conversation,
+                    "events": len(rows), "known_lost": lost,
                     "sha256": hashlib.sha256(raw).hexdigest(),
-                    "coverage": "host lifecycle, gateway/research and Knowledge API spans; internal tool operations, broker engine internals, uncollected/crashed sessions and backend queue telemetry may be missing"}
+                    "coverage": "host lifecycle, gateway/research, Knowledge API and sandbox tool observations and project-local nono audit metadata; OpenCode hook coverage and unclosed spans are explicit; sandbox observations are untrusted; hidden subprocess internals, broker engine and native backend queue telemetry may be missing"}
         # Exclusive output creation; no existing user artifact gets replaced.
         with Path(output).open("xb") as file, zipfile.ZipFile(file, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("events.jsonl", raw)
@@ -206,12 +291,35 @@ class EventStore:
         return manifest
 
 
-def host_event(session, stage, outcome, *, component="project", trace=None, duration_ms=None, count=None):
+def host_event(session, stage, outcome, *, component="project", trace=None, duration_ms=None, count=None, span_id=None):
     return Event(producer="worker", session_id=session, trace_id=trace or uuid4(),
-                 component=component, stage=stage, outcome=outcome,
+                 component=component, stage=stage, outcome=outcome, span_id=span_id,
                  duration_ms=duration_ms, count=count)
 
 
 def re_model(value):
     import re
     return isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}", value) is not None
+
+
+def request_correlation(headers):
+    """Client-supplied UUIDs are correlation hints only, never scope or auth."""
+    try:
+        trace=UUID(headers.get("x-harness-trace",""))
+    except (ValueError,TypeError):
+        return uuid4(),None
+    try:
+        parent=UUID(headers.get("x-harness-parent-span",""))
+    except (ValueError,TypeError):
+        parent=None
+    return trace,parent
+
+
+def request_agent_ids(headers):
+    """Only parse pseudonymous UUID metadata from authenticated project clients."""
+    result={}
+    for header,name in (("x-harness-agent-conversation","agent_conversation_id"),
+                        ("x-harness-agent-message","agent_message_id")):
+        try: result[name]=UUID(headers.get(header,""))
+        except (ValueError,TypeError): pass
+    return result

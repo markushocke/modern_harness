@@ -95,7 +95,26 @@ def test_virtual_clock_covers_entire_twenty_second_loop(monkeypatch, tmp_path):
     fake=ModuleType("playwright.sync_api")
     fake.sync_playwright=Playwright
     monkeypatch.setitem(sys.modules,"playwright.sync_api",fake)
-    render("index.html",out,str(browser),[0,4000,8000,12000,16000,20000],deterministic=True)
+    from uuid import uuid4
+    from modern_harness.project_events import EventStore
+    from modern_harness.project_namespace import ProjectGeneration
+    from modern_harness.tool_collector import collect_tools
+    from modern_harness.tool_telemetry import observe
+    runtime=tmp_path/"runtime"
+    (runtime/"agent").mkdir(parents=True)
+    store=EventStore(runtime/"events.db",ProjectGeneration(project_id=uuid4(),generation=1))
+    session,trace,parent=uuid4(),uuid4(),uuid4()
+    with collect_tools(store,session,runtime,expect_opencode=False):
+        with observe("browser","timeline",trace_id=trace,parent_span_id=parent):
+            render("index.html",out,str(browser),[0,4000,8000,12000,16000,20000],deterministic=True)
+    rows,_=store.snapshot()
+    browser_events=[r for r in rows if r["component"]=="browser"]
+    timeline=next(r for r in browser_events if r["stage"]=="timeline" and r["outcome"]=="started")
+    assert timeline["parent_span_id"]==str(parent)
+    assert all(r["trace_id"]==str(trace) for r in browser_events)
+    assert {r["stage"] for r in browser_events}=={"timeline","launch","navigate","snapshot","webgl_probe","close"}
+    assert sum(r["stage"]=="snapshot" and r["outcome"]=="completed" for r in browser_events)==6
+    assert not any(r["stage"]=="opencode_hook_coverage" for r in rows)
     manifest=json.loads((out/"capture.json").read_text())
     assert advances==[16,4000,4000,4000,4000,4000]
     assert [row["time_ms"] for row in manifest["captures"]]==[0,4000,8000,12000,16000,20000]

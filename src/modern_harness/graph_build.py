@@ -63,14 +63,14 @@ def build_inside(spec, selection, output):
         folder = Path(folder)
         index = folder / "index.scip"
         argv = [tools[0], *(arg.replace("{index}", str(index)) for arg in spec.producer_args)]
-        result = execute(argv, selection.cwd, spec.timeout_seconds, show_output=True)
+        result = execute(argv, selection.cwd, spec.timeout_seconds, show_output=True,telemetry_component="graph_build")
         if not succeeded(result):
             raise RuntimeError("SCIP producer failed")
         if index.is_symlink() or not index.is_file() or not 0 < index.stat().st_size <= MAX_INDEX:
             raise ValueError("Missing or oversized SCIP artifact")
         with tempfile.TemporaryFile(dir=folder) as converted:
             result = execute([tools[1], "print", "--json", str(index)], selection.cwd, spec.timeout_seconds,
-                             max_output=MAX_INDEX, output=converted)
+                             max_output=MAX_INDEX, output=converted,telemetry_component="graph_build")
             if not succeeded(result) or not result["output_bytes"]:
                 raise RuntimeError("SCIP conversion failed")
             checked_tools(spec, selection)
