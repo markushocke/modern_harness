@@ -167,6 +167,15 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     cache = managed_cache()
     profile = agent.profile
     prefix = []
+    # Resolve once on the trusted owner before HOME is relocated. The upstream
+    # nono OpenCode profile grants paths relative to its scoped HOME, which
+    # cannot authorize a host-installed OpenCode executable outside that HOME.
+    # Only the modes that actually spawn OpenCode receive this capability.
+    opencode = None
+    if not (check or refresh or verification or graph_build or memory_index or browser_capture):
+        opencode = executable(agent.executable)
+        if project_root() is not None:
+            opencode = str(Path(opencode).resolve())
     if project_root() is not None:
         # Resolve the validated host-owned definition before relocating HOME.
         # Built-in OpenCode profile paths must resolve within the project too;
@@ -185,6 +194,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         journal = tool_journal_path()
         if journal is not None:
             command.extend(["--allow-file", str(journal)])
+        if opencode is not None:
+            command.extend(["--read-file", opencode])
     if selection.cwd in selection.writable and not memory_index and not browser_capture:
         command.append("--allow-cwd")
     if attach_socket is None and not (verification or graph_build or memory_index or browser_capture):
@@ -246,11 +257,11 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
             ["_session_memory_index", str(Path(config_dir) / "session-memory.json")] if memory_index else
             ["_verify", str(Path(config_dir) / "verification.json")] if verification else
             ["_graph_build", str(Path(config_dir) / "graph-build.json")] if graph_build else
-            ["_agent_refresh"] if refresh else ["_agent_check"] if check else ["_agent_start", executable(agent.executable)])
+            ["_agent_refresh"] if refresh else ["_agent_check"] if check else ["_agent_start", opencode])
     if lan_socket is not None:
-        tail = ["_agent_lan", executable(agent.executable), str(lan_socket)]
+        tail = ["_agent_lan", opencode, str(lan_socket)]
     if attach_socket is not None:
-        tail = ["_agent_attach", executable(agent.executable), str(attach_socket)]
+        tail = ["_agent_attach", opencode, str(attach_socket)]
     scoped_env = child_paths()
     if project_root() is not None and os.getenv("XDG_RUNTIME_DIR"):
         scoped_env["HARNESS_HOST_RUNTIME"] = os.environ["XDG_RUNTIME_DIR"]

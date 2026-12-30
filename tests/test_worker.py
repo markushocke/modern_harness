@@ -405,6 +405,44 @@ def test_project_sandbox_grants_do_not_overlap_nono_protected_state(tmp_path, mo
         assert runtime / "agent" not in grants
         assert {Path(argv[i+1]) for i, flag in enumerate(argv) if flag == "--allow-file"} == {journal}
         assert str(prior) not in argv
+        files = {Path(argv[i+1]) for i, flag in enumerate(argv) if flag == "--read-file"}
+        resolved = Path("/usr/bin/opencode").resolve()
+        assert (resolved in files) == (mode in ("agent", "lan", "attach"))
+        assert resolved.parent not in grants
+        if mode in ("agent", "lan", "attach"):
+            assert str(resolved) in argv[argv.index("--")+1:]
+
+
+def test_project_opencode_grant_uses_resolved_binary_not_installation_tree(tmp_path, monkeypatch):
+    from modern_harness.project_runtime import prepare, use
+
+    cfg = config()
+    target = tmp_path / "host-install" / "bin" / "opencode"
+    target.parent.mkdir(parents=True)
+    target.write_text("test-only executable fixture")
+    target.chmod(0o700)
+    alias = tmp_path / "opencode-link"
+    alias.symlink_to(target)
+    monkeypatch.setattr("modern_harness.worker_agent.executable",
+                        lambda name: "/usr/bin/nono" if name == cfg.agent.nono else str(alias))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "host-config"))
+    profile = tmp_path / "host-config/nono/profiles/harness-opencode.json"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("{}")
+    project = tmp_path / "project"
+    project.mkdir()
+    selection = Selection("project", (Checkout("project", project, "write"),))
+    spec = tmp_path / "session-config"
+    spec.mkdir()
+    with use(tmp_path / "registry/project-id/generation-1"):
+        prepare()
+        argv = sandbox_command(cfg, selection, spec, canary_path=tmp_path / "canary",
+                               lan_socket=tmp_path / "bridge.sock")
+    files = {Path(argv[i+1]) for i, flag in enumerate(argv) if flag == "--read-file"}
+    recursive = {Path(argv[i+1]) for i, flag in enumerate(argv) if flag in ("--allow", "--read")}
+    assert target in files and alias not in files
+    assert not any(target.is_relative_to(path) for path in recursive)
+    assert argv[-3:] == ["_agent_lan", str(target), str(tmp_path / "bridge.sock")]
 
 
 def test_project_journal_grant_rejects_external_symlink_and_insecure_files(tmp_path, monkeypatch):

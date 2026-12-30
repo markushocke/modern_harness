@@ -70,7 +70,10 @@ receives an exact file grant. Never recursively grant the generation's agent
 directory, HOME, or XDG_STATE_HOME: both HOME/.nono and XDG_STATE_HOME/nono
 are native protected state roots, even if they do not yet exist. Legacy
 state, native state and credential canaries fail closed. Existing project
-paths and native audit discovery are unchanged. Only
+paths and native audit discovery are unchanged. The configured host-installed
+OpenCode executable is resolved before HOME relocation and receives a
+read-file grant only for standalone, LAN and attached OpenCode execution,
+without granting its installation directory or host HOME. Only
 generated Harness tools and a presentation theme are imported from global
 OpenCode config. Git-only graph/Serena functionality is not enabled for plain
 folders; Git-specific verification recipes are rejected there. Idle-confirmed
