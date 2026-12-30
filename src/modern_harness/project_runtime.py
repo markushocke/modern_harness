@@ -30,6 +30,53 @@ def child_paths():
     return result
 
 
+def writable_agent_paths():
+    """Grant application leaves, never a parent of native nono state.
+
+    Both HOME/.nono and XDG_STATE_HOME/nono are protected by nono. Keep
+    HOME and the XDG roots unchanged so the profile and existing application
+    state continue to resolve consistently. Native nono configuration and
+    other journals are not included in the extra CLI grants.
+    """
+    paths = child_paths()
+    if not paths:
+        return ()
+    return (
+        *(Path(paths[name]) / "opencode" for name in
+          ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME")),
+        Path(paths["XDG_DATA_HOME"]) / "opentui",
+        Path(paths["XDG_RUNTIME_DIR"]),
+        Path(paths["TMPDIR"]),
+    )
+
+
+def tool_journal_path():
+    """Validate the exact pre-created collector journal before granting its inode."""
+    from .tool_telemetry import JOURNAL_ENV
+    from uuid import UUID
+    import stat
+
+    value = os.getenv(JOURNAL_ENV)
+    if root() is None or value is None:
+        return None
+    path = Path(value)
+    try:
+        session = UUID(path.name.removeprefix("tool-events-").removesuffix(".jsonl"))
+        expected = root() / "agent" / f"tool-events-{session}.jsonl"
+        active = os.getenv("HARNESS_PROJECT_SESSION_ID")
+        if active is not None and UUID(active) != session:
+            raise ValueError("Unexpected project tool journal session")
+        if path != expected or path.resolve(strict=True) != expected:
+            raise ValueError("Unexpected project tool journal path")
+        info = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise ValueError("Unsafe project tool journal")
+    except (OSError, ValueError) as exc:
+        raise ValueError("Invalid project tool journal; refusing filesystem grant") from exc
+    return path
+
+
 @contextmanager
 def use(directory, *, key=None):
     """CLI owner process only; never change the shared backend/credentials."""
@@ -52,7 +99,8 @@ def prepare():
     if root() is None:
         raise ValueError("Project scope required")
     for path in (root(), state_dir(), cache_dir(), *(Path(v) for k, v in child_paths().items()
-                                                    if k != "HARNESS_PROJECT_RUNTIME")):
+                                                    if k != "HARNESS_PROJECT_RUNTIME"),
+                 *writable_agent_paths()):
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         if path.is_symlink() or path.resolve() != path or not path.is_dir():
             raise ValueError("Unsafe project runtime directory")
@@ -78,6 +126,12 @@ def isolation_canary():
                    Path(os.getenv("XDG_STATE_HOME", str(home / ".local/state"))) / "opencode",
                    Path(os.getenv("XDG_CONFIG_HOME", str(home / ".config"))) / "opencode",
                    (home / ".cache/modern-harness")}
+    # These are owner/native runtime paths, not application state. Probe
+    # existing roots only; never create a legacy nono state directory merely
+    # for the check.
+    paths = child_paths()
+    directories.update({root() / "agent", Path(paths["HOME"]) / ".nono",
+                        Path(paths["XDG_STATE_HOME"]) / "nono"})
     directories.discard(root())
     with ExitStack() as stack:
         paths = []

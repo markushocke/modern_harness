@@ -177,8 +177,14 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     command = [*prefix, executable(agent.nono), "run", "-vv", "--profile", profile,
                "--isolate", "net,loopback", "--read", str(config_dir)]
     if project_root() is not None:
-        # Project-scoped runtime only, never its registry or sibling generations.
-        command.extend(["--allow", str(project_root() / "agent")])
+        from .project_runtime import writable_agent_paths, tool_journal_path
+        # The agent root contains native nono's protected state. Use application
+        # leaves plus the exact current-session journal, not recursive parents.
+        for path in writable_agent_paths():
+            command.extend(["--allow", str(path)])
+        journal = tool_journal_path()
+        if journal is not None:
+            command.extend(["--allow-file", str(journal)])
     if selection.cwd in selection.writable and not memory_index and not browser_capture:
         command.append("--allow-cwd")
     if attach_socket is None and not (verification or graph_build or memory_index or browser_capture):

@@ -64,7 +64,13 @@ stale server credential; it is not an orphan process killer.
 
 The worker makes a distinct HOME/XDG/cache/state tree per generation and a
 separate nono profile evaluation environment using the existing hardened
-host profile. Legacy state and credential canaries fail closed. Only
+host profile. The recursive grants are application leaves (OpenCode,
+OpenTUI and private runtime/temp directories); the current telemetry journal
+receives an exact file grant. Never recursively grant the generation's agent
+directory, HOME, or XDG_STATE_HOME: both HOME/.nono and XDG_STATE_HOME/nono
+are native protected state roots, even if they do not yet exist. Legacy
+state, native state and credential canaries fail closed. Existing project
+paths and native audit discovery are unchanged. Only
 generated Harness tools and a presentation theme are imported from global
 OpenCode config. Git-only graph/Serena functionality is not enabled for plain
 folders; Git-specific verification recipes are rejected there. Idle-confirmed
