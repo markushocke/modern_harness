@@ -1,7 +1,6 @@
 # Project-scoped Harness — target design
 
-**Status: planned, not implemented.** The current named workspace/checkout,
-lifecycle and Gateway APIs remain in effect until the migration is accepted.
+**Status: target design with first implementation.** See [project operations](project-operations.md) for the implemented commands, explicit constraints and outstanding host acceptance. Legacy operator APIs remain isolated from the new generation namespaces.
 A normal project is the unit of work, not a special benchmark mode. The same
 tools must work for a small standalone HTML task and a multi-repository
 software project.
@@ -38,7 +37,7 @@ software project.
 
 ## Operator CLI and state machine
 
-Target CLI (not available yet):
+Implemented CLI and target workflow (see operations for limitations):
 
 ```sh
 harness deploy apply                         # infrastructure, as today
@@ -50,7 +49,7 @@ harness project attach example
 harness project pair example
 harness project logs example --follow
 harness project logs example --component research --errors
-harness project export example --session SESSION --format jsonl
+harness project export example --session SESSION --format jsonl --out events.jsonl
 harness project stop example
 harness project reset example --plan
 harness project reset example --confirm
@@ -262,4 +261,8 @@ Address the actual pipeline:
 Sequence the scope/authorization and migration foundation before enabling
 parallel projects. Existing tests and public deployment contracts must remain
 green at each increment. Avoid a flag-only project namespace that leaves old
-tools or shared credential endpoints able to bypass it.
+tools or shared credential endpoints able to bypass it. The current implementation
+uses an independent project administration key and one collection/SQLite namespace
+per project generation. Physical legacy retirement, continuous gateway event
+delivery, exclusive learning coordination, project Explorer and host acceptance
+are still pending; the target design above does not imply these are finished.

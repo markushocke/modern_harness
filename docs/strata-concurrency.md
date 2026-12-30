@@ -60,6 +60,14 @@ alter worker configuration simply to make the check pass.
 
 ## Live check (explicit operator action; model idle)
 
+The managed worker now includes a portable direct HTTP diagnostic:
+
+```sh
+harness inference queue-check --idle-confirmed --concurrency 4 --out strata-queue.json
+```
+
+This performs the baseline/concurrent/recovery check below, without claiming native queue wait or batching. Compare it with the installed native Strata suite/telemetry.
+
 Finish other inference users first. This intentionally generates synthetic
 requests on the existing server; it can evict cached conversation state, so do
 not use it during active agent work. No model loads/restarts, no private prompts,

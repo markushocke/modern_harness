@@ -8,7 +8,7 @@ import tempfile
 
 def call(cfg, config_path, selection, spec, *, mode, max_output, graph_tools=()):
     from .worker_agent import validate_launch, sandbox_command, runtime_env
-    from .worker_services import state_dir
+    from .project_runtime import state_dir
 
     if selection.get().access != "write":
         raise ValueError("Offline maintenance requires a writable primary checkout")

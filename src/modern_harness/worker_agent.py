@@ -15,7 +15,8 @@ from .knowledge_client import client, request
 from .worker_mcp import TOOLS
 from .workspaces import Selection, single, decode
 from .worker_config import default_config
-from .worker_services import executable, state_dir
+from .worker_services import executable, state_dir as deployment_state
+from .project_runtime import state_dir, root as project_root, child_paths
 from .gateway_timeouts import live_response_timeout_seconds, research_tool_timeout_seconds
 
 
@@ -130,43 +131,64 @@ def global_config(cfg):
 
 
 def managed_cache():
-    return (Path.home() / ".cache/modern-harness").resolve()
+    from .project_runtime import cache_dir
+    return cache_dir()
 
 
 def privileged_ipc_paths():
     """The exact host sockets probed by the agent's fail-closed IPC check."""
     runtime = Path(os.getenv("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    return (runtime / "bus", runtime / "systemd/private", Path("/var/run/docker.sock"),
-            runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket"))
+    paths = [runtime / "bus", runtime / "systemd/private", Path("/var/run/docker.sock"),
+             runtime / "docker.sock", runtime / "podman/podman.sock", Path("/run/dbus/system_bus_socket")]
+    if project_root() is not None:
+        for host in {Path(f"/run/user/{os.getuid()}"), Path(os.getenv("HARNESS_HOST_RUNTIME", str(runtime)))}:
+            for name in ("bus", "systemd/private", "docker.sock", "podman/podman.sock"):
+                path = host / name
+                if path not in paths:
+                    paths.append(path)
+    return tuple(paths)
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=(), memory_index=False, memory_probe=None):
+
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=(), memory_index=False, memory_probe=None, browser_capture=None):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
-    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket, verification, graph_build, memory_index)) > 1:
+    if sum(bool(x) for x in (check, refresh, lan_socket, attach_socket, verification, graph_build, memory_index, browser_capture)) > 1:
         raise ValueError("Choose exactly one agent execution mode")
     if graph_tools and not graph_build:
         raise ValueError("Graph tool grants are restricted to offline graph generation")
     cache = managed_cache()
-    command = [executable(agent.nono), "run", "-vv", "--profile", agent.profile,
+    profile = agent.profile
+    prefix = []
+    if project_root() is not None:
+        # Resolve the validated host-owned definition before relocating HOME.
+        # Built-in OpenCode profile paths must resolve within the project too;
+        # isolation canaries reject a runtime that still grants legacy state.
+        profile = str((Path(os.getenv("XDG_CONFIG_HOME", str(Path.home() / ".config"))) /
+                       "nono/profiles/harness-opencode.json").resolve(strict=True))
+        prefix = ["env", *[f"{k}={v}" for k, v in child_paths().items() if k != "HARNESS_PROJECT_RUNTIME"]]
+    command = [*prefix, executable(agent.nono), "run", "-vv", "--profile", profile,
                "--isolate", "net,loopback", "--read", str(config_dir)]
-    if selection.cwd in selection.writable and not memory_index:
+    if project_root() is not None:
+        # Project-scoped runtime only, never its registry or sibling generations.
+        command.extend(["--allow", str(project_root() / "agent")])
+    if selection.cwd in selection.writable and not memory_index and not browser_capture:
         command.append("--allow-cwd")
-    if attach_socket is None and not (verification or graph_build or memory_index):
+    if attach_socket is None and not (verification or graph_build or memory_index or browser_capture):
         cache.mkdir(mode=0o700, parents=True, exist_ok=True)
         command.extend(["--allow", str(cache)])
     else:
         # Attached terminals and offline verification need no gateway routes.
         command.append("--block-net")
     for root in selection.writable:
-        command.extend(["--read" if memory_index else "--allow", str(root)])
+        command.extend(["--read" if memory_index or browser_capture else "--allow", str(root)])
     for root in selection.readonly:
         command.extend(["--read", str(root)])
     for p in (Path(sys.prefix), Path(__file__).parent, *map(Path, agent.read)):
         path = p.expanduser().resolve()
         command.extend(["--read-file" if path.is_file() else "--read", str(path)])
-    if attach_socket is None and not (verification or graph_build or memory_index):
+    if attach_socket is None and not (verification or graph_build or memory_index or browser_capture):
         spec = cfg.intelligence.semantic_navigation
         if spec is not None:
             from .intelligence import validate_navigation
@@ -180,6 +202,9 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         from .session_memory import validate
         exe, models, memory_root = validate(cfg.intelligence.session_memory, selection, cache)
         command.extend(["--read-file", str(exe), "--read", str(models), "--allow", str(memory_root)])
+    if browser_capture:
+        browser, output = browser_capture
+        command.extend(["--read-file", str(browser), "--allow", str(output)])
     if graph_build:
         for path in graph_tools:
             command.extend(["--read-file", str(path)])
@@ -193,7 +218,7 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     if cfg.deployment_host:
         from .credentials import FILES, key_path
         for name in FILES:
-            if name != "HARNESS_API_KEY":
+            if name != "HARNESS_API_KEY" or project_root() is not None:
                 command.extend(["--suppress-save-prompt", str(key_path(name))])
         if cfg.privileged_socket:
             command.extend(["--suppress-save-prompt", cfg.privileged_socket])
@@ -205,7 +230,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         # Exactly one CONNECT-only Unix socket. Network namespace stays enabled.
         command.extend(["--allow-unix-socket", str(sock)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
-    tail = (["_session_memory_index", str(Path(config_dir) / "session-memory.json")] if memory_index else
+    tail = (["_project_capture", str(Path(config_dir) / "browser.json")] if browser_capture else
+            ["_session_memory_index", str(Path(config_dir) / "session-memory.json")] if memory_index else
             ["_verify", str(Path(config_dir) / "verification.json")] if verification else
             ["_graph_build", str(Path(config_dir) / "graph-build.json")] if graph_build else
             ["_agent_refresh"] if refresh else ["_agent_check"] if check else ["_agent_start", executable(agent.executable)])
@@ -213,6 +239,13 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         tail = ["_agent_lan", executable(agent.executable), str(lan_socket)]
     if attach_socket is not None:
         tail = ["_agent_attach", executable(agent.executable), str(attach_socket)]
+    scoped_env = child_paths()
+    if project_root() is not None and os.getenv("XDG_RUNTIME_DIR"):
+        scoped_env["HARNESS_HOST_RUNTIME"] = os.environ["XDG_RUNTIME_DIR"]
+    if project_root() is not None and cfg.intelligence.session_memory is not None and not (attach_socket or verification or graph_build or refresh):
+        from .session_memory import scope_root
+        scoped_env["XDG_DATA_HOME"] = str(scope_root(selection) / "opencode-data")
+    command.extend([f"{name}={value}" for name, value in scoped_env.items()])
     command.extend([sys.executable, "-I", "-m", "modern_harness.cli", *tail])
     return command
 
@@ -238,14 +271,14 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
                (sys.prefix, "Harness Python environment"),
                (executable(cfg.agent.nono), "nono executable"),
                (executable(cfg.agent.executable), "OpenCode executable"),
-               (state_dir(), "Worker service state")]
+               (deployment_state(), "Worker service state"), (state_dir(), "Session state")]
     if cfg.manages("strata"):
         trusted.append((executable(cfg.inference.executable), "Strata executable"))
-    if cfg.deployment_host:
+    if cfg.deployment_host or project_root() is not None:
         from .credentials import FILES, key_path
-        privileged = [key_path(n).resolve() for n in FILES if n != "HARNESS_API_KEY"]
-        deployment_state = state_dir().parent / "deploy"
-        privileged.append(deployment_state.resolve())
+        privileged = [key_path(n).resolve() for n in FILES if n != "HARNESS_API_KEY" or project_root() is not None]
+        private_deploy = deployment_state().parent / "deploy"
+        privileged.append(private_deploy.resolve())
         if cfg.privileged_socket:
             privileged.append(Path(cfg.privileged_socket).resolve())
         for path in privileged:
@@ -265,6 +298,18 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
     for name, exporter in (("node-exporter", cfg.monitoring.node), ("gpu-exporter", cfg.monitoring.gpu)):
         if exporter.enabled and cfg.manages(name):
             trusted.append((executable(exporter.executable), "Exporter executable"))
+    from .project_registry import overlaps
+    registry_root = (deployment_state().parent / "projects-v1").resolve()
+    if any(overlaps(Path(path).expanduser().resolve(), registry_root) for path in cfg.agent.read):
+        raise ValueError("Agent read grants cannot expose the private project registry")
+    if any(overlaps(c.root, registry_root) for c in selection.checkouts):
+        raise ValueError("Checkout overlaps private project registry")
+    if project_root() is not None:
+        protected = (project_root().parent.parent, deployment_state().resolve(),
+                     (Path.home() / ".cache/modern-harness").resolve())
+        for grant in cfg.agent.read:
+            if any(overlaps(Path(grant).expanduser().resolve(), path) for path in protected):
+                raise ValueError("Project read grant overlaps private Harness state")
     base = global_config(cfg)
     if base is not None:
         if any(base.is_relative_to(c.root) for c in selection.checkouts):
@@ -334,6 +379,8 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
     if source_path is not None:
         with source_path.open() as source:
             base = json5.load(source, allow_duplicate_keys=False)
+        if project_root() is not None:
+            base = {name: value for name, value in base.items() if name in ("theme",)}
     folder = state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     from .gateway_session import model_session, session_live_policy
@@ -381,10 +428,10 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
         if memory_path is not None:
             env["HARNESS_FUNES_CONFIG"] = str(memory_path)
             env["XDG_DATA_HOME"] = str(memory_root / "opencode-data")
-        if cfg.deployment_host:
+        if cfg.deployment_host or project_root() is not None:
             from .credentials import FILES, key_path
             env["HARNESS_PRIVATE_FILE_PROBES"] = json.dumps([str(key_path(n)) for n in FILES
-                if n != "HARNESS_API_KEY" and key_path(n).exists()])
+                if (n != "HARNESS_API_KEY" or project_root() is not None) and key_path(n).exists()])
             if cfg.privileged_socket:
                 env["HARNESS_EXTRA_IPC_PROBE"] = cfg.privileged_socket
         if cfg.server.intelligence and not refresh_only:
@@ -404,11 +451,15 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
         # A live host socket canary proves Unix IPC denial even on machines without
         # Docker or a session bus. No data are exchanged with the canary.
         from .session_memory import scope_canary
-        with tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary, scope_canary(memory_root) as memory_probe:
+        from .project_runtime import isolation_canary
+        with isolation_canary() as project_probes, tempfile.TemporaryDirectory(prefix="mh-ipc-", dir="/tmp") as canary_dir, socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as canary, scope_canary(memory_root) as memory_probe:
             path = str(Path(canary_dir) / "host.sock")
             canary.bind(path)
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
+            if project_probes:
+                env["HARNESS_PRIVATE_FILE_PROBES"] = json.dumps([
+                    *json.loads(env.get("HARNESS_PRIVATE_FILE_PROBES", "[]")), *project_probes])
             if memory_probe:
                 env["HARNESS_MEMORY_FILE_PROBE"] = memory_probe
             def memory_maintenance():

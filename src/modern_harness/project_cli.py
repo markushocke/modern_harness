@@ -1,0 +1,421 @@
+"""Normal project lifecycle on the trusted worker; no benchmark mode."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import time
+from uuid import uuid4, UUID
+
+import httpx
+import psutil
+
+from .project_registry import Registry, atomic_json, revision
+from .project_namespace import ProjectGrant
+from .project_events import EventStore, host_event
+from .project_runtime import use, prepare
+from .worker_config import load_config
+from .credentials import load_key
+from .repository import identity
+
+
+def configure(sub):
+    parser = sub.add_parser("project", help="Isolated project lifecycle")
+    commands = parser.add_subparsers(dest="project_cmd", required=True)
+    create = commands.add_parser("create")
+    create.add_argument("name")
+    create.add_argument("--root", required=True)
+    create.add_argument("--read", action="append", default=[])
+    create.add_argument("--write", action="append", default=[])
+    create.add_argument("--port", type=int)
+    commands.add_parser("list")
+    port = commands.add_parser("set-port")
+    port.add_argument("name")
+    port.add_argument("port", type=int)
+    migration = commands.add_parser("migration-plan")
+    migration.add_argument("--config")
+    browser = commands.add_parser("browser-check")
+    browser.add_argument("name")
+    browser.add_argument("--config")
+    browser.add_argument("--entry",default="index.html")
+    browser.add_argument("--browser",required=True)
+    browser.add_argument("--times-ms",nargs="+",type=int,default=[0,4000,8000,12000,16000,20000])
+    for action in ("start", "status", "attach", "pair", "stop", "logs", "export", "reset", "delete", "recover"):
+        cmd = commands.add_parser(action)
+        cmd.add_argument("name", nargs="?" if action in ("start", "status", "attach") else None)
+        if action in ("start", "reset", "delete", "recover"):
+            cmd.add_argument("--config")
+        if action == "start":
+            cmd.add_argument("--lan", action="store_true")
+        if action in ("reset", "delete", "recover"):
+            mode = cmd.add_mutually_exclusive_group(required=True)
+            mode.add_argument("--plan", action="store_true")
+            mode.add_argument("--confirm", action="store_true")
+        if action in ("logs", "export"):
+            cmd.add_argument("--session")
+            cmd.add_argument("--component")
+        if action == "logs":
+            cmd.add_argument("--follow", action="store_true")
+            cmd.add_argument("--errors", action="store_true")
+        if action == "export":
+            cmd.add_argument("--format", choices=("zip", "jsonl"), default="zip")
+            cmd.add_argument("--out")
+
+
+def admin_client(cfg):
+    load_key("HARNESS_PROJECT_ADMIN_KEY")
+    key = os.environ["HARNESS_PROJECT_ADMIN_KEY"]
+    if len(key) < 16 or key in (os.getenv("HARNESS_API_KEY"), os.getenv("HARNESS_GATEWAY_ADMIN_KEY")):
+        raise ValueError("Configure an independent project administrator key")
+    return httpx.Client(base_url=cfg.server.knowledge, headers={"Authorization": "Bearer " + key},
+                        timeout=180, trust_env=False, follow_redirects=False)
+
+
+@contextmanager
+def knowledge_session(cfg, grant):
+    with admin_client(cfg) as admin:
+        response = admin.post("/internal/projects/session", json=grant.model_dump(mode="json"))
+        response.raise_for_status()
+        token = response.json().get("api_key", "")
+        if not re.fullmatch(r"mh-project-[A-Za-z0-9_-]{43}", token):
+            raise ValueError("Invalid project credential")
+        try:
+            with httpx.Client(base_url=cfg.server.knowledge, trust_env=False, timeout=10,
+                              headers={"Authorization": "Bearer " + token}) as http:
+                r = http.get("/internal/projects/scope")
+                r.raise_for_status()
+                if ProjectGrant.model_validate(r.json()) != grant:
+                    raise ValueError("Knowledge did not acknowledge the exact project grant")
+            yield token
+        finally:
+            # Operator-authorized revoke also works after an expired session.
+            r = admin.post("/internal/projects/revoke", json={
+                "project_id": str(grant.project_id), "generation": grant.generation})
+            r.raise_for_status()
+
+
+def _status(registry, project):
+    result = project.model_dump(mode="json")
+    result["operation_active"] = registry.busy(project)
+    if project.state in ("running", "starting", "stopping") and not result["operation_active"]:
+        result["state"] = "interrupted"
+    if result["operation_active"]:
+        result["lan_ready"] = (registry.generation_dir(project) / "state/opencode-lan/session.json").is_file()
+    return result
+
+
+def events(registry, project):
+    return EventStore(registry.generation_dir(project) / "events.db", project.scope)
+
+
+def _control_path(registry, project):
+    return registry.project_dir(project) / "owner.json"
+
+
+def attach_control(registry, project, action):
+    if not registry.busy(project):
+        raise ValueError("Project has no active owner")
+    with use(registry.generation_dir(project)):
+        if action == "attach":
+            from .opencode_attach import attach
+            return attach()
+        from .opencode_lan import pair
+        return pair()
+
+
+def stop(registry, project):
+    if not registry.busy(project):
+        if project.state in ("starting", "running", "stopping"):
+            raise ValueError("Interrupted owner; inspect/recover explicitly")
+        return {"stopped": True}
+    record = json.loads(_control_path(registry, project).read_text())
+    pid = record["pid"]
+    if record["project_id"] != str(project.project_id) or record["generation"] != project.generation:
+        raise ValueError("Project owner identity mismatch")
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        raise ValueError("Safe PID signaling unavailable; stop the foreground owner with Ctrl+C")
+    try:
+        fd = os.pidfd_open(pid)
+    except ProcessLookupError:
+        raise ValueError("Project owner disappeared; inspect/recover") from None
+    try:
+        process = psutil.Process(pid)
+        if process.create_time() != record["created"] or process.uids().real != os.getuid():
+            raise ValueError("Project owner PID was reused")
+        signal.pidfd_send_signal(fd, signal.SIGINT)
+    finally:
+        os.close(fd)
+    return {"stop_requested": True, "note": "Wait for project status stopped; shared inference is unchanged"}
+
+
+def start(registry, project, *, config=None, lan=False):
+    if project.state not in ("stopped", "failed"):
+        raise ValueError("Project not stopped; inspect/recover or finish pending reset")
+    cfg, path = load_config(config)
+    if not cfg.server.intelligence:
+        raise ValueError("Projects require the scoped Intelligence Gateway")
+    if lan:
+        if cfg.agent.lan is None:
+            raise ValueError("Configure agent.lan first")
+        if project.port is None:
+            # First project can use the deployment's approved default port.
+            # Additional projects reserve an explicit port, never a random
+            # public listener or port outside an owner's choice.
+            project = registry.update(project, port=cfg.agent.lan.port)
+        cfg = cfg.model_copy(deep=True)
+        data = cfg.agent.lan.model_dump()
+        data["port"] = project.port
+        cfg.agent.lan = type(cfg.agent.lan).model_validate(data)
+    selection = project.selection()
+    if any(not (checkout.root / ".git").exists() for checkout in selection.checkouts):
+        # Plain directories are first-class. Git-specific recipes must be
+        # explicitly reworked/qualified; never initialize a Git repo silently.
+        if cfg.intelligence.semantic_navigation or cfg.intelligence.code_graph:
+            cfg = cfg.model_copy(deep=True)
+            cfg.intelligence.semantic_navigation = None
+            cfg.intelligence.code_graph = False
+        for spec in cfg.intelligence.lifecycle.projects:
+            if spec.root in (str(c.root) for c in selection.checkouts) and (spec.graph or spec.verification):
+                raise ValueError("Git-specific verification/graph recipe needs a Git checkout")
+    load_key("HARNESS_API_KEY")
+    load_key("HARNESS_GATEWAY_ADMIN_KEY")
+    # Keep agent requests concurrent, but do not claim idle-confirmed host
+    # learning while other projects may be generating. Retention and
+    # retrieval of approved lessons remain enabled.
+    cfg = cfg.model_copy(deep=True)
+    deferred_learning = cfg.intelligence.lifecycle.learn_on_exit
+    cfg.intelligence.lifecycle.learn_on_exit = False
+    session_id = uuid4()
+    with registry.lease(project):
+        runtime = registry.generation_dir(project)
+        control = _control_path(registry, project)
+        if control.exists():
+            raise ValueError("Stale owner receipt; inspect and recover before start")
+        with use(runtime):
+            prepare()
+            from .worker_agent import validate_launch
+            validate_launch(cfg, path, selection)
+            ids = tuple(UUID(identity(c.root, runtime / "cache/identity")["repository_id"])
+                        for c in selection.checkouts)
+        grant = ProjectGrant(**project.scope.model_dump(), session_id=session_id, repositories=ids,
+                             public_research=cfg.intelligence.public_research)
+        project = registry.update(project, state="starting", configuration_revision=revision(cfg, project))
+        atomic_json(control, {"project_id": str(project.project_id), "generation": project.generation,
+                              "session_id": str(session_id), "pid": os.getpid(),
+                              "created": psutil.Process().create_time()})
+        store = events(registry, project)
+        from importlib.metadata import version
+        store.record_session(session_id, revision=project.configuration_revision,
+                             model=cfg.server.model, backend=cfg.inference.backend,
+                             context=cfg.agent.context, output=cfg.agent.output,
+                             harness=version("modern-harness"))
+        store.add(host_event(session_id, "launch", "started"))
+        if deferred_learning:
+            store.add(host_event(session_id, "automatic_idle_learning", "deferred", component="learning"))
+        code = 1
+        completed = False
+        started = time.monotonic()
+        extra = {"HARNESS_PROJECT_SESSION_ID": str(session_id), "HARNESS_PROJECT_ID": str(project.project_id),
+                 "HARNESS_PROJECT_GENERATION": project.namespace, "HARNESS_PROJECT_GENERATION_NUMBER": str(project.generation)}
+        previous = {k: os.environ.get(k) for k in extra}
+        try:
+            os.environ.update(extra)
+            with knowledge_session(cfg, grant) as token, use(runtime, key=token):
+                project = registry.update(project, state="running")
+                from .worker_agent import launch
+                if cfg.intelligence.lifecycle.enabled:
+                    from .lifecycle import run_locked
+                    code = run_locked(cfg, path, selection, runtime / "state/lifecycle", lan=lan)
+                else:
+                    code = launch(cfg, path, selection, lan=lan)
+            completed = True
+        except KeyboardInterrupt:
+            code = 130
+            # The normal owner handles SIGINT and closes children before
+            # reaching here. A missing cleanup receipt must not be hidden.
+            raise
+        finally:
+            for k, value in previous.items():
+                if value is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = value
+            store.add(host_event(session_id, "launch", "completed" if completed and code == 0 else
+                                 "failed" if code != 130 else "interrupted",
+                                 duration_ms=int((time.monotonic()-started)*1000), count=max(0, code)))
+            # An unexpected error can include an uncertain revoke/child cleanup.
+            # Keep the owner receipt; explicit recover must verify process exit.
+            if completed:
+                control.unlink(missing_ok=True)
+            registry.update(project, state="stopped" if completed else "failed")
+        return code
+
+
+def destructive(registry, project, action, config, confirm):
+    plan = {"project": project.name, **project.scope.model_dump(mode="json"),
+            "action": action, "operation_active": registry.busy(project),
+            "removes": ["project generation knowledge, notes, lessons, outcomes, local cache, session history, events"]
+            if action != "recover" else ["stale session credential and owner receipt"],
+            "preserves": ["source directories", "other projects", "installed models, tools and deployment",
+                          "external exports and backups"],
+            "backend_kv_physical_erasure": "not established"}
+    if not confirm:
+        return plan
+    if registry.busy(project):
+        raise ValueError("Stop the project before maintenance")
+    cfg, _ = load_config(config, skip_tools=("session_memory", "semantic_navigation"))
+    with registry.lease(project):
+        control = _control_path(registry, project)
+        if action == "recover":
+            if control.exists():
+                record = json.loads(control.read_text())
+                try:
+                    proc = psutil.Process(record["pid"])
+                    if proc.create_time() == record["created"]:
+                        raise ValueError("Owner still exists; do not recover")
+                except psutil.NoSuchProcess:
+                    pass
+            # Explicitly acknowledge manual verification of orphaned sandbox
+            # processes before revoking; no unrelated process is killed.
+            with admin_client(cfg) as admin:
+                r = admin.post("/internal/projects/revoke", json=project.scope.model_dump(mode="json"))
+                r.raise_for_status()
+            control.unlink(missing_ok=True)
+            registry.update(project, state="stopped")
+            return {**plan, "completed": True, "orphan_cleanup": "operator confirmation"}
+        if control.exists() or project.state in ("starting", "running", "stopping"):
+            raise ValueError("Owner cleanup uncertain; inspect and recover before reset/delete")
+        state = "deleting" if action == "delete" else "resetting"
+        if project.state not in ("stopped", "failed", state):
+            raise ValueError("Finish the already pending maintenance operation")
+        if project.state != state:
+            project = registry.update(project, state=state)
+        with admin_client(cfg) as admin:
+            response = admin.post("/internal/projects/reset", params={"delete": action == "delete"},
+                                  json=project.scope.model_dump(mode="json"))
+            response.raise_for_status()
+            result = response.json()
+            if result.get("complete") is not True or result.get("generation") != (
+                    project.generation if action == "delete" else project.generation + 1):
+                raise RuntimeError("Server cleanup receipt does not match expected generation")
+        folder = registry.generation_dir(project)
+        if folder.is_symlink():
+            raise ValueError("Unexpected generation directory symlink")
+        if folder.exists():
+            shutil.rmtree(folder)
+        if action == "delete":
+            registry.remove(project)
+        else:
+            registry.update(project, generation=project.generation+1, state="stopped",
+                            configuration_revision=None)
+        return {**plan, "completed": True, "server": result}
+
+
+def run(args):
+    registry = Registry()
+    action = args.project_cmd
+    if action == "create":
+        return registry.create(args.name, args.root, reads=args.read, writes=args.write,
+                               port=args.port).model_dump(mode="json")
+    if action == "list":
+        return [_status(registry, p) for p in registry.list()]
+    if action == "migration-plan":
+        cfg, _ = load_config(args.config, skip_tools=("session_memory", "semantic_navigation"))
+        with admin_client(cfg) as admin:
+            response = admin.get("/internal/projects/legacy-inventory")
+            response.raise_for_status()
+            return {"legacy": response.json(), "local_state_untouched": True,
+                    "projects": [{"name": p.name, "active": registry.busy(p)} for p in registry.list()],
+                    "purge_performed": False,
+                    "next": "Stop legacy writers; verify coordinated backup/restore before retiring legacy data."}
+    project = registry.get(args.name)
+    if action == "browser-check":
+        from .project_browser import qualify
+        cfg,path=load_config(args.config,skip_tools=("session_memory","semantic_navigation"))
+        return qualify(registry,project,cfg,path,args.entry,args.browser,args.times_ms)
+    if action == "set-port":
+        with registry.lease(project):
+            if project.state not in ("stopped", "failed") or _control_path(registry, project).exists():
+                raise ValueError("Stop/recover project before changing LAN port")
+            return registry.update(project, port=args.port).model_dump(mode="json")
+    if action == "status":
+        return _status(registry, project)
+    if action == "start":
+        return start(registry, project, config=args.config, lan=args.lan)
+    if action in ("attach", "pair"):
+        return attach_control(registry, project, action)
+    if action == "stop":
+        return stop(registry, project)
+    if action in ("reset", "delete", "recover"):
+        return destructive(registry, project, action, args.config, args.confirm)
+    store = events(registry, project)
+    if action == "logs":
+        after = 0
+        while True:
+            rows, lost = store.snapshot(session=args.session, component=args.component, after=after, errors=args.errors)
+            for row in rows:
+                print(json.dumps(row), flush=True)
+                after = row["id"]
+            if not args.follow:
+                if lost:
+                    print(json.dumps({"known_lost": lost}), flush=True)
+                return None
+            time.sleep(.5)
+    if action == "export":
+        if args.format == "zip":
+            path = args.out or f"{project.name}-g{project.generation}-{int(time.time())}.zip"
+            return {"output": path, **store.bundle(path, session=args.session, component=args.component)}
+        rows, lost = store.snapshot(session=args.session, component=args.component)
+        raw = "".join(json.dumps(row)+"\n" for row in rows)
+        if args.out:
+            with Path(args.out).open("x") as f:
+                f.write(raw)
+            return {"events": len(rows), "known_lost": lost, "output": args.out}
+        print(raw, end="")
+        return None
+    raise ValueError("Unknown project operation")
+
+
+def legacy_adapter(args):
+    """Registered names/roots use the same project lifecycle, not global state."""
+    from .worker_services import state_dir
+    folder = state_dir().parent / "projects-v1"
+    if not (folder / "registry.json").is_file():
+        return False, None
+    registry = Registry(folder)
+    if args.cmd in ("attach", "pair"):
+        active = [p for p in registry.list() if registry.busy(p) and
+                  (registry.generation_dir(p) / "state/opencode-lan/session.json").is_file()]
+        if active:
+            if len(active) != 1:
+                raise ValueError("Multiple project LAN sessions; use harness project attach/pair NAME")
+            return True, attach_control(registry, active[0], args.cmd)
+        return False, None
+    if args.cmd not in ("agent", "work"):
+        return False, None
+    if args.workspace is not None:
+        # Legacy workspaces are not implicitly imported into a project.
+        return False, None
+    value = args.project
+    try:
+        project = registry.get(value) if value and not Path(value).expanduser().exists() else registry.get(
+            cwd=Path(value or ".").expanduser())
+    except ValueError:
+        return False, None
+    if args.check or args.no_lifecycle or args.no_session_memory or args.no_live_research:
+        raise ValueError("Use harness project start and the enrolled project's capability configuration")
+    return True, start(registry, project, config=args.config, lan=args.lan)
+
+
+def refuse_legacy_overlap(selection):
+    from .worker_services import state_dir
+    from .project_registry import overlaps
+    folder = state_dir().parent / "projects-v1"
+    if not (folder / "registry.json").is_file():
+        return
+    for project in Registry(folder).list():
+        if any(overlaps(c.root, Path(r.root)) and "write" in (c.access, r.access)
+               for c in selection.checkouts for r in project.resources):
+            raise ValueError("Legacy checkout overlaps an enrolled project; use harness project start NAME")

@@ -17,7 +17,7 @@ from .opencode_lan import (MAX_CONNECTIONS, active_session, private_client,
                            stop_process, run_owned)
 from .worker_agent import sandbox_command, runtime_env, validate_launch
 from .worker_config import WorkerConfig
-from .worker_services import state_dir
+from .project_runtime import state_dir
 from .workspaces import decode
 
 
@@ -119,7 +119,8 @@ def attach():
             raise RuntimeError("The active LAN server rejected the terminal credential")
 
     folder = state_dir()
-    with tempfile.TemporaryDirectory(prefix="attach-", dir=folder) as temp:
+    from .project_runtime import isolation_canary
+    with isolation_canary() as probes, tempfile.TemporaryDirectory(prefix="attach-", dir=folder) as temp:
         config_dir = Path(temp)
         # Native server owns providers/MCP, so the client needs no copy of
         # the generated provider config or gateway/API-key environment.
@@ -133,6 +134,11 @@ def attach():
             canary.bind(path)
             canary.listen(1)
             env["HARNESS_IPC_CANARY"] = path
+            if probes:
+                import json
+                from .credentials import FILES, key_path
+                env["HARNESS_PRIVATE_FILE_PROBES"] = json.dumps([
+                    *probes, *(str(key_path(n)) for n in FILES if key_path(n).exists())])
             command = sandbox_command(cfg, selection, config_dir, canary_path=path,
                                       attach_socket=session["private"])
 

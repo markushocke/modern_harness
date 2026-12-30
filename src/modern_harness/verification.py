@@ -193,7 +193,7 @@ def save_report(report, directory):
 def verify(cfg, config_path, selection, spec):
     """Host orchestrator. Never run the build/test command directly on the host."""
     from .worker_agent import managed_cache
-    from .worker_services import state_dir
+    from .project_runtime import state_dir
     from .code_graph import snapshot
     from .offline import call
 

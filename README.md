@@ -111,3 +111,13 @@ Explicit deployment reports local service actions and replaces changed, Harness-
 ## Status
 
 In development; not production-ready. Deep-research and visual feedback contracts/benchmarks are implemented; real host/model/sandbox/browser acceptance and measured quality improvements remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md) and [coding benchmarks](docs/intelligence-hardening.md). Single-tenant: use a trusted private network with firewall restrictions; do not expose the stack publicly.
+
+
+## Isolated projects
+
+The project CLI enrollment, scoped Knowledge/Gateway, generation reset/delete,
+local lifecycle and event export are available in the first project-aware
+implementation. It requires an independent project administrator key and
+updated Knowledge/Gateway deployments. See [project operations](docs/project-operations.md)
+for CLI, migration safeguards, browser/Strata diagnostics and remaining
+target-host acceptance. Legacy data is not automatically imported or deleted.

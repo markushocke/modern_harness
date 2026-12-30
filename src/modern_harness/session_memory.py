@@ -54,7 +54,7 @@ class SessionMemoryConfig(BaseModel):
 
 
 def scope_root(selection):
-    from .worker_services import state_dir
+    from .project_runtime import state_dir
     key = hashlib.sha256(selection.encode().encode()).hexdigest()
     return state_dir() / "session-memory" / key
 
@@ -65,7 +65,7 @@ def digest(path):
 
 
 def validate(spec, selection, cache):
-    from .worker_services import state_dir
+    from .project_runtime import state_dir
     exe, models = Path(spec.executable).expanduser(), Path(spec.model_cache).expanduser()
     for path in (exe, models):
         if not path.is_absolute() or path.resolve(strict=True) != path:
@@ -369,7 +369,7 @@ def benchmark(cfg, config_path, selection, cases_path):
     import tempfile
     import subprocess
     from .worker_agent import sandbox_command, runtime_env, validate_launch, managed_cache
-    from .worker_services import state_dir
+    from .project_runtime import state_dir
     from .verification import save_report
     source = Path(cases_path)
     if source.stat().st_size > 64_000 or cfg.intelligence.session_memory is None:

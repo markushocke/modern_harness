@@ -14,7 +14,7 @@ from .deployment_runtime import Controller, private_dir
 from .worker_config import load_legacy_config
 
 
-KEYS = {"api": "HARNESS_API_KEY", "inference": "INFERENCE_API_KEY", "gateway": "HARNESS_GATEWAY_ADMIN_KEY",
+KEYS = {"api": "HARNESS_API_KEY", "inference": "INFERENCE_API_KEY", "gateway": "HARNESS_GATEWAY_ADMIN_KEY", "project": "HARNESS_PROJECT_ADMIN_KEY",
         "research": "HARNESS_RESEARCH_KEY", "review": "HARNESS_REVIEW_KEY", "grafana": "GRAFANA_PASSWORD",
         "qdrant": "QDRANT_API_KEY"}
 

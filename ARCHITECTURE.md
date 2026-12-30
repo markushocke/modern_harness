@@ -108,10 +108,12 @@ No agent or ordinary daily service startup downloads packages or models.
 
 ## Planned first-class projects
 
-The [project isolation target design](docs/project-isolation.md) defines a
-future stable project identity, scoped storage and tools, concurrent
-project-owned OpenCode/nono instances, event correlation and portable exports.
-It does not describe the current authorization boundary: the existing
-checkout-scoped, single-tenant design above remains in effect until migration
-and target-host acceptance. Native scheduling stays with the backend; see
-[Strata serving concurrency](docs/strata-concurrency.md) for the diagnostic.
+The [project isolation target design](docs/project-isolation.md) now has a
+first implementation: owner registry, UUID and generation fencing, a
+separate service credential, Qdrant/SQLite namespace per generation,
+scoped worker HOME/XDG/cache and LAN lifecycle, bounded event export and
+offline capture/inference diagnostics. Legacy operator APIs remain separate.
+See [project operations](docs/project-operations.md) for actual behavior and
+limitations, including unresolved target-host qualification, legacy cleanup
+and full event coverage. Native scheduling stays with the backend; see
+[Strata serving concurrency](docs/strata-concurrency.md).

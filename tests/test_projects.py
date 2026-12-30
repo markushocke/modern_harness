@@ -1,0 +1,251 @@
+import importlib
+import json
+from uuid import uuid4
+import zipfile
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from qdrant_client import QdrantClient
+
+from modern_harness.project_registry import Registry
+from modern_harness.project_namespace import ProjectGrant, ProjectGeneration
+from modern_harness.project_events import EventStore, host_event
+from modern_harness.project_access import issue, reset_generation, ACTIVE
+
+
+def auth(token):
+    return {"Authorization": "Bearer " + token}
+
+
+def grant(rid=None, **changes):
+    return ProjectGrant(project_id=uuid4(), generation=1, session_id=uuid4(),
+                        repositories=(rid or uuid4(),), **changes)
+
+
+def test_registry_plain_directories_identity_overlap_and_lease(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    registry = Registry(tmp_path / "registry")
+    first = registry.create("a", a, port=4097)
+    assert first.selection().plain and first.selection().cwd == a
+    assert not (a / ".git").exists()
+    assert registry.get(cwd=a).project_id == first.project_id
+    with pytest.raises(ValueError, match="overlap"):
+        registry.create("overlap", a)
+    with pytest.raises(ValueError, match="port"):
+        registry.create("b", b, port=4097)
+    second = registry.create("b", b, port=4098)
+    with registry.lease(first), registry.lease(second):
+        assert registry.busy(first) and registry.busy(second)
+        with pytest.raises(ValueError, match="active"):
+            with registry.lease(first):
+                pytest.fail("overlapping operation")
+    reset = registry.update(first, generation=2)
+    assert reset.project_id == first.project_id
+    registry.remove(reset)
+    assert registry.create("a", a).project_id != first.project_id
+
+
+def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
+    from modern_harness.knowledge import Knowledge
+    from modern_harness import knowledge as knowledge_module
+    from modern_harness import project_access
+    legacy, administrator = "legacy-key-not-production", "project-admin-not-production"
+    monkeypatch.setenv("HARNESS_API_KEY", legacy)
+    monkeypatch.setenv("HARNESS_PROJECT_ADMIN_KEY", administrator)
+    monkeypatch.setenv("MEMORY_DB", str(tmp_path / "memory.db"))
+    monkeypatch.setenv("EMBED_DIM", "3")
+    db = QdrantClient(":memory:")
+    def embed(texts, query=False):
+        return [{"index": i, "embedding": [1., 0., 0.],
+                 "sparse": {"indices": [1], "values": [1.]}} for i in range(len(texts))]
+    def knowledge():
+        return Knowledge(db=db, embedder=embed)
+    monkeypatch.setattr(knowledge_module, "Knowledge", knowledge)
+    monkeypatch.setattr(db, "close", lambda: None)
+    service = importlib.reload(importlib.import_module("modern_harness.service"))
+    # Even identical repo/source IDs in different projects must not alias.
+    a = grant(public_research=True)
+    b = grant(a.repositories[0])
+    def register(client, g):
+        r = client.post("/internal/projects/session", headers=auth(administrator), json=g.model_dump(mode="json"))
+        assert r.status_code == 200, r.text
+        return r.json()["api_key"]
+    def put(client, token, g, text):
+        return client.put("/knowledge/source", headers=auth(token), json={
+            "source": "fixture.cpp", "metadata": {"repository_id": str(g.repositories[0]),
+                "repository_name": "fixture", "repository_root": "/fixture", "relative_path": "fixture.cpp",
+                "digest": "a"*64},
+            "fragments": [{"source": "fixture.cpp", "text": text}]})
+    with TestClient(service.app) as client:
+        assert client.post("/internal/projects/session", headers=auth(legacy), json=a.model_dump(mode="json")).status_code == 403
+        ta, tb = register(client, a), register(client, b)
+        assert client.get("/internal/projects/scope", headers=auth(ta)).json()["project_id"] == str(a.project_id)
+        assert put(client, ta, a, "alpha").status_code == 200
+        assert put(client, tb, b, "beta").status_code == 200
+        for token, expected in ((ta, "alpha"), (tb, "beta")):
+            result = client.post("/knowledge/search", headers=auth(token), json={"query":"fixture"}).json()
+            assert [r["text"] for r in result] == [expected]
+            assert client.post("/knowledge/search", headers=auth(token), json={"query":"x", "repository_id":str(uuid4())}).status_code == 403
+            assert client.post("/mcp", headers=auth(token), json={}).status_code == 403
+        assert client.post("/knowledge/search", headers=auth(legacy), json={"query":"fixture"}).json() == []
+        rid = str(a.repositories[0])
+        assert client.post("/memory", headers=auth(ta), json={"scope":rid,"note":"alpha-note"}).status_code == 200
+        assert client.get("/memory/search", headers=auth(tb)).json()["total"] == 0
+        assert client.get("/memory/search", headers=auth(legacy)).json()["total"] == 0
+        # Simulate an in-flight writer: reset fences immediately, refuses deletion.
+        ACTIVE[a.namespace] = 1
+        try:
+            assert client.post("/internal/projects/reset", headers=auth(administrator), json=a.model_dump(exclude={"session_id","repositories","public_research"},mode="json")).status_code == 409
+            assert client.get("/knowledge/info", headers=auth(ta)).status_code == 401
+        finally:
+            del ACTIVE[a.namespace]
+        payload = {"project_id":str(a.project_id),"generation":1}
+        assert client.post("/internal/projects/reset", headers=auth(administrator), json=payload).json()["generation"] == 2
+        assert client.post("/internal/projects/reset", headers=auth(administrator), json=payload).json()["generation"] == 2
+        a2 = a.model_copy(update={"generation":2,"session_id":uuid4()})
+        ta2 = register(client,a2)
+        assert client.get("/memory/search",headers=auth(ta2)).json()["total"] == 0
+        assert client.post("/knowledge/search",headers=auth(ta2),json={"query":"fixture"}).json() == []
+        assert client.post("/knowledge/search",headers=auth(tb),json={"query":"fixture"}).json()[0]["text"] == "beta"
+        assert not (tmp_path/"projects-v1"/a.namespace).exists()
+        assert client.post("/internal/projects/session",headers=auth(administrator),json=a.model_dump(mode="json")).status_code == 409
+
+
+def test_gateway_uses_only_project_token_and_revocation(monkeypatch):
+    from modern_harness.intelligence_gateway import create_app, SESSION_PATH
+    legacy, admin = "legacy-key-not-production", "gateway-admin-not-production"
+    g = grant()
+    token = "mh-project-" + "A"*43
+    valid = True
+    seen = []
+    async def knowledge(req):
+        assert req.headers["authorization"] == "Bearer " + token
+        if req.url.path == "/internal/projects/scope":
+            return httpx.Response(200,json=g.model_dump(mode="json")) if valid else httpx.Response(401)
+        body = json.loads(req.content)
+        seen.append(body)
+        return httpx.Response(200,json={"groups":[{"repository_id":str(g.repositories[0]),"results":[]}]})
+    async def model(req):
+        assert req.headers["authorization"] == "Bearer " + legacy
+        class Wire(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                yield b'{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}'
+        return httpx.Response(200,headers={"content-type":"application/json"},stream=Wire())
+    with TestClient(create_app(key=legacy,admin_key=admin,models="coding",
+                              knowledge_transport=httpx.MockTransport(knowledge),
+                              upstream_transport=httpx.MockTransport(model))) as client:
+        scope={"repositories":[str(g.repositories[0])],"model":"coding","context":65536,"output":8192}
+        r=client.post(SESSION_PATH,headers={**auth(admin),"X-Harness-Project-Session":token},json=scope)
+        assert r.status_code==200 and r.json()["project_generation"]==g.namespace
+        model_key = r.json()["api_key"]
+        body={"model":"coding","messages":[{"role":"user","content":"giraffe anatomy"}]}
+        assert client.post("/v1/chat/completions",headers=auth(model_key),json=body).status_code==200
+        assert seen[0]["repository_ids"]==scope["repositories"]
+        trace=client.get(SESSION_PATH+"/events",headers=auth(model_key)).json()
+        assert {e["stage"] for e in trace["events"]} >= {"request","context","headers","response"}
+        assert all(e["session_id"]==str(g.session_id) for e in trace["events"])
+        valid=False
+        assert client.post("/v1/chat/completions",headers=auth(model_key),json=body).status_code==401
+        assert client.get(SESSION_PATH+"/events",headers=auth(model_key)).status_code==403
+
+
+def test_export_scoped_and_no_overwrite(tmp_path):
+    g=grant()
+    store=EventStore(tmp_path/"events.db",g)
+    store.add(host_event(g.session_id,"launch","started"))
+    store.add(host_event(uuid4(),"launch","failed"))
+    output=tmp_path/"trace.zip"
+    meta=store.bundle(output, session=str(g.session_id))
+    assert meta["events"]==1
+    with zipfile.ZipFile(output) as archive:
+        rows=[json.loads(line) for line in archive.read("events.jsonl").splitlines()]
+        assert rows[0]["project_id"]==str(g.project_id)
+        assert rows[0]["session_id"]==str(g.session_id)
+    with pytest.raises(FileExistsError):
+        store.bundle(output)
+
+
+def test_relevance_and_estimated_context_budget():
+    from modern_harness.context_policy import relevant_fragment, estimated_tokens
+    from modern_harness.gateway_context import Scope, query_and_budget, encode
+    assert not relevant_fragment("giraffe anatomy", "}\n", "giraffe.cpp")
+    assert not relevant_fragment("giraffe anatomy", "class CancellationToken {};")
+    assert relevant_fragment("giraffe anatomy", "Giraffe skeletal anatomy.")
+    assert relevant_fragment("Find `A::b`", "void A::b() {}")
+    assert estimated_tokens(b'{"text":"ordinary words"}') < len(b'{"text":"ordinary words"}')
+    body={"model":"coding","messages":[{"role":"user","content":"giraffe anatomy " * 1200}]}
+    raw=encode(body)
+    base=Scope(repositories=[uuid4()],model="coding",context=16384,output=1024)
+    assert query_and_budget(body,raw,base)[2]=="budget"
+    assert query_and_budget(body,raw,base.model_copy(update={"estimated_context":True}))[2]=="eligible"
+
+
+def test_project_launch_scoped_environment(monkeypatch, tmp_path):
+    import os
+    from contextlib import contextmanager
+    from modern_harness import project_cli, worker_agent, project_runtime
+    from modern_harness.worker_config import WorkerConfig
+    cfg=WorkerConfig.model_validate({"server":{"gateway":"http://example.test:4000/v1",
+        "knowledge":"http://example.test:8001","intelligence":True},"agent":{}})
+    monkeypatch.setattr(project_cli,"load_config",lambda *a,**k:(cfg,tmp_path/"config"))
+    monkeypatch.setattr(worker_agent,"validate_launch",lambda *a,**k:None)
+    monkeypatch.setenv("HARNESS_API_KEY","legacy-test-not-production")
+    monkeypatch.setenv("HARNESS_GATEWAY_ADMIN_KEY","admin-test-not-production")
+    captured=[]
+    @contextmanager
+    def scoped(config,grant):
+        captured.append(grant)
+        yield "mh-project-"+"x"*43
+    monkeypatch.setattr(project_cli,"knowledge_session",scoped)
+    def launch(config,path,selection,**kw):
+        assert selection.plain
+        assert os.environ["HARNESS_API_KEY"].startswith("mh-project-")
+        assert project_runtime.root() == registry.generation_dir(p)
+        assert registry.busy(p)
+        return 0
+    monkeypatch.setattr(worker_agent,"launch",launch)
+    root=tmp_path/"source"
+    root.mkdir()
+    registry=Registry(tmp_path/"registry")
+    p=registry.create("fixture",root)
+    assert project_cli.start(registry,p)==0
+    assert registry.get("fixture").state=="stopped"
+    assert os.environ["HARNESS_API_KEY"]=="legacy-test-not-production"
+    assert captured[0].project_id==p.project_id
+    rows,_=project_cli.events(registry,p).snapshot()
+    assert [r["stage"] for r in rows] == ["launch","automatic_idle_learning","launch"]
+
+
+def test_parallel_http_diagnostic_submits_concurrently():
+    import asyncio
+    from modern_harness.inference_diagnostics import check_queue
+    active=peak=0
+    async def handler(request):
+        nonlocal active,peak
+        assert request.headers["authorization"]=="Bearer test"
+        active+=1
+        peak=max(peak,active)
+        await asyncio.sleep(.01)
+        active-=1
+        return httpx.Response(200,headers={"content-type":"text/event-stream"},
+                              content=b'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+    result=asyncio.run(check_queue("http://example.test","coding","test",transport=httpx.MockTransport(handler)))
+    assert peak==4 and result["complete"] and len(result["parallel"])==4
+    assert not result["queue_wait_verified"] and not result["batching_verified"]
+
+
+def test_context_diagnostic_requires_ordered_nonce_recall():
+    import asyncio,re
+    from modern_harness.inference_diagnostics import check_context
+    async def handler(request):
+        body=json.loads(request.content)
+        markers=re.findall(r"(?:START|MIDDLE|END)=([a-f0-9]{16})",body["messages"][0]["content"])
+        return httpx.Response(200,json={"usage":{"prompt_tokens":1400},"choices":[
+            {"message":{"content":" ".join(markers)}}]})
+    result=asyncio.run(check_context("http://example.test","coding","test",input_bytes=4096,
+                                     transport=httpx.MockTransport(handler)))
+    assert result["recall_verified"] and result["prompt_tokens_reported"]==1400
+    assert not result["kv_isolation_verified"]

@@ -140,6 +140,7 @@ def render(topology, host, folder, source=None, *, bindings=None):
                 svc["healthcheck"] = _health(d.health, d.port)
             elif n == "knowledge":
                 env = {"HARNESS_API_KEY": key("HARNESS_API_KEY"),
+                       "HARNESS_PROJECT_ADMIN_KEY": key("HARNESS_PROJECT_ADMIN_KEY", needed=False),
                        "HARNESS_REVIEW_KEY": key("HARNESS_REVIEW_KEY", needed=False),
                        "QDRANT_URL": topology.url("qdrant", n), "EMBED_URL": topology.url("embedding", n) + "/v1",
                        "EMBED_MODEL": topology.embedding.model, "EMBED_DIM": str(topology.embedding.dimension)}

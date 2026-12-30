@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .contracts import PUBLIC_RESEARCH_ID
 from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS
-from .context_policy import validate_groups, interleave, ranked_lessons
+from .context_policy import validate_groups, interleave, ranked_lessons, relevant_fragment, estimated_tokens
 
 # Provider routing overrides and unknown top-level extensions are not a
 # generic reverse proxy API. Known local inference options pass unchanged;
@@ -76,6 +76,7 @@ class Scope(BaseModel):
     research_topics: tuple[ResearchTrigger, ...] = Field(default=(), max_length=8)
     live_research: bool = False
     artifact_review: bool = False
+    estimated_context: bool = False
 
     @model_validator(mode="after")
     def check_scope(self):
@@ -162,7 +163,13 @@ def query_and_budget(body, raw, scope):
             output = max(output, value)
     # Conservative byte envelope including messages/tools. Not a tokenizer
     # or a guarantee of the backend's chat-template / token accounting.
-    budget = min(MAX_CONTEXT_BYTES, scope.context - output - 1024 - len(raw))
+    if scope.estimated_context:
+        # Distinguish the raw body byte cap from an estimated model context.
+        # Extra reserve accounts for template overhead and estimator error.
+        consumed = estimated_tokens(encode(body))
+        budget = min(MAX_CONTEXT_BYTES, scope.context - output - max(1024, scope.context//16) - consumed)
+    else:
+        budget = min(MAX_CONTEXT_BYTES, scope.context - output - 1024 - len(raw))
     if budget < 512:
         return None, 0, "budget", None
     return text.strip()[:MAX_QUERY_CHARS], budget, "eligible" if last_role == "user" else "continuation", pos
@@ -231,7 +238,9 @@ async def retrieve(http, scope, query):
         response.raise_for_status()
         groups = validate_groups(response.json(), requested, 3)
         return [[hit for row in rows
-                 if (hit := _hit(row, rid, rid == PUBLIC_RESEARCH_ID)) is not None]
+                 if (hit := _hit(row, rid, rid == PUBLIC_RESEARCH_ID)) is not None
+                    and (not scope.estimated_context or relevant_fragment(query, hit["text"],
+                         "" if rid == PUBLIC_RESEARCH_ID else hit["source"]))]
                 for rid, rows in zip(requested, groups, strict=True)]
 
 
@@ -326,6 +335,9 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None,
             on_local_failure()
     if scope.live_research and live_discover is not None:
         live = await live_discover(query, candidates, turn)
+        if scope.estimated_context:
+            live = [item for item in live if item.get("kind") != "live_public_reference"
+                    or relevant_fragment(query, item.get("text", ""))]
         # Reserve a lane for fresh web evidence without replacing primary code
         # or approved lessons. Only selected evidence is injected/cached.
         candidates = [*candidates[:1], *live, *candidates[1:]]

@@ -31,7 +31,7 @@ def checked_tools(spec, selection, cache=None):
 def ensure_graph(cfg, config_path, selection, spec):
     from .worker_agent import managed_cache
     from .offline import call
-    from .worker_services import state_dir
+    from .project_runtime import state_dir
 
     cache = managed_cache()
     tools = checked_tools(spec, selection, cache)

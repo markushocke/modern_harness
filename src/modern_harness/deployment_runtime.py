@@ -84,6 +84,10 @@ class Controller:
                     env[name] = value
             if env.get("HARNESS_GATEWAY_ADMIN_KEY") and env.get("HARNESS_GATEWAY_ADMIN_KEY") == env.get("HARNESS_API_KEY"):
                 raise ValueError("Gateway administrator key must be independent")
+            if env.get("HARNESS_PROJECT_ADMIN_KEY") and (
+                    len(env["HARNESS_PROJECT_ADMIN_KEY"]) < 16 or env["HARNESS_PROJECT_ADMIN_KEY"] in
+                    (env.get("HARNESS_API_KEY"), env.get("HARNESS_GATEWAY_ADMIN_KEY"), env.get("HARNESS_REVIEW_KEY"))):
+                raise ValueError("Project administrator key must be independent")
             if env.get("HARNESS_RESEARCH_KEY") and env["HARNESS_RESEARCH_KEY"] == os.environ.get("HARNESS_API_KEY"):
                 raise ValueError("Research key must be independent")
         return env

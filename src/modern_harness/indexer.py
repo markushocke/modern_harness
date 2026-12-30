@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 from .contracts import Fragment
 
-SUFFIXES = {".md", ".txt", ".rst", ".cpp", ".cc", ".cxx", ".hpp", ".h", ".c", ".py", ".cmake", ".json", ".yaml", ".yml", ".pdf"}
+SUFFIXES = {".md", ".txt", ".rst", ".cpp", ".cc", ".cxx", ".hpp", ".h", ".c", ".py", ".cmake", ".json", ".yaml", ".yml", ".pdf", ".html", ".htm", ".js", ".mjs", ".ts", ".css"}
 CODE = {".cpp", ".cc", ".cxx", ".hpp", ".h", ".c", ".py"}
 BOUNDARIES = {"function_definition", "class_definition", "class_specifier", "struct_specifier", "namespace_definition", "template_declaration", "decorated_definition", "enum_specifier"}
 

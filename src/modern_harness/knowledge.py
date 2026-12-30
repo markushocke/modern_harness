@@ -30,7 +30,8 @@ class Knowledge:
         self.dimension = int(os.getenv("EMBED_DIM", "1024"))
         self.model = os.getenv("EMBED_MODEL", "intfloat/multilingual-e5-large")
         fingerprint = hashlib.sha256(f"{self.model}:{self.dimension}".encode()).hexdigest()[:12]
-        self.collection = "knowledge_v2_" + fingerprint
+        from .project_namespace import collection_name
+        self.collection = collection_name(fingerprint)
         self.embedder = embedder or self._embed
         self.journal = SourceJournal(journal_path, ephemeral=(db is not None and journal_path is None
                                                                   and not os.getenv("MEMORY_DB")))

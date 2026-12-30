@@ -89,6 +89,10 @@ def doctor(cfg):
 
 
 def run(args):
+    from .project_cli import legacy_adapter
+    handled, result = legacy_adapter(args)
+    if handled:
+        return result
     if args.cmd == "worker":
         if args.worker_cmd == "set-key":
             save_key("INFERENCE_API_KEY" if args.inference else "HARNESS_RESEARCH_KEY" if args.research else "HARNESS_GATEWAY_ADMIN_KEY" if args.gateway else "HARNESS_API_KEY")
@@ -129,6 +133,8 @@ def run(args):
         raise ValueError("Configure [agent.lan] in harness.toml before enabling --lan")
     load_key("HARNESS_API_KEY")
     selection = resolve(cfg, args.project, args.workspace, args.repository)
+    from .project_cli import refuse_legacy_overlap
+    refuse_legacy_overlap(selection)
     from .intelligence_setup import prepare_navigation_project
     prepare_navigation_project(cfg.intelligence.semantic_navigation, selection)
     from .lifecycle_config import selected_live_policy

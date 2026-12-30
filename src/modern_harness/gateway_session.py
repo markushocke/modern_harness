@@ -45,13 +45,22 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                   model=cfg.server.model, context=cfg.agent.context, output=cfg.agent.output,
                   lessons=cfg.intelligence.learning, public_research=cfg.intelligence.public_research,
                   research_topics=topics, live_research=live is not None,
+                  estimated_context=os.environ["HARNESS_API_KEY"].startswith("mh-project-"),
                   artifact_review=bool(checkpoint_id and not live_probe and selected_visual_capture(lifecycle, selection)))
     url = cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session"
     with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, transport=transport) as http:
         try:
-            response = http.post(url, headers={"Authorization": "Bearer " + admin}, json=scope.model_dump(mode="json"))
+            headers = {"Authorization": "Bearer " + admin}
+            if os.environ["HARNESS_API_KEY"].startswith("mh-project-"):
+                headers["X-Harness-Project-Session"] = os.environ["HARNESS_API_KEY"]
+            response = http.post(url, headers=headers, json=scope.model_dump(mode="json"))
             response.raise_for_status()
-            token = response.json()["api_key"]
+            payload = response.json()
+            if "X-Harness-Project-Session" in headers:
+                expected = os.environ.get("HARNESS_PROJECT_GENERATION")
+                if not expected or payload.get("project_generation") != expected:
+                    raise ValueError("Gateway did not acknowledge project scope")
+            token = payload["api_key"]
             if not isinstance(token, str) or re.fullmatch(r"mh-session-[a-zA-Z0-9_-]{43}", token) is None:
                 raise ValueError("Invalid scoped credential")
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
@@ -87,6 +96,12 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                     retention["retention_failures"] = 1
                     print("Warning: live public documents could not be collected.", file=sys.stderr)
         finally:
+            if "X-Harness-Project-Session" in headers:
+                from .project_runtime import collect_gateway_events
+                try:
+                    collect_gateway_events(http, url, token)
+                except Exception:
+                    print("Warning: project event export incomplete.", file=sys.stderr)
             if audit_callback is not None:
                 try:
                     from .outcomes import GatewayAudit

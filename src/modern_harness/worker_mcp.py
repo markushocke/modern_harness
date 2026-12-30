@@ -13,7 +13,7 @@ from .knowledge_client import client, request
 from .repository import identity, cache_dir
 from .sync import sync_repository
 from .workspaces import repository_root, single, decode, Selection
-from .context_policy import validate_groups, interleave, ranked_lessons, explicit_symbols
+from .context_policy import validate_groups, interleave, ranked_lessons, explicit_symbols, relevant_fragment
 
 TOOLS = {"index_repository", "search", "find_symbol", "search_notes",
          "save_note", "list_sources", "inspect_source", "statistics",
@@ -95,6 +95,9 @@ class WorkerKnowledge:
         data = self.read("POST", "/knowledge/context-search", json={
             "query": query, "repository_ids": requested, "limit": 3})
         groups = validate_groups(data, requested, 3)
+        if self.key.startswith("mh-project-"):
+            groups = [[row for row in rows if relevant_fragment(query, row.get("text", ""), row.get("relative_path", "") if i < len(ids) else "")]
+                      for i, rows in enumerate(groups)]
         code = [{"repository": c.name, "repository_id": rid, "results": rows}
                 for c, rid, rows in zip(checkouts, ids, groups[:len(ids)], strict=True)]
         return code, groups[-1] if public else []

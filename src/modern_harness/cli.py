@@ -33,6 +33,10 @@ def main():
     knowledge_cli.configure(sub.add_parser("knowledge", help="Inspect persistent knowledge"))
     bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
     worker_cli.configure(sub)
+    from . import project_cli
+    project_cli.configure(sub)
+    from . import inference_diagnostics
+    inference_diagnostics.configure(sub)
     from . import research_cli
     research_cli.configure(sub.add_parser("research", help="Operator-only public research"))
     intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
@@ -65,6 +69,7 @@ def main():
     intelligence.add_argument("--snapshot", help="Snapshot JSON captured before indexing")
     intelligence.add_argument("--verification-spec", help="Operator JSON build/test argv with a fresh JUnit path")
     sub.add_parser("_verify", help=argparse.SUPPRESS).add_argument("spec")
+    sub.add_parser("_project_capture", help=argparse.SUPPRESS).add_argument("spec")
     sub.add_parser("_graph_build", help=argparse.SUPPRESS).add_argument("spec")
     sub.add_parser("_code_graph", help=argparse.SUPPRESS)
     sub.add_parser("_semantic_navigation", help=argparse.SUPPRESS).add_argument("session")
@@ -78,6 +83,23 @@ def main():
             raise SystemExit(deployment_cli.run(args) or 0)
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
+    if args.cmd == "inference":
+        try:
+            raise SystemExit(inference_diagnostics.diagnostics(args))
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
+    if args.cmd == "project":
+        try:
+            result = project_cli.run(args)
+            if type(result) is int:
+                raise SystemExit(result)
+            if result is not None:
+                print(json.dumps(result, indent=2))
+        except KeyboardInterrupt:
+            raise SystemExit(130)
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
+        return
     if args.cmd == "research":
         research_cli.run(args)
         return
@@ -209,6 +231,9 @@ def main():
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
         return
+    if args.cmd == "_project_capture":
+        from .project_browser import capture_inside
+        return capture_inside(args.spec)
     if args.cmd == "_graph_build":
         from .graph_build import run_inside
         return run_inside(args.spec)

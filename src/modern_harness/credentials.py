@@ -9,7 +9,7 @@ import warnings
 from .worker_config import default_config, load_config, server_urls
 
 FILES = {"HARNESS_API_KEY": "api.key", "INFERENCE_API_KEY": "inference.key", "HARNESS_RESEARCH_KEY": "research.key",
-         "HARNESS_GATEWAY_ADMIN_KEY": "gateway-admin.key", "HARNESS_REVIEW_KEY": "review.key",
+         "HARNESS_GATEWAY_ADMIN_KEY": "gateway-admin.key", "HARNESS_PROJECT_ADMIN_KEY": "project-admin.key", "HARNESS_REVIEW_KEY": "review.key",
          "GRAFANA_PASSWORD": "grafana.key", "QDRANT_API_KEY": "qdrant.key"}
 
 

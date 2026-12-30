@@ -352,3 +352,37 @@ Retain Strata/native scheduling; no additional Harness inference queue absent
 measured need. Native documented queue behavior has been reviewed, but actual
 installed host and end-to-end scheduling are not yet qualified. No special
 benchmark project mode or automatic destructive migration.
+
+
+### First implementation progress
+
+- P1: implemented project enrollment, identity, generation, per-project lease,
+  CLI and registered-root compatibility adapter. Project configuration is
+  inherited from canonical topology; full project-specific capability editing
+  and read-only knowledge import are pending.
+- P2: implemented independently authenticated project namespaces, scoped
+  gateway/research reads, generation-fenced reset/delete and inventory plan.
+  Legacy physical erasure, coordinated backup/restore and host acceptance
+  remain pending.
+- P3: implemented generation-specific HOME/XDG/cache/Funes, LAN record,
+  explicit port reservation/attach/pair and owner stop/recover. No implicit
+  exclusive backend restart. Target nono/OpenCode isolation and concurrent
+  Android sessions need qualification; idle-confirmed exit learning deferred.
+- P4: implemented owner event store, lifecycle/gateway spans and ZIP/JSONL
+  export. Continuous remote delivery, detailed component instrumenting
+  and project Explorer integration remain pending.
+- P5: initial automatic relevance/abstention and bounded context estimator
+  implemented for projects; calibrated semantic ranking/tokenizer and
+  real quality acceptance remain pending.
+- P6: implemented deterministic offline timeline command and digest/WebGL
+  diagnostics; browser sandbox qualification and scene-specific functional
+  tests remain pending.
+- P7: direct Strata queue-check command and local concurrent request,
+  isolation, fencing, CLI, export and capture protocol tests. Actual
+  NAS/worker/mobile and native queue/slot telemetry acceptance remains open.
+- P8: read-only configured capacity inspection and explicit synthetic
+  nonce-recall workload command; no verified expanded native context,
+  alternate backend, KV isolation or resource qualification.
+
+See [project operations](docs/project-operations.md). No phase is declared
+fully accepted from mocked/unit tests alone.

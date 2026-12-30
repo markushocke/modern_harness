@@ -10,7 +10,7 @@ from urllib.parse import unquote, urlsplit
 from .visual_capture import relative_path
 
 
-def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=1024, height=768):
+def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=1024, height=768, *, deterministic=False):
     from playwright.sync_api import sync_playwright
     relative_path(entry)
     root = Path.cwd().resolve()
@@ -20,8 +20,8 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
     if (not page_path.is_relative_to(root) or not page_path.is_file()
             or page_path.suffix.lower() not in (".html", ".htm")
             or not target.is_dir() or not executable.is_absolute() or not executable.is_file()
-            or not 1 <= len(times_ms) <= 3 or list(times_ms) != sorted(set(times_ms))
-            or any(t < 0 or t > 10000 for t in times_ms)
+            or not 1 <= len(times_ms) <= 16 or list(times_ms) != sorted(set(times_ms))
+            or any(t < 0 or t > 60000 for t in times_ms)
             or not 320 <= width <= 1600 or not 240 <= height <= 1200):
         raise ValueError("Invalid local HTML capture arguments")
     failures = []
@@ -48,13 +48,24 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
                 socket.close()
             context.route_web_socket("**/*", websocket)
             page = context.new_page()
+            if deterministic:
+                from datetime import datetime, timedelta, timezone
+                fixed = datetime(2026, 1, 1, tzinfo=timezone.utc)
+                page.clock.install(time=fixed)
+                page.clock.pause_at(fixed + timedelta(seconds=1))
             page.on("pageerror", lambda _: failures.append("Page script exception"))
             page.on("requestfailed", lambda _: failures.append("Resource load failed"))
             page.on("console", lambda m: failures.append("Console error") if m.type == "error" else None)
             page.goto(page_path.as_uri(), wait_until="load", timeout=30_000)
+            if deterministic:
+                page.clock.run_for(16)  # let the initial requestAnimationFrame paint
             previous = 0
             for index, timestamp in enumerate(times_ms, 1):
-                page.wait_for_timeout(timestamp - previous)
+                if deterministic:
+                    if timestamp > previous:
+                        page.clock.run_for(timestamp - previous)
+                else:
+                    page.wait_for_timeout(timestamp - previous)
                 previous = timestamp
                 if failures or page.url != page_path.as_uri():
                     raise ValueError("HTML capture failed: script/resource/navigation error")
@@ -63,6 +74,18 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
                 page.screenshot(path=str(target / f"view-{index}.png"), timeout=15_000)
             if failures:
                 raise ValueError("HTML capture reported errors")
+            if deterministic:
+                import hashlib, json
+                captures = [{"time_ms": t, "file": f"view-{i}.png",
+                             "sha256": hashlib.sha256((target / f"view-{i}.png").read_bytes()).hexdigest()}
+                            for i, t in enumerate(times_ms, 1)]
+                (target / "capture.json").write_text(json.dumps({
+                    "schema": 1, "clock": "playwright_virtual_time", "captures": captures,
+                    "webgl_available": page.evaluate("""() => {
+                        const canvas = document.createElement('canvas');
+                        return !!(canvas.getContext('webgl2') || canvas.getContext('webgl'));
+                    }"""), "functional_animation_verified": False
+                }, indent=2))
         finally:
             browser.close()
 
@@ -73,10 +96,11 @@ def main():
     parser.add_argument("output")
     parser.add_argument("--browser-executable", required=True)
     parser.add_argument("--times-ms", type=int, nargs="+", default=[0, 1000, 2000])
+    parser.add_argument("--deterministic", action="store_true", help="Fixed virtual-clock captures and local digest manifest")
     parser.add_argument("--width", type=int, default=1024)
     parser.add_argument("--height", type=int, default=768)
     args = parser.parse_args()
-    render(args.entry, args.output, args.browser_executable, args.times_ms, args.width, args.height)
+    render(args.entry, args.output, args.browser_executable, args.times_ms, args.width, args.height, deterministic=args.deterministic)
 
 
 if __name__ == "__main__":
