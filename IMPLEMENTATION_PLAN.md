@@ -323,3 +323,32 @@ See [managed Intelligence tools](docs/managed-intelligence-tools.md).
   additionally starts the actual vendor image and checks local readiness and
   effective JSON settings. Real public search and target firewall acceptance
   remain operator target-host gates.
+
+
+## P — First-class project isolation, quality and trace exports (planned)
+
+- [ ] P1: canonical project identity/generation/resource grants and project
+  CLI; existing workspace entry points become compatibility adapters.
+- [ ] P2: project-scoped storage/authentication for all tools and research,
+  cold legacy migration with verified backup, reset/delete with revocation,
+  generation fencing and confirmed cleanup.
+- [ ] P3: isolated OpenCode/nono/Funes/browser/cache state, per-project locks,
+  parallel owned LAN servers and explicit project attach/pair; separate
+  exclusive backend maintenance from normal concurrent project work.
+- [ ] P4: durable correlated events and portable project/session export,
+  privacy-safe diagnostics, existing Explorer and monitoring integration.
+- [ ] P5: relevance/abstention, token-aware context accounting, research
+  evidence quality and explicit incomplete-result handling.
+- [ ] P6: offline browser qualification, deterministic full-duration visual
+  captures, runtime/WebGL and independent functional checks.
+- [ ] P7: real migration/reset, concurrent projects with native Strata
+  scheduling, LAN/Android, evidence export and end-to-end quality acceptance.
+- [ ] P8: optional long-context backend and KV isolation qualification,
+  independent of the project infrastructure change.
+
+See [project-scoped target design](docs/project-isolation.md) and
+[Strata serving concurrency](docs/strata-concurrency.md).
+Retain Strata/native scheduling; no additional Harness inference queue absent
+measured need. Native documented queue behavior has been reviewed, but actual
+installed host and end-to-end scheduling are not yet qualified. No special
+benchmark project mode or automatic destructive migration.

@@ -104,3 +104,14 @@ into the existing narrow runtime contracts, commits a private per-host
 receipt, and never modifies the shared TOML. Tool installation generations
 are separate from services, checkout state and session transcripts.
 No agent or ordinary daily service startup downloads packages or models.
+
+
+## Planned first-class projects
+
+The [project isolation target design](docs/project-isolation.md) defines a
+future stable project identity, scoped storage and tools, concurrent
+project-owned OpenCode/nono instances, event correlation and portable exports.
+It does not describe the current authorization boundary: the existing
+checkout-scoped, single-tenant design above remains in effect until migration
+and target-host acceptance. Native scheduling stays with the backend; see
+[Strata serving concurrency](docs/strata-concurrency.md) for the diagnostic.
