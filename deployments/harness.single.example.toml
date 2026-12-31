@@ -26,6 +26,16 @@ intelligence = true
 [agent]
 context = 65536
 output = 8192
+# Owner opt-in to a bounded download-only broker (each project also opts in):
+# package_sources = ["npm", "pypi"]
+# [agent.tools]
+# node = "/usr/bin/nodejs"
+# npm = "/usr/bin/npm"
+# python3 = "/usr/bin/python3"
+# git = "/usr/bin/git"
+# cmake = "/usr/bin/cmake"
+# ninja = "/usr/bin/ninja"
+
 # For a qualified 1M-token profile: context = 1000000, output = 32768.
 # See docs/long-context.md. Keep the default until native capacity is qualified.
 

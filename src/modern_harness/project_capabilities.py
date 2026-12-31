@@ -1,10 +1,10 @@
 """Owner-selected project capabilities narrow the canonical deployment.
 
-No arbitrary executable, endpoint, package installation, sandbox or secret
-override is accepted in the project registry.
+No arbitrary executable, endpoint, installation command, sandbox or secret
+override is accepted. Tools and public package sources narrow owner approval.
 """
 from pathlib import Path
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
 
 class Capabilities(BaseModel):
@@ -23,6 +23,17 @@ class Capabilities(BaseModel):
     notes: bool = True
     lifecycle: bool | None = None
     browser_check: bool = True
+    tools: list[str] | None = None
+    package_sources: list[str] = Field(default_factory=list)
+
+    @field_validator("tools", "package_sources")
+    @classmethod
+    def known_names(cls, values, info):
+        from .project_tools import TOOL_NAMES, PACKAGE_SOURCES
+        allowed = TOOL_NAMES if info.field_name == "tools" else PACKAGE_SOURCES
+        if values is not None and (not set(values) <= allowed or len(values) != len(set(values))):
+            raise ValueError("Unknown or duplicate capability selector")
+        return values
 
     @model_validator(mode="after")
     def dependencies(self):
@@ -101,10 +112,18 @@ def project_config(cfg, project):
         if live and live.deep and live.deep.visual:
             live.deep.visual.review_artifacts = False
         artifact = False
+    selected_tools = set(cfg.agent.tools) if policy.tools is None else set(policy.tools)
+    if not selected_tools <= set(cfg.agent.tools):
+        raise ValueError("Project tools must be a subset of owner-approved [agent.tools]")
+    if not set(policy.package_sources) <= set(cfg.agent.package_sources):
+        raise ValueError("Public package sources must be approved by both deployment and project")
+    cfg.agent.tools = {name: path for name, path in cfg.agent.tools.items() if name in selected_tools}
+    cfg.agent.package_sources = tuple(policy.package_sources)
     summary = {name: bool(getattr(intel,name)) for name in
                ("watch_files","task_context","code_graph","learning","public_research",
                 "session_memory","semantic_navigation")}
     summary.update(lifecycle=life.enabled, live_research=live is not None,
                    deep_research=bool(live and live.deep), visual_research=bool(live and live.deep and live.deep.visual),
-                   artifact_review=artifact, notes=policy.notes, browser_check=policy.browser_check)
+                   artifact_review=artifact, notes=policy.notes, browser_check=policy.browser_check,
+                   tools=sorted(cfg.agent.tools), package_sources=list(cfg.agent.package_sources))
     return cfg, summary

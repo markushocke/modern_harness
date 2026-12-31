@@ -291,9 +291,9 @@ class EventStore:
         return manifest
 
 
-def host_event(session, stage, outcome, *, component="project", trace=None, duration_ms=None, count=None, span_id=None):
+def host_event(session, stage, outcome, *, component="project", trace=None, duration_ms=None, count=None, span_id=None,parent_span_id=None):
     return Event(producer="worker", session_id=session, trace_id=trace or uuid4(),
-                 component=component, stage=stage, outcome=outcome, span_id=span_id,
+                 component=component, stage=stage, outcome=outcome, span_id=span_id,parent_span_id=parent_span_id,
                  duration_ms=duration_ms, count=count)
 
 

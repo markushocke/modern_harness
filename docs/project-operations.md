@@ -91,7 +91,8 @@ stopped. The policy is stored in the project registry and included in its
 configuration revision. Omitted values inherit the deployment policy; an
 explicit true for an unavailable tool is rejected. Plain directories cannot
 enable Git-only graph/Serena tools. No project policy can install arbitrary
-tools, change the nono allowlist, redirect service URLs, or set credentials.
+tools, change the nono domain allowlist, redirect service URLs, or set credentials.
+Approved tool aliases and public package sources may be narrowed as below.
 
 Example owner-local `giraffe-tools.toml`:
 
@@ -130,6 +131,86 @@ fragments, notes, lessons and outcomes. This owner-inspection key can read
 historical data from the same generation even if the corresponding agent
 capability is now disabled. Logout revokes the viewer; reset/delete revokes all
 viewers and writers. No key is placed into the URL or browser persistent storage.
+
+
+## Approved developer tools and public packages
+
+The trusted worker owner declares exact installed binaries and allowed package
+sources in the canonical `harness.toml`, using actual installed paths:
+
+```toml
+[agent]
+# Keep existing context, output, LAN settings, etc.
+package_sources = ["npm", "pypi"]
+
+[agent.tools]
+node = "/usr/bin/nodejs"
+npm = "/usr/bin/npm"
+python3 = "/usr/bin/python3"
+git = "/usr/bin/git"
+cmake = "/usr/bin/cmake"
+ninja = "/usr/bin/ninja"
+```
+
+All configured tools are inherited by project agents unless narrowed in the
+owner project policy. Package sources are **disabled by default** for each
+project, and must be approved at both levels. Add these keys to the existing
+capability file (the CLI replaces the **whole** policy):
+
+```toml
+tools = ["node", "npm", "python3"]
+package_sources = ["npm"]
+```
+
+```sh
+harness project capabilities example --file project-tools.toml
+harness project start example --lan
+harness project telemetry example --component packages
+```
+
+The worker resolves the owner-selected binaries, refuses writable-by-others
+or setuid/setgid files and paths in approved checkouts, managed caches or
+private Harness state. It creates aliases in the read-only generated
+configuration directory, prepends them to the agent PATH and grants only the
+resolved files. For example, an explicit system node alias avoids a blocked
+nvm executable. Existing approval of tool-specific read-only runtime
+dependencies may still be necessary for wrappers/interpreters (e.g. npm's
+installation files). No tools are installed automatically. Attach, offline
+verification, browser capture and background maintenance do not receive
+package IPC or the extra interactive tool grants.
+
+The managed Knowledge MCP exposes `fetch_public_package(source, name, version,
+filename?)` only with an active allowed broker. It accepts public npm names
+and exact semver (or latest), or PyPI versions (or latest) and optionally an
+exact wheel filename. PyPI source distributions and yanked wheels are
+rejected; when there is no unique universal wheel, choose an exact filename
+from the returned list. The resolved version and SHA-256 are returned even
+when latest is requested, together with the local verified archive path.
+Only registry HTTPS GETs to fixed npm/PyPI origins, no arbitrary URLs,
+redirects, authentication, user cookies or environment proxies. npm uses
+registry SHA-512 SRI; PyPI uses SHA-256 and size. The sandbox verifies the
+SHA-256 again and caches the archive under the project generation's cache.
+Limits: 64 valid protocol requests, 128 MiB received per owner session
+(including metadata and rejected downloads), <=32 MiB per artifact, bounded
+requests/responses and timeouts. No package is extracted or executed by
+the trusted worker; transitive dependencies are not resolved automatically.
+Native package managers run with offline and no-install-script/wheel-only
+defaults, which are convenience defaults, **not** a substitute for kernel
+sandboxing. For example, install a returned npm archive using
+`npm install --offline --ignore-scripts /path/to/verified.tgz` (dependencies
+must already be available), or a returned Python wheel using
+`python3 -m pip install --no-index --no-deps --target ./vendor /path/to/verified.whl`.
+
+A separate short-lived private Unix socket has exactly one connect-only
+capability added to nono. It is not a generic proxy, shell, Docker/Podman
+socket, or network grant. Package coordinates are public and sent externally;
+do not include private names or secrets. Registry integrity confirms bytes
+against registry metadata, not freedom from malicious package code. Project
+telemetry links package broker spans to the originating managed MCP call,
+records outcomes and duration without retaining raw coordinates. Real
+installed nono, OpenCode, interpreter wrappers and registry network access
+remain target-host acceptance gates. No server container change is needed
+for the package broker itself.
 
 ## Logs and export
 

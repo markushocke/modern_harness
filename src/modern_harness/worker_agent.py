@@ -156,7 +156,7 @@ def privileged_ipc_paths():
 
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=(), memory_index=False, memory_probe=None, browser_capture=None):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=(), memory_index=False, memory_probe=None, browser_capture=None, package_socket=None):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
@@ -164,6 +164,14 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         raise ValueError("Choose exactly one agent execution mode")
     if graph_tools and not graph_build:
         raise ValueError("Graph tool grants are restricted to offline graph generation")
+    interactive = not (check or refresh or attach_socket or verification or graph_build or memory_index or browser_capture)
+    if package_socket is not None and (not interactive or project_root() is None or not cfg.agent.package_sources):
+        raise ValueError("Package IPC is restricted to approved project agent sessions")
+    tool_path = None
+    tool_files = ()
+    if interactive and project_root() is not None and agent.tools:
+        from .project_tools import tool_shims
+        tool_path, tool_files = tool_shims(config_dir, agent.tools)
     cache = managed_cache()
     profile = agent.profile
     prefix = []
@@ -196,6 +204,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
             command.extend(["--allow-file", str(journal)])
         if opencode is not None:
             command.extend(["--read-file", opencode])
+        for path in tool_files:
+            command.extend(["--read-file", str(path)])
     if selection.cwd in selection.writable and not memory_index and not browser_capture:
         command.append("--allow-cwd")
     if attach_socket is None and not (verification or graph_build or memory_index or browser_capture):
@@ -250,8 +260,11 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         command.extend(["--suppress-save-prompt", str(key_path("HARNESS_GATEWAY_ADMIN_KEY"))])
     sock = lan_socket or attach_socket
     if sock is not None:
-        # Exactly one CONNECT-only Unix socket. Network namespace stays enabled.
+        # Exact CONNECT-only frontend capability. Network namespace stays enabled.
         command.extend(["--allow-unix-socket", str(sock)])
+    if package_socket is not None:
+        # A distinct purpose-built download-only protocol, never a daemon/host shell.
+        command.extend(["--allow-unix-socket", str(package_socket)])
     command.extend(["--", "env", "NO_PROXY=localhost,127.0.0.1,::1", "no_proxy=localhost,127.0.0.1,::1"])
     tail = (["_project_capture", str(Path(config_dir) / "browser.json")] if browser_capture else
             ["_session_memory_index", str(Path(config_dir) / "session-memory.json")] if memory_index else
@@ -263,6 +276,18 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     if attach_socket is not None:
         tail = ["_agent_attach", opencode, str(attach_socket)]
     scoped_env = child_paths()
+    if tool_path is not None:
+        scoped_env["PATH"] = str(tool_path) + os.pathsep + os.environ.get("PATH", os.defpath)
+    if interactive and project_root() is not None:
+        # Defaults for native clients; nono remains the actual security boundary.
+        # The broker returns verified archives for offline project-local installs.
+        scoped_env.update(NPM_CONFIG_OFFLINE="true", NPM_CONFIG_IGNORE_SCRIPTS="true",
+                          NPM_CONFIG_USERCONFIG="/dev/null", NPM_CONFIG_GLOBALCONFIG="/dev/null",
+                          NPM_CONFIG_CACHE=str(cache / "npm-cache"), PIP_NO_INDEX="1",
+                          PIP_ONLY_BINARY=":all:", PIP_CONFIG_FILE="/dev/null",
+                          PIP_CACHE_DIR=str(cache / "pip-cache"))
+    if package_socket is not None:
+        scoped_env["HARNESS_PACKAGE_SOCKET"] = str(package_socket)
     if project_root() is not None and os.getenv("XDG_RUNTIME_DIR"):
         scoped_env["HARNESS_HOST_RUNTIME"] = os.environ["XDG_RUNTIME_DIR"]
     if project_root() is not None and cfg.intelligence.session_memory is not None and not (attach_socket or verification or graph_build or refresh):
@@ -295,6 +320,15 @@ def validate_launch(cfg, config_path, project, *, require_key=True):
                (executable(cfg.agent.nono), "nono executable"),
                (executable(cfg.agent.executable), "OpenCode executable"),
                (deployment_state(), "Worker service state"), (state_dir(), "Session state")]
+    if project_root() is not None:
+        from .project_tools import resolve_tools
+        from .project_registry import overlaps
+        protected = (project_root().parent.parent, deployment_state().resolve(),
+                     (Path.home() / ".cache/modern-harness").resolve())
+        for name, tool in resolve_tools(cfg.agent.tools).items():
+            if any(overlaps(tool, path) for path in protected):
+                raise ValueError(f"Approved tool {name} overlaps private Harness runtime")
+            trusted.append((tool, f"Approved development tool {name}"))
     if cfg.manages("strata"):
         trusted.append((executable(cfg.inference.executable), "Strata executable"))
     if cfg.deployment_host or project_root() is not None:
@@ -409,10 +443,12 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
     folder = state_dir()
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     from .gateway_session import model_session, session_live_policy
+    from .package_broker import serve_packages
     live_policy = session_live_policy(cfg, selection, enabled=not refresh_only,
                                       checkpoint=bool(checkpoint_id and not check), live_probe=check)
     check_live = check and live_policy is not None
     with (tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp,
+          serve_packages(cfg.agent.package_sources if project_root() is not None and not (check or refresh_only) else ()) as package_socket,
           model_session(cfg, selection, managed_cache(), enabled=not refresh_only,
                         checkpoint_id=checkpoint_id if not check else None, audit_callback=audit_callback, live_probe=check_live) as model_key):
         config_dir = Path(temp)
@@ -423,6 +459,10 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             from .session_memory import prepare
             memory_path, memory_root = prepare(cfg.intelligence.session_memory, selection, managed_cache(), config_dir)
         generated = merged_config(base, cfg, config_dir, checkpoint=checkpoint_id is not None, live_policy=live_policy)
+        if package_socket is not None:
+            generated["mcp"]["servers"]["harness_knowledge"]["environment"].update(
+                HARNESS_PACKAGE_SOCKET="{env:HARNESS_PACKAGE_SOCKET}",
+                HARNESS_CACHE_DIR=str(managed_cache()))
         if project_root() is not None and not check and not refresh_only:
             from .tool_telemetry import install_open_code_plugin,JOURNAL_ENV
             install_open_code_plugin(config_dir,generated)
@@ -528,12 +568,12 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                     # The sandbox owns its background indexer. LAN readiness and
                     # pairing no longer wait for the full initial source ingest.
                     code = run_owned(run_lan(cfg.agent.lan,
-                        lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge, memory_probe=memory_probe),
+                        lambda bridge: sandbox_command(cfg, selection, config_dir, canary_path=path, lan_socket=bridge, memory_probe=memory_probe, package_socket=package_socket),
                         root, env, context={"worker": cfg.model_dump(mode="json"),
                                             "config_path": str(config_path),
                                             "workspace": selection.encode(), "cwd": str(root)}))
                 else:
-                    code = subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check, memory_probe=memory_probe),
+                    code = subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check, memory_probe=memory_probe, package_socket=package_socket),
                                            cwd=root, env=env)
                 if code:
                     sandbox_span["outcome"] = agent_span["outcome"] = "failed"

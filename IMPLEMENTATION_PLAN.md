@@ -467,3 +467,18 @@ fully accepted from mocked/unit tests alone.
   exact OpenCode-to-stdio MCP tool-call correlation, native engine and queue
   telemetry, and full physical KV-cache isolation remain open. No new sandbox
   permissions or inference scheduler.
+
+
+### Sixth implementation increment — Approved development toolchains and public packages
+
+- Owner-approved exact executable aliases, per-project narrowing and scoped
+  PATH shims; no implicit acquisition of executable tools or broad host grant.
+- Project opt-in to a private, bounded download-only npm/PyPI broker on the
+  trusted worker. Fixed HTTPS registry origins, no arbitrary URL, redirects,
+  credentials, extraction or host execution. Validate registry integrity
+  and independently verify the artifact at the sandbox boundary.
+- Offline package archive use, project-local cache, correlated MCP and host
+  broker telemetry, limits on requests and transferred bytes. No dependency
+  graph resolver or automatic native installation/registry proxy yet.
+- Actual target nono Unix socket mediation, wrapper dependencies and public
+  registry connectivity still require real worker qualification.

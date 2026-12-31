@@ -192,7 +192,25 @@ class Agent(Strict):
     nono: str = "nono"
     profile: str = "harness-opencode"
     read: list[str] = Field(default_factory=list)
+    tools: dict[str, str] = Field(default_factory=dict)
+    package_sources: tuple[str, ...] = ()
     lan: AgentLan | None = None
+
+    @field_validator("tools")
+    @classmethod
+    def approved_tools(cls, values):
+        from .project_tools import TOOL_NAMES
+        if not set(values) <= TOOL_NAMES or any(not Path(p).expanduser().is_absolute() for p in values.values()):
+            raise ValueError("Agent tools require known aliases and absolute owner-approved executable paths")
+        return values
+
+    @field_validator("package_sources")
+    @classmethod
+    def approved_package_sources(cls, values):
+        from .project_tools import PACKAGE_SOURCES
+        if not set(values) <= PACKAGE_SOURCES or len(values) != len(set(values)):
+            raise ValueError("Supported public package sources: npm, pypi (no duplicates)")
+        return values
 
     @field_validator("config")
     @classmethod

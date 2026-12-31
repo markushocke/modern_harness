@@ -221,7 +221,7 @@ def live_web_question(gateway, token, question, *, transport=None, timeout_secon
     return json.loads(raw)
 
 
-def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True) -> FastMCP:
+def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True, packages=None) -> FastMCP:
     from .tool_telemetry import observed_mcp
     mcp = observed_mcp("mcp_knowledge","modern-harness-knowledge", instructions=(
         "Use list_repositories to locate explicitly approved checkout aliases and read/write access. "
@@ -241,7 +241,10 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
         + (" For a research-backed artifact review, call visual_review_status; after implementation "
            "call review_visual_result with its review ID. Apply concrete corrections and repeat until "
            "model_reviewed, budget exhaustion or a reported blocker. Never claim functional verification "
-           "or visual approval based on an unreviewed capture." if visual_review else "")))
+           "or visual approval based on an unreviewed capture." if visual_review else "")
+        + (" For missing public dependencies use fetch_public_package, not arbitrary network downloads. "
+           "Use exact public coordinates, verify the returned digest and install archives offline "
+           "inside the checkout; no host installation or dependency scripts." if packages else "")))
 
     @mcp.tool()
     def index_repository(force: bool = False, repository: str | None = None) -> dict:
@@ -380,6 +383,16 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
             Shares the managed session's research budget and does not approve imports."""
             return live_web(question)
 
+    if packages is not None:
+        @mcp.tool()
+        def fetch_public_package(source: str, name: str, version: str, filename: str | None = None) -> dict:
+            """Download a public npm archive or PyPI wheel into the project cache.
+            Source is npm or pypi; version is exact or latest; filename selects a
+            PyPI wheel if needed. Public coordinates only, never private text.
+            Verified artifact only, no install scripts, execution or dependency
+            resolution. Use the returned archive path for offline project installs."""
+            return packages(source, name, version, filename)
+
     if visual_review is not None:
         @mcp.tool()
         def visual_review_status() -> dict:
@@ -430,6 +443,11 @@ def run() -> None:
         visual_review = local_review(os.environ["HARNESS_GATEWAY_URL"], os.environ["HARNESS_MODEL_KEY"],
                                      worker.selected().cwd, spec,
                                      timeout_seconds=int(os.getenv("HARNESS_LIVE_RESEARCH_TIMEOUT", "910")))
+    packages = None
+    if os.getenv("HARNESS_PACKAGE_SOCKET"):
+        from .package_broker import download
+        package_socket = os.environ["HARNESS_PACKAGE_SOCKET"]
+        packages = lambda source, name, version, filename: download(package_socket, cache_dir(), source, name, version, filename)
     build_mcp(worker, task_context=os.getenv("HARNESS_TASK_CONTEXT") == "1",
               learning=os.getenv("HARNESS_LEARNING") == "1",
-              public_research=os.getenv("HARNESS_PUBLIC_RESEARCH") == "1", checkpoint=checkpoint, topic_queue=topic_queue, topic_ids=topic_ids, live_web=live_web, visual_review=visual_review, notes=os.getenv("HARNESS_PROJECT_NOTES","1")=="1").run(transport="stdio")
+              public_research=os.getenv("HARNESS_PUBLIC_RESEARCH") == "1", checkpoint=checkpoint, topic_queue=topic_queue, topic_ids=topic_ids, live_web=live_web, visual_review=visual_review, notes=os.getenv("HARNESS_PROJECT_NOTES","1")=="1", packages=packages).run(transport="stdio")

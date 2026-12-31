@@ -136,3 +136,9 @@ For project capability policy, read-only project Knowledge Explorer access,
 and exportable correlated research/Knowledge/tool events (including
 `harness project telemetry NAME`), see
 [Project-scoped operation](docs/project-operations.md).
+
+
+Project owners can explicitly approve local development tool aliases and
+download-only public npm/PyPI packages without granting registry egress to
+the sandbox. See [project operations](docs/project-operations.md). Actual
+target-host toolchain and broker acceptance remains required.

@@ -268,7 +268,7 @@ class KnowledgeCollector(GatewayCollector):
             print("Warning: final Knowledge trace persistence unavailable.",file=sys.stderr)
 
 
-def component_event(stage, outcome, *, component, count=None, trace=None, duration_ms=None):
+def component_event(stage, outcome, *, component, count=None, trace=None, duration_ms=None, span_id=None,parent_span_id=None):
     if root() is None or not os.getenv("HARNESS_PROJECT_SESSION_ID"):
         return
     from .project_events import EventStore, host_event
@@ -280,7 +280,7 @@ def component_event(stage, outcome, *, component, count=None, trace=None, durati
     store = EventStore(root() / "events.db", scope)
     try:
         store.add(host_event(session, stage, outcome, component=component, count=count,
-                             trace=trace, duration_ms=duration_ms))
+                             trace=trace, duration_ms=duration_ms,span_id=span_id,parent_span_id=parent_span_id))
     except (OSError, __import__("sqlite3").Error):
         import sys
         print("Warning: project component event unavailable.", file=sys.stderr)
@@ -291,11 +291,11 @@ def lifecycle_event(stage, outcome, *, count=None):
 
 
 @contextmanager
-def host_span(component, stage):
+def host_span(component, stage, *, trace_id=None,parent_span_id=None):
     import time
     from uuid import uuid4
-    trace, started = uuid4(), time.monotonic()
-    component_event(stage,"started",component=component,trace=trace)
+    trace, span, started = trace_id or uuid4(), uuid4(), time.monotonic()
+    component_event(stage,"started",component=component,trace=trace,span_id=span,parent_span_id=parent_span_id)
     result = {"outcome":"completed"}
     try:
         yield result
@@ -304,4 +304,4 @@ def host_span(component, stage):
         raise
     finally:
         component_event(stage,result["outcome"],component=component,trace=trace,
-                        duration_ms=int((time.monotonic()-started)*1000))
+                        duration_ms=int((time.monotonic()-started)*1000),span_id=span,parent_span_id=parent_span_id)
