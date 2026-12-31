@@ -61,9 +61,15 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
             if not isinstance(token, str) or re.fullmatch(r"mh-session-[a-zA-Z0-9_-]{43}", token) is None:
                 raise ValueError("Invalid scoped credential")
             expected = os.environ.get("HARNESS_PROJECT_GENERATION")
+            checks=[]
+            if os.getenv("HARNESS_PROJECT_CHECKS"):
+                from .iteration_checks import ResolvedPolicy
+                policy=ResolvedPolicy.model_validate_json(os.environ["HARNESS_PROJECT_CHECKS"])
+                checks=[d.model_dump(mode="json") for d in policy.descriptors]
             if (("X-Harness-Project-Session" in headers and
                     (not expected or payload.get("project_generation") != expected or
-                     (os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW") == "1" and payload.get("goal_workflow") is not True))) or
+                     (os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW") == "1" and payload.get("goal_workflow") is not True)
+                     or (checks and payload.get("goal_checks")!=checks))) or
                     (cfg.agent.context > LEGACY_CONTEXT_LIMIT and (
                      payload.get("context_limit") != cfg.agent.context or payload.get("output_limit") != cfg.agent.output))):
                 # Do not keep a valid but incorrectly acknowledged credential.

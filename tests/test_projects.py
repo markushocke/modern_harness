@@ -67,7 +67,8 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "close", lambda: None)
     service = importlib.reload(importlib.import_module("modern_harness.service"))
     # Even identical repo/source IDs in different projects must not alias.
-    a = grant(public_research=True,goal_workflow=True)
+    a = grant(public_research=True,goal_workflow=True,goal_checks=(
+        {"id":"fixture","kind":"command","methods":["functional"],"digest":"d"*64},))
     b = grant(a.repositories[0])
     def register(client, g):
         r = client.post("/internal/projects/session", headers=auth(administrator), json=g.model_dump(mode="json"))
@@ -99,6 +100,24 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
         assert client.post(goal_path,headers=auth(ta),json={"revision":1,"action":"reserve_model"}).status_code==409
         assert client.post(goal_path,headers=auth(ta),content=b"x"*65537).status_code==413
         assert client.post(goal_owner,headers=auth(administrator),json={"scope":generation,"history":True}).json()["history"][0]["revision"]==2
+        def goal_change(revision,action,**payload):
+            return client.post(goal_path,headers=auth(ta),json={"revision":revision,"action":action,**payload})
+        proposal={"applicable":True,"vision":"Verified local artifact",
+                  "criteria":[{"id":"C1","requirement":"Tested","acceptance":"Check completed","method":"functional"}],
+                  "milestones":[{"id":"M1","deliverable":"Artifact","criteria":["C1"],"check":"Test"}]}
+        assert goal_change(2,"proposal",proposal=proposal).status_code==200
+        assert goal_change(3,"reserve_model").status_code==200
+        assert goal_change(4,"critique",critique={"accepted":True}).status_code==200
+        attempt={"milestone":"M1","outcome":"reported","observation":"done","next_action":"review"}
+        assert goal_change(5,"progress",attempt=attempt).status_code==409
+        reservation=goal_change(5,"check_start",check_milestone="M1").json()["goal"]
+        run=reservation["check_runs"][-1]
+        assert run["checks"][0]["id"]=="fixture"
+        result={"id":"fixture","kind":"command","digest":"d"*64,"outcome":"failed","reason":"exit_nonzero","duration_ms":1}
+        completed=goal_change(6,"check_finish",check_finish={"run_id":run["id"],"results":[result]})
+        assert completed.status_code==200
+        assert goal_change(7,"progress",attempt={**attempt,"check_run":run["id"]}).status_code==409
+        assert goal_change(7,"progress",attempt={**attempt,"check_run":run["id"],"outcome":"needs_revision"}).status_code==200
         restricted = grant().model_copy(update={"notes":False,"learning":False,"live_research":False})
         tr=register(client,restricted)
         assert client.get("/memory/search",headers=auth(tr)).status_code==403

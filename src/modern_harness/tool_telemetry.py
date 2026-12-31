@@ -29,7 +29,7 @@ WRITER_LIMIT = MAX_JOURNAL - MAX_LINE
 MAX_STREAMS = 256
 # Exact names only. Unknown custom tools have an opaque, stable hash.
 NATIVE = frozenset("bash read write edit apply_patch glob grep list webfetch websearch codesearch task skill question todowrite todoread lsp batch multiedit execute code_mode codemode plan_enter plan_exit".split())
-KNOWLEDGE = frozenset("index_repository search find_symbol search_notes save_note list_sources inspect_source statistics list_repositories search_workspace index_workspace index_status context_for_task prepare_task checkpoint_task list_public_research_topics request_public_topic approved_lessons search_public_research research_public_web visual_review_status review_visual_result fetch_public_package goal_status goal_progress".split())
+KNOWLEDGE = frozenset("index_repository search find_symbol search_notes save_note list_sources inspect_source statistics list_repositories search_workspace index_workspace index_status context_for_task prepare_task checkpoint_task list_public_research_topics request_public_topic approved_lessons search_public_research research_public_web visual_review_status review_visual_result fetch_public_package goal_status goal_progress goal_checks_status".split())
 GRAPH = frozenset("graph_status find_symbols symbol_locations symbol_relationships".split())
 MEMORY = frozenset(("recall","get","status"))
 NAVIGATION = frozenset(("get_symbols_overview","find_symbol","find_referencing_symbols"))
@@ -39,7 +39,7 @@ SERVER_NAMES = {"harness_knowledge":"mcp_knowledge", "code_dependency_graph":"mc
 INTERNAL = {"indexer":frozenset(("reconcile","refresh","sync")),
             "funes":frozenset(("invoke","version","index","query","get","status","execute")),
             "browser":frozenset(("capture","review","timeline","launch","navigate","snapshot","webgl_probe","close")),
-            "verification":frozenset(("execute",)),
+            "verification":frozenset(("execute","check")),
             "graph_build":frozenset(("execute",))}
 OPENCODE_TOOLS = dict.fromkeys(NATIVE, "opencode_tool")
 for server, component in SERVER_NAMES.items():

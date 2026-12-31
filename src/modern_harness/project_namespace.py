@@ -9,7 +9,8 @@ from pathlib import Path
 import os
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .check_contracts import CheckDescriptor, MAX_CHECKS
 
 
 class ProjectGeneration(BaseModel):
@@ -33,7 +34,15 @@ class ProjectGrant(ProjectGeneration):
     visual_research: bool = True
     artifact_review: bool = True
     goal_workflow: bool = False
+    goal_checks: tuple[CheckDescriptor,...] = Field(default=(),max_length=MAX_CHECKS)
     read_only: bool = False
+
+    @model_validator(mode="after")
+    def check_scope(self):
+        if self.goal_checks and (not self.goal_workflow or self.read_only
+                or len({c.id for c in self.goal_checks})!=len(self.goal_checks)):
+            raise ValueError("Iteration checks require a scoped goal writer with distinct recipes")
+        return self
 
     def allows(self, rid):
         from .contracts import PUBLIC_RESEARCH_ID

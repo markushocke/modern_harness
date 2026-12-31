@@ -36,6 +36,12 @@ def configure(sub):
     capabilities.add_argument("name")
     capabilities.add_argument("--config")
     capabilities.add_argument("--file", help="Replace the owner policy from a local TOML file")
+    checks = commands.add_parser("checks", help="Inspect or replace owner-enrolled iteration recipes")
+    checks.add_argument("name")
+    checks.add_argument("--config")
+    choice=checks.add_mutually_exclusive_group()
+    choice.add_argument("--file",help="Replace from owner-local recipe TOML")
+    choice.add_argument("--clear",action="store_true",help="Remove all iteration recipes while stopped")
     goal = commands.add_parser("goal", help="Inspect or enroll the project's durable objective")
     goal.add_argument("name")
     goal.add_argument("--config")
@@ -222,12 +228,14 @@ def start(registry, project, *, config=None, lan=False):
             validate_launch(cfg, path, selection)
             ids = tuple(UUID(identity(c.root, runtime / "cache/identity")["repository_id"])
                         for c in selection.checkouts)
+        from .iteration_checks import resolve
+        check_policy=resolve(project.checks,cfg.agent.tools,goal_workflow=effective["goal_workflow"],browser_check=effective["browser_check"])
         grant = ProjectGrant(**project.scope.model_dump(), session_id=session_id, repositories=ids,
                              public_research=cfg.intelligence.public_research,
                              learning=effective["learning"], notes=effective["notes"],
                              live_research=effective["live_research"], deep_research=effective["deep_research"],
                              visual_research=effective["visual_research"], artifact_review=effective["artifact_review"],
-                             goal_workflow=effective["goal_workflow"])
+                             goal_workflow=effective["goal_workflow"],goal_checks=check_policy.descriptors)
         project = registry.update(project, state="starting", configuration_revision=revision(cfg, project))
         atomic_json(control, {"project_id": str(project.project_id), "generation": project.generation,
                               "session_id": str(session_id), "pid": os.getpid(),
@@ -247,7 +255,8 @@ def start(registry, project, *, config=None, lan=False):
         extra = {"HARNESS_PROJECT_SESSION_ID": str(session_id), "HARNESS_PROJECT_ID": str(project.project_id),
                  "HARNESS_PROJECT_GENERATION": project.namespace, "HARNESS_PROJECT_GENERATION_NUMBER": str(project.generation),
                  "HARNESS_PROJECT_NOTES": "1" if effective["notes"] else "0",
-                 "HARNESS_PROJECT_GOAL_WORKFLOW": "1" if effective["goal_workflow"] else "0"}
+                 "HARNESS_PROJECT_GOAL_WORKFLOW": "1" if effective["goal_workflow"] else "0",
+                 "HARNESS_PROJECT_CHECKS":check_policy.model_dump_json()}
         previous = {k: os.environ.get(k) for k in extra}
         try:
             os.environ.update(extra)
@@ -405,6 +414,28 @@ def run(args):
                 registry.update(project, capabilities=chosen, configuration_revision=None)
         return {"project": project.name,"configured":chosen.model_dump(exclude_none=True),"effective":effective,
                 "note":"Changing public-research access of an already enrolled generation requires reset"}
+    if action == "checks":
+        import tomllib
+        from .iteration_checks import CheckPolicy,MAX_CONFIG
+        policy=project.checks
+        if args.file:
+            path=Path(args.file).expanduser()
+            if path.stat().st_size>MAX_CONFIG:
+                raise ValueError("Check file exceeds size limit")
+            policy=CheckPolicy.model_validate(tomllib.loads(path.read_text(encoding="utf-8")))
+        elif args.clear:
+            policy=CheckPolicy()
+        candidate=project.model_copy(update={"checks":policy})
+        skip=tuple(n for n in ("session_memory","semantic_navigation") if getattr(candidate.capabilities,n) is False)
+        cfg,_=load_config(args.config,skip_tools=skip)
+        _,effective=project_config(cfg,candidate)
+        if args.file or args.clear:
+            with registry.lease(project):
+                if project.state not in ("stopped","failed") or _control_path(registry,project).exists():
+                    raise ValueError("Stop/recover project before editing checks")
+                registry.update(project,checks=policy,configuration_revision=None)
+        return {"project":project.name,"configured":policy.model_dump(mode="json"),"effective":effective["goal_checks"],
+                "note":"Checks gate advisory progress only; host/owner verification remains separate."}
     if action == "goal":
         from .goal_workflow import Change, Objective, OwnerReview, MAX_OBJECTIVE
         from pydantic import TypeAdapter

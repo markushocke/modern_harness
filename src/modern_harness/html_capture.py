@@ -11,8 +11,17 @@ from .visual_capture import relative_path
 from .tool_telemetry import observe
 
 
+class CaptureFailure(ValueError):
+    def __init__(self,reason,message):
+        super().__init__(message)
+        self.reason=reason
+
+
 def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=1024, height=768, *, deterministic=False):
-    from playwright.sync_api import sync_playwright
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise CaptureFailure("browser_missing","Playwright is not installed") from exc
     relative_path(entry)
     root = Path.cwd().resolve()
     page_path = (root / entry).resolve(strict=True)
@@ -30,9 +39,12 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
         # Keep Chromium's native sandbox on. No no-sandbox fallback; target
         # compatibility is an explicit operator acceptance gate.
         with observe("browser","launch"):
-            browser = playwright.chromium.launch(executable_path=str(executable), headless=True,
-                chromium_sandbox=True, timeout=30_000, args=["--disable-background-networking",
-                    "--disable-component-update", "--host-resolver-rules=MAP * ~NOTFOUND"])
+            try:
+                browser = playwright.chromium.launch(executable_path=str(executable), headless=True,
+                    chromium_sandbox=True, timeout=30_000, args=["--disable-background-networking",
+                        "--disable-component-update", "--host-resolver-rules=MAP * ~NOTFOUND"])
+            except Exception as exc:
+                raise CaptureFailure("browser_launch_failed","Chromium could not start with its native sandbox") from exc
         try:
             context = browser.new_context(viewport={"width": width, "height": height},
                                           service_workers="block", accept_downloads=False)
@@ -59,11 +71,14 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
             page.on("requestfailed", lambda _: failures.append("Resource load failed"))
             page.on("console", lambda m: failures.append("Console error") if m.type == "error" else None)
             with observe("browser","navigate"):
-                page.goto(page_path.as_uri(), wait_until="load", timeout=30_000)
-                if deterministic:
-                    page.clock.run_for(16)  # let the initial requestAnimationFrame paint
+                try:
+                    page.goto(page_path.as_uri(), wait_until="load", timeout=30_000)
+                    if deterministic:
+                        page.clock.run_for(16)  # let the initial requestAnimationFrame paint
+                except Exception as exc:
+                    raise CaptureFailure("browser_navigation_failed","Local page navigation failed") from exc
                 if failures or page.url != page_path.as_uri():
-                    raise ValueError("HTML capture failed: script/resource/navigation error")
+                    raise CaptureFailure("browser_page_failed","HTML capture failed: script/resource/navigation error")
             previous = 0
             for index, timestamp in enumerate(times_ms, 1):
                 with observe("browser","snapshot"):
@@ -74,12 +89,15 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
                         page.wait_for_timeout(timestamp - previous)
                     previous = timestamp
                     if failures or page.url != page_path.as_uri():
-                        raise ValueError("HTML capture failed: script/resource/navigation error")
+                        raise CaptureFailure("browser_page_failed","HTML capture failed: script/resource/navigation error")
                     # Fresh filenames expected by the spec; the enclosing worker
                     # enforces input digests, process deadline and image limits.
-                    page.screenshot(path=str(target / f"view-{index}.png"), timeout=15_000)
+                    try:
+                        page.screenshot(path=str(target / f"view-{index}.png"), timeout=15_000)
+                    except Exception as exc:
+                        raise CaptureFailure("browser_snapshot_failed","Local screenshot failed") from exc
             if failures:
-                raise ValueError("HTML capture reported errors")
+                raise CaptureFailure("browser_page_failed","HTML capture reported errors")
             if deterministic:
                 import hashlib, json
                 captures = [{"time_ms": t, "file": f"view-{i}.png",
@@ -109,7 +127,30 @@ def main():
     parser.add_argument("--width", type=int, default=1024)
     parser.add_argument("--height", type=int, default=768)
     args = parser.parse_args()
-    render(args.entry, args.output, args.browser_executable, args.times_ms, args.width, args.height, deterministic=args.deterministic)
+    import os
+    from uuid import UUID
+    trace=os.getenv("HARNESS_CHECK_TRACE")
+    parent=os.getenv("HARNESS_CHECK_PARENT")
+    def capture():
+        render(args.entry,args.output,args.browser_executable,args.times_ms,args.width,args.height,deterministic=args.deterministic)
+    try:
+        if trace and parent:
+            with observe("browser","timeline",trace_id=UUID(trace),parent_span_id=UUID(parent)):
+                capture()
+        else:
+            capture()
+    except Exception as exc:
+        # Metadata only, in the caller's fresh output directory. Never persist
+        # Playwright's exception string (which may contain private paths).
+        if args.deterministic:
+            import json
+            reason=exc.reason if isinstance(exc,CaptureFailure) else "capture_failed"
+            try:
+                with (Path(args.output)/"capture-failure.json").open("x") as handle:
+                    json.dump({"reason":reason},handle)
+            except OSError:
+                pass
+        raise
 
 
 if __name__ == "__main__":

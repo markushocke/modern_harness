@@ -107,7 +107,8 @@ def test_owner_and_project_must_both_approve_sources_and_tool_aliases(tmp_path):
     selection = Selection("app",(Checkout("app",project,"write"),))
     spec=config({"node":"/usr/bin/nodejs"}, ["npm"])
     def policy(**kwargs):
-        return SimpleNamespace(capabilities=Capabilities(**kwargs), selection=lambda: selection)
+        from modern_harness.iteration_checks import CheckPolicy
+        return SimpleNamespace(capabilities=Capabilities(**kwargs), selection=lambda: selection,checks=CheckPolicy())
     cfg,effective=project_config(spec,policy())
     assert cfg.agent.package_sources == () and effective["tools"]==["node"]
     cfg,effective=project_config(spec,policy(package_sources=["npm"],tools=[]))

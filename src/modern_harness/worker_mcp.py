@@ -221,7 +221,7 @@ def live_web_question(gateway, token, question, *, transport=None, timeout_secon
     return json.loads(raw)
 
 
-def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True, packages=None, goal_workflow=False) -> FastMCP:
+def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True, packages=None, goal_workflow=False, goal_checks=None) -> FastMCP:
     from .tool_telemetry import observed_mcp
     mcp = observed_mcp("mcp_knowledge","modern-harness-knowledge", instructions=(
         "Use list_repositories to locate explicitly approved checkout aliases and read/write access. "
@@ -248,7 +248,10 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
         + (" Work from the persistent project objective. Use goal_status before substantive edits "
            "or after compaction. Report each milestone with goal_progress using its current revision. "
            "Report concrete corrections and blockers, keep functioning versions. A reported milestone "
-           "is not a verified criterion or approval; exercise actual tools and tests, then report their limits." if goal_workflow else "")))
+           "is not a verified criterion or approval; exercise actual tools and tests, then report their limits. "
+           if goal_workflow else "")
+        + (" Enrolled checks run automatically before reporting applicable milestones and the final milestone; use "
+           "goal_checks_status to inspect measurements. Correct failed checks rather than retrying unchanged artifacts." if goal_checks is not None else "")))
 
     @mcp.tool()
     def index_repository(force: bool = False, repository: str | None = None) -> dict:
@@ -401,9 +404,49 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
             describe a concrete next action. No commands, source excerpts, secret data, claimed test pass
             or owner acceptance. The returned objective provides the next action or exhausted budget."""
             from .goal_workflow import Attempt, Change
-            command=Change(revision=revision,action="progress",attempt=Attempt(milestone=milestone,
-                outcome=outcome,observation=observation,next_action=next_action))
-            return worker.read("POST", "/internal/projects/goal", json=command.model_dump(mode="json",exclude_none=True))
+            from .goal_workflow import GoalState, CheckFinish
+            from .check_contracts import CheckRun
+            def change(command):
+                return worker.read("POST","/internal/projects/goal",json=command.model_dump(mode="json",exclude_none=True))
+            # Validate the attempt before executing any check. The server
+            # derives the enrolled descriptors from the writer grant.
+            attempt=Attempt(milestone=milestone,outcome=outcome,observation=observation,next_action=next_action)
+            if goal_checks is not None and outcome=="reported":
+                from .iteration_checks import run_reserved
+                value=worker.read("GET","/internal/projects/goal")["goal"]
+                if not value:
+                    raise ValueError("No current objective")
+                state=GoalState.model_validate({n:value[n] for n in GoalState.model_fields if n in value})
+                if state.revision!=revision or state.next_milestone()!=milestone:
+                    raise ValueError("Reload current objective before reporting progress")
+                selected=state.relevant_checks(goal_checks.descriptors,milestone)
+                if selected:
+                    reservation=change(Change(revision=revision,action="check_start",check_milestone=milestone))["goal"]
+                    run=CheckRun.model_validate(reservation["check_runs"][-1])
+                    if run.checks!=selected:
+                        raise ValueError("Unexpected enrolled check selection")
+                    results=run_reserved(goal_checks,run.checks,worker.selected().cwd)
+                    completed=change(Change(revision=reservation["revision"],action="check_finish",
+                        check_finish=CheckFinish(run_id=run.id,results=results)))["goal"]
+                    revision=completed["revision"]
+                    failed=[r for r in results if r.outcome!="passed"]
+                    if failed:
+                        # Machine-observed failure reasons, not model-generated
+                        # success assertions. Incomplete checks block progress.
+                        outcome="needs_revision" if any(r.outcome=="failed" for r in failed) else "blocked"
+                        observation="; ".join(f"{r.id}: {r.reason}" for r in failed)[:240]
+                        next_action="Inspect the check observations; correct the artifact or resolve the validation blocker, then rerun."
+                    attempt=Attempt(milestone=milestone,outcome=outcome,observation=observation,next_action=next_action,check_run=run.id)
+            return change(Change(revision=revision,action="progress",attempt=attempt))
+
+        if goal_checks is not None:
+            @mcp.tool()
+            def goal_checks_status() -> dict:
+                """Inspect the owner-enrolled measurement recipes and most recent advisory check results.
+                No check can approve visual semantics, functional correctness beyond the measured scope, or owner acceptance."""
+                state=worker.read("GET","/internal/projects/goal").get("goal") or {}
+                return {"checks":[d.model_dump(mode="json") for d in goal_checks.descriptors],
+                        "recent_runs":state.get("check_runs",[])[-2:],"remaining_check_runs":state.get("remaining_check_runs",0)}
 
     if packages is not None:
         @mcp.tool()
@@ -470,7 +513,15 @@ def run() -> None:
         from .package_broker import download
         package_socket = os.environ["HARNESS_PACKAGE_SOCKET"]
         packages = lambda source, name, version, filename: download(package_socket, cache_dir(), source, name, version, filename)
+    goal_checks=None
+    if os.getenv("HARNESS_GOAL_CHECKS_SPEC") and os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW")=="1" and worker.key.startswith("mh-project-"):
+        from .iteration_checks import ResolvedPolicy,MAX_CONFIG
+        path=Path(os.environ["HARNESS_GOAL_CHECKS_SPEC"])
+        if path.stat().st_size>MAX_CONFIG:
+            raise ValueError("Iteration check configuration exceeds size limit")
+        goal_checks=ResolvedPolicy.model_validate_json(path.read_bytes())
     build_mcp(worker, task_context=os.getenv("HARNESS_TASK_CONTEXT") == "1",
               learning=os.getenv("HARNESS_LEARNING") == "1",
               public_research=os.getenv("HARNESS_PUBLIC_RESEARCH") == "1", checkpoint=checkpoint, topic_queue=topic_queue, topic_ids=topic_ids, live_web=live_web, visual_review=visual_review, notes=os.getenv("HARNESS_PROJECT_NOTES","1")=="1", packages=packages,
-              goal_workflow=os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW")=="1" and worker.key.startswith("mh-project-")).run(transport="stdio")
+              goal_workflow=os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW")=="1" and worker.key.startswith("mh-project-"),
+              goal_checks=goal_checks).run(transport="stdio")

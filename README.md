@@ -146,6 +146,8 @@ target-host toolchain and broker acceptance remains required.
 An opt-in persistent project [goal workflow](docs/project-operations.md#goal-oriented-project-execution-opt-in)
 qualifies a vision and criteria with the local model, directs research to
 material gaps, maintains bounded milestones across compaction and separates
-reported progress from host evidence and owner acceptance. No benchmark mode,
-external model or additional sandbox grant is required. Actual improvement of
+reported progress from host evidence and owner acceptance. Optional owner-enrolled
+command/JUnit and deterministic browser measurements gate applicable milestones
+and the final regression pass. Failed or incomplete checks cannot advance those
+milestones. No benchmark mode, external model or additional sandbox grant is required. Actual improvement of
 generated artifacts must be measured on the target installation.

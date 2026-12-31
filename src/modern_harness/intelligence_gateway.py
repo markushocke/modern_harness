@@ -399,7 +399,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                              "context_limit": scope.context, "output_limit": scope.output,
                              "context_budget_method": ("tokenizer_json" if scope.model in tokenizers else
                                                        "estimated_json" if scope.estimated_context else "byte_envelope"),
-                             **({"project_generation": grant.namespace, "goal_workflow": grant.goal_workflow} if grant else {})},
+                             **({"project_generation": grant.namespace, "goal_workflow": grant.goal_workflow,"goal_checks":[d.model_dump(mode="json") for d in grant.goal_checks]} if grant else {})},
                             headers={"Cache-Control": "no-store"})
 
     @app.delete(SESSION_PATH)
@@ -661,7 +661,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                                 GoalClient(session.knowledge(app,trace,span)), session.discovery(app,trace,span),
                                 emit=goal_emit,credentials=(key,admin_key,research_key,session.project_knowledge.token),
                                 qualification_seconds=min(QUALIFICATION_SECONDS,2*inference_timeout))
-                            blocks = goal_blocks(goal.state, session.live.review_plan)
+                            blocks = goal_blocks(goal.state,session.live.review_plan,session.project_grant.goal_checks)
                         else:
                             emit("goal_context","budget_or_unsupported")
                     async def discover(query, candidates, turn):

@@ -128,6 +128,11 @@ round. It prioritizes the current goal packet over automatically retrieved
 context. Scoped MCP tools record advisory milestone attempts via revision
 compare-and-set; separate administrative operations attach host receipts and
 owner decisions. No agent assertion is promoted to a trusted receipt. Reset
-removes this state with the generation. Native inference scheduling,
-artifact-specific test recipes and actual model/visual quality remain distinct
-from workflow qualification.
+removes this state with the generation. The owner can also enroll bounded,
+fixed command/JUnit or deterministic local HTML measurement recipes. The scoped
+writer grant carries only recipe descriptors and digests, while the managed MCP
+runs the resolved local recipes inside the existing sandbox. Revision-bound
+reservations and unchanged input digests gate applicable milestone reports; all
+recipes run at the final milestone. Check observations remain advisory, separate
+from independent host receipts and owner acceptance. Native inference scheduling
+and actual model/visual quality remain distinct from workflow qualification.

@@ -524,6 +524,94 @@ Actual local Strata generation quality, OpenCode tool behavior, secure browser
 launch, multimodal support and comparative artifact quality remain target-host
 qualification; mock inference and API tests do not establish these properties.
 
+### Measurements during implementation (optional)
+
+Owners can enroll up to three concrete checks while a project is stopped.
+These are ordinary project operations, not a benchmark mode. Select the
+usual `goal_workflow` capability and approve the required tool aliases;
+for browser checks also enable `browser_check` and approve `chromium`.
+For example, the following local policy measures a self-contained HTML
+animation at a fixed viewport and selected times:
+
+```toml
+[[recipes]]
+id = "render"
+kind = "browser"
+phase = "milestone"
+methods = ["functional", "visual"]
+inputs = ["index.html"]
+entry = "index.html"
+times_ms = [0, 4000, 8000, 12000, 16000, 20000]
+timeout_seconds = 120
+require_webgl = true
+max_loop_mae = 0.015
+min_motion_fraction = 0.01
+```
+
+The pixel thresholds are illustrative, not validated acceptance thresholds.
+The normalized RGB mean absolute error compares the first and last image;
+motion measures the largest fraction of pixels changed by more than 8/255
+in any RGB channel at an interior sample. Neither metric proves correct
+animation, anatomy, collision handling, or perceptual quality. The selected
+time samples and file list must reflect the actual task. A passing check
+only covers the enrolled inputs; list all relevant local dependencies.
+
+A second recipe can run a fixed owner-approved executable with explicit
+arguments. Here the owner supplies a script that accepts a fresh JUnit output
+path; adapt it to the real project and its available tools:
+
+```toml
+[[recipes]]
+id = "unit"
+kind = "command"
+methods = ["functional"]
+inputs = ["test_scene.py", "index.html"]
+tool = "python3"
+args = ["test_scene.py", "{junit}"]
+junit = true
+timeout_seconds = 30
+```
+
+Store the chosen recipes outside Git, e.g. `project-checks.local.toml`:
+
+```sh
+harness project checks giraffe --file project-checks.local.toml
+harness project checks giraffe
+harness project start giraffe --lan
+# To remove the enrolled policy, stop the project first:
+harness project checks giraffe --clear
+```
+
+The owner defines the fixed recipes and exact approved tool aliases; the agent
+cannot choose arbitrary argv or add sandbox grants through this interface. The
+local policy is copied into the managed MCP's runtime; only descriptors and
+recipe digests are sent to Knowledge/Gateway. Do not put credentials in the
+recipe. Commands execute inside the existing sandbox with a clean environment,
+not on a privileged host; their project code can still use existing filesystem
+and network grants. Browser capture uses its native sandbox and local-file
+request policy; no download or `--no-sandbox` fallback is added.
+
+When `goal_progress` reports an actionable milestone, the worker reserves an
+actual check run and executes all matching `milestone` recipes. Use
+`phase = "final"` to run a recipe only at the last milestone. At that last
+milestone all enrolled recipes run again. Passing observations require an
+unchanged digest of the listed inputs; failures lead to revision, incomplete
+measurements to a blocker, neither advances the milestone. If no recipe
+matches an intermediate milestone, normal advisory reporting still applies.
+`goal_checks_status`, `harness project goal NAME`, and goal telemetry expose
+bounded results and static failure reasons; transient screenshot/output data
+is not kept in the goal store. Use the existing host browser-check for retained
+captures. The check envelope is at most 180 seconds per recipe, 240 seconds
+combined configured execution time, 24 reservations per objective, eight
+recent runs retained, and the existing three progress attempts per milestone.
+
+These are sandbox-reported observations, not tamper-proof host receipts or
+owner acceptance; an agent with project write access can change project tests.
+Keep independent acceptance criteria and host verification separate. Long
+synchronous MCP check invocations, the actual OpenCode/nono browser path,
+and model-driven improvement still require target-host acceptance. Deploy
+matching worker, Knowledge and Intelligence Gateway revisions before use.
+
 ## Repository privacy
 
 Keep real owner-specific hostnames, LAN addresses, account names, workstation

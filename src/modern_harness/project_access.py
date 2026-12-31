@@ -449,9 +449,10 @@ def configure_routes(app, legacy_key, admin_key):
     def objective_response(state):
         return JSONResponse({"goal": state.view() if state else None}, headers={"Cache-Control": "no-store"})
 
-    def mutate(store, change, owner=False):
+    def mutate(store, change, owner=False, grant=None):
         try:
-            return objective_response(store.apply(change, owner=owner))
+            return objective_response(store.apply(change, owner=owner,
+                descriptors=grant.goal_checks if grant else (),session=grant.session_id if grant else None))
         except PermissionError:
             raise HTTPException(403, "Owner-only objective operation") from None
         except GoalConflict as exc:
@@ -470,7 +471,7 @@ def configure_routes(app, legacy_key, admin_key):
             change = Change.model_validate(await objective_body(request))
         except ValueError:
             raise HTTPException(400, "Invalid objective mutation") from None
-        return await anyio.to_thread.run_sync(mutate, store, change)
+        return await anyio.to_thread.run_sync(mutate, store, change, False, storage_scope.get().grant)
 
     @router.post("/goal-owner")
     async def owner_goal(request: Request):
@@ -513,7 +514,7 @@ def configure_routes(app, legacy_key, admin_key):
                     # Bounded audit summaries; don't repeat raw goal documents.
                     return JSONResponse({"history": [{"revision": r.revision, "id":str(r.id),
                         "updated_at": r.updated_at.isoformat(), "status":r.status(),
-                        "model_calls":r.model_calls,"attempts":len(r.attempts),"evidence":len(r.evidence)} for r in rows]},
+                        "model_calls":r.model_calls,"attempts":len(r.attempts),"evidence":len(r.evidence),"check_runs":r.check_count} for r in rows]},
                         headers={"Cache-Control":"no-store"})
                 return objective_response(objective_store(generation).read())
         return await anyio.to_thread.run_sync(operate)

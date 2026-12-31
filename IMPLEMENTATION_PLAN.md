@@ -500,3 +500,20 @@ fully accepted from mocked/unit tests alone.
   mutation and generation reset coverage. Automatic arbitrary test synthesis,
   calibrated quality scoring, real multimodal and Strata performance, and
   comparative quality acceptance remain open.
+
+### Eighth implementation increment — Measured iteration and final regression
+
+- Owner-enrolled project check policy: fixed approved command/JUnit recipes and
+  deterministic local HTML/browser timeline checks, with explicit method/phase
+  selection, no new sandbox access or agent-supplied commands.
+- Generation/session-scoped check reservation, bounded execution, input digest
+  binding, structured results, correction/blocking on failures, and mandatory
+  regression of all enrolled recipes at the last milestone. No implicit owner
+  acceptance; unconfigured methods still require ordinary advisory reporting.
+- Metadata-only check telemetry and MCP status, CLI enrollment/inspection/clear,
+  native browser sandbox retained, numeric loop and motion measurements, and
+  static launch/capture failure reasons. Independent host review stays separate.
+- Real local subprocess and JUnit tests, synthetic capture comparison and scoped
+  API/workflow tests. Actual target nono/Chromium and OpenCode request timeout
+  behavior, semantic artifact validation, calibrated thresholds and comparative
+  result quality remain qualification items.

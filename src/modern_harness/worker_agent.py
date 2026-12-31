@@ -486,6 +486,14 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             visual_path.write_text(visual_spec.model_dump_json())
             visual_path.chmod(0o600)
             generated["mcp"]["servers"]["harness_knowledge"]["environment"]["HARNESS_VISUAL_CAPTURE_SPEC"] = str(visual_path)
+        if project_root() is not None and not check and not refresh_only and os.getenv("HARNESS_PROJECT_CHECKS"):
+            from .iteration_checks import ResolvedPolicy
+            checks=ResolvedPolicy.model_validate_json(os.environ["HARNESS_PROJECT_CHECKS"])
+            if checks.checks:
+                checks_path=config_dir / "goal-checks.json"
+                checks_path.write_text(checks.model_dump_json())
+                checks_path.chmod(0o600)
+                generated["mcp"]["servers"]["harness_knowledge"]["environment"]["HARNESS_GOAL_CHECKS_SPEC"]=str(checks_path)
         file = config_dir / "opencode.json"
         file.write_text(json.dumps(generated, indent=2))
         file.chmod(0o600)

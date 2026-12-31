@@ -1,0 +1,309 @@
+"""Owner-defined measurements of current artifacts, inside the existing nono session.
+
+Only fixed recipes and owner-approved tool aliases. No new host IPC, no shell
+via this API, no browser installation, and no new grants. Output is bounded
+and metadata-only; never elevated to host/owner evidence.
+"""
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .check_contracts import CheckDescriptor, CheckId, CheckResult, Method, MAX_CHECKS
+from .visual_capture import input_digest, relative_path, read_regular
+from .verification import execute, succeeded, junit_counts
+from .project_tools import TOOL_NAMES, resolve_tools
+
+MAX_CONFIG = 48_000
+MAX_RUN_SECONDS = 240
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Recipe(Strict):
+    id: CheckId
+    methods: tuple[Method, ...] = Field(min_length=1,max_length=5)
+    phase: Literal["milestone","final"] = "milestone"
+    inputs: tuple[str, ...] = Field(min_length=1,max_length=32)
+    timeout_seconds: int = Field(default=60,ge=1,le=180)
+
+    @model_validator(mode="after")
+    def common(self):
+        if len(set(self.methods)) != len(self.methods) or len(set(self.inputs)) != len(self.inputs):
+            raise ValueError("Duplicate check methods or inputs")
+        for value in self.inputs:
+            relative_path(value)
+        return self
+
+
+class CommandRecipe(Recipe):
+    kind: Literal["command"]
+    tool: str
+    args: tuple[str, ...] = Field(default=(),max_length=40)
+    junit: bool = False
+
+    @model_validator(mode="after")
+    def command(self):
+        if self.tool not in TOOL_NAMES or self.tool == "chromium":
+            raise ValueError("Select an approved non-browser tool alias")
+        if any(not v or len(v)>1000 or any(ord(c)<32 for c in v) for v in self.args):
+            raise ValueError("Invalid fixed check arguments")
+        if self.args.count("{junit}") != int(self.junit) or any("{junit}" in x and x!="{junit}" for x in self.args):
+            raise ValueError("JUnit checks need one standalone report placeholder")
+        return self
+
+
+class BrowserRecipe(Recipe):
+    kind: Literal["browser"]
+    entry: str = "index.html"
+    times_ms: tuple[int, ...] = Field(default=(0,1000,2000),min_length=1,max_length=8)
+    width: int = Field(default=1024,ge=320,le=1600)
+    height: int = Field(default=768,ge=240,le=1200)
+    require_webgl: bool = False
+    max_loop_mae: float | None = Field(default=None,ge=0,le=1,allow_inf_nan=False)
+    min_motion_fraction: float | None = Field(default=None,gt=0,le=1,allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def timeline(self):
+        relative_path(self.entry)
+        if self.entry not in self.inputs or Path(self.entry).suffix.lower() not in (".html",".htm"):
+            raise ValueError("Browser entry must be an enrolled HTML input")
+        if tuple(sorted(set(self.times_ms))) != self.times_ms or any(t<0 or t>60000 for t in self.times_ms):
+            raise ValueError("Use distinct increasing capture times up to 60000 ms")
+        if self.max_loop_mae is not None and (len(self.times_ms)<2 or self.times_ms[0]!=0):
+            raise ValueError("Loop comparison requires capture at zero and the intended loop endpoint")
+        if self.min_motion_fraction is not None and len(self.times_ms)<3:
+            raise ValueError("Motion check requires at least three captures")
+        return self
+
+
+CheckRecipe = Annotated[CommandRecipe | BrowserRecipe,Field(discriminator="kind")]
+
+
+class CheckPolicy(Strict):
+    recipes: tuple[CheckRecipe, ...] = Field(default=(),max_length=MAX_CHECKS)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if len({r.id for r in self.recipes}) != len(self.recipes):
+            raise ValueError("Duplicate check identity")
+        if sum(r.timeout_seconds for r in self.recipes)>MAX_RUN_SECONDS:
+            raise ValueError("Combined check time budget exceeds 240 seconds")
+        if len(self.model_dump_json().encode())>MAX_CONFIG:
+            raise ValueError("Check policy too large")
+        return self
+
+
+class ResolvedCheck(Strict):
+    recipe: CheckRecipe
+    executable: str
+    descriptor: CheckDescriptor
+
+    @model_validator(mode="after")
+    def bind(self):
+        if not Path(self.executable).is_absolute() or describe(self.recipe,self.executable)!=self.descriptor:
+            raise ValueError("Check recipe identity mismatch")
+        return self
+
+
+class ResolvedPolicy(Strict):
+    checks: tuple[ResolvedCheck, ...] = Field(default=(),max_length=MAX_CHECKS)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        CheckPolicy(recipes=tuple(v.recipe for v in self.checks))
+        if len(self.model_dump_json().encode())>MAX_CONFIG:
+            raise ValueError("Resolved check policy too large")
+        return self
+
+    @property
+    def descriptors(self):
+        return tuple(v.descriptor for v in self.checks)
+
+
+def describe(recipe, executable):
+    # Only the digest of the local recipe and tool path enters the gateway.
+    raw=json.dumps({"recipe":recipe.model_dump(mode="json"),"executable":executable},
+                   sort_keys=True,separators=(",",":")).encode()
+    return CheckDescriptor(id=recipe.id,kind=recipe.kind,methods=recipe.methods,phase=recipe.phase,digest=sha256(raw).hexdigest())
+
+
+def resolve(policy, tools, *, goal_workflow, browser_check):
+    if policy.recipes and not goal_workflow:
+        raise ValueError("Enable goal_workflow before enrolling iteration checks")
+    found=[]
+    for recipe in policy.recipes:
+        alias = "chromium" if recipe.kind=="browser" else recipe.tool
+        if recipe.kind=="browser" and not browser_check:
+            raise ValueError("Browser iteration checks require browser_check")
+        if alias not in tools:
+            raise ValueError("Iteration check tool is not approved for this project: "+alias)
+        # Exact already owner-selected tool installation, not agent PATH lookup.
+        path=resolve_tools({alias:tools[alias]})[alias]
+        found.append(ResolvedCheck(recipe=recipe,executable=str(path),descriptor=describe(recipe,str(path))))
+    return ResolvedPolicy(checks=tuple(found))
+
+
+def safe_env(folder):
+    # Credential-free child environment. The actual filesystem and network
+    # boundary is the already-running nono, not environment filtering.
+    env={k:v for k,v in os.environ.items() if k in ("PATH","LANG","LC_ALL","LC_CTYPE","HARNESS_TOOL_EVENTS",
+                    "HARNESS_PROJECT_RUNTIME","HARNESS_PROJECT_SESSION_ID")}
+    env.update(HOME=str(folder),XDG_CACHE_HOME=str(folder),XDG_CONFIG_HOME=str(folder),
+               XDG_DATA_HOME=str(folder),XDG_STATE_HOME=str(folder),XDG_RUNTIME_DIR=str(folder),
+               TMPDIR=str(folder),NPM_CONFIG_OFFLINE="true",NPM_CONFIG_IGNORE_SCRIPTS="true",PIP_NO_INDEX="1")
+    from .tool_telemetry import trace_headers
+    trace=trace_headers()
+    if trace:
+        env.update(HARNESS_CHECK_TRACE=trace["X-Harness-Trace"],HARNESS_CHECK_PARENT=trace["X-Harness-Parent-Span"])
+    return env
+
+
+def image_metrics(root, times, width, height):
+    """Fixed-camera RGB comparisons; no semantic/physics inference."""
+    import io
+    from PIL import Image, ImageChops
+    manifest=json.loads(read_regular(root,"capture.json",64_000))
+    if (manifest.get("schema")!=1 or manifest.get("clock")!="playwright_virtual_time" or
+            manifest.get("functional_animation_verified") is not False or type(manifest.get("webgl_available")) is not bool):
+        raise ValueError("Unexpected capture manifest")
+    rows=manifest["captures"]
+    if len(rows)!=len(times):
+        raise ValueError("Incomplete captures")
+    images=[]
+    for i,(row,t) in enumerate(zip(rows,times,strict=True),1):
+        name=f"view-{i}.png"
+        raw=read_regular(root,name,8*1024*1024)
+        if row.get("file")!=name or row.get("time_ms")!=t or sha256(raw).hexdigest()!=row.get("sha256"):
+            raise ValueError("Capture identity mismatch")
+        try:
+            with Image.open(io.BytesIO(raw)) as im:
+                if im.format!="PNG" or im.size!=(width,height):
+                    raise ValueError("Unexpected capture dimensions")
+                images.append(im.convert("RGB"))
+        except Image.DecompressionBombError as exc:
+            raise ValueError("Oversized capture image") from exc
+    def diff(a,b):
+        d=ImageChops.difference(a,b)
+        hist=d.histogram()
+        mean=sum((i%256)*v for i,v in enumerate(hist))/(3*width*height*255)
+        # A pixel is moving if any channel differs by more than 8/255.
+        r,g,b=d.split()
+        mx=ImageChops.lighter(ImageChops.lighter(r,g),b)
+        fraction=sum(mx.histogram()[9:])/(width*height)
+        return round(mean,6),round(fraction,6)
+    loop=diff(images[0],images[-1])[0] if len(images)>1 else None
+    # The interior samples must change; an endpoint jump alone is not motion.
+    motion=max((diff(images[0],im)[1] for im in (images[1:-1] if len(images)>2 else images[1:])),default=0.0)
+    return {"webgl":manifest["webgl_available"],"loop_mae":loop,"motion_fraction":motion,
+            "execution_digest":sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode()).hexdigest()}
+
+
+def run_check(item,root):
+    from .tool_telemetry import observe
+    with observe("verification","check") as span:
+        value=_run_check(item,root)
+        span["outcome"]="completed" if value.outcome=="passed" else "failed" if value.outcome=="failed" else "incomplete"
+        return value
+
+
+def _run_check(item, root):
+    recipe=item.recipe
+    start=time.monotonic()
+    fields={"id":recipe.id,"digest":item.descriptor.digest,"kind":recipe.kind}
+    def result(outcome,reason,**data):
+        return CheckResult(**fields,outcome=outcome,reason=reason,
+                           duration_ms=min(3_600_000,int((time.monotonic()-start)*1000)),**data)
+    try:
+        before=input_digest(root,recipe)
+    except (OSError,ValueError):
+        return result("incomplete","input_unavailable")
+    try:
+        with tempfile.TemporaryDirectory(prefix=".harness-check-",dir=root) as work:
+            folder=Path(work)
+            env=safe_env(folder)
+            if recipe.kind=="command":
+                junit=folder/"junit.xml"
+                argv=[item.executable,*[str(junit) if a=="{junit}" else a for a in recipe.args]]
+                execution=execute(argv,root,recipe.timeout_seconds,max_output=2*1024*1024,env=env)
+                meta={"exit_code":execution.get("exit_code"),"execution_digest":execution["output_sha256"]}
+                reason="completed" if succeeded(execution) else ("timeout" if execution["termination"]=="timeout" else
+                    "budget" if execution["termination"]=="output_limit" else "execution_unavailable" if execution["termination"] else "exit_nonzero")
+                if recipe.junit:
+                    try:
+                        counts=junit_counts(junit)
+                        meta.update({k:counts[k] for k in ("tests","failures","errors","skipped")})
+                        meta["execution_digest"]=sha256((meta["execution_digest"]+counts["junit_sha256"]).encode()).hexdigest()
+                        if reason in ("completed","exit_nonzero") and (not counts["tests"] or any(counts[k] for k in ("failures","errors","skipped"))):
+                            reason="junit_failed"
+                    except (ValueError,OSError):
+                        if reason=="completed":
+                            reason="junit_missing"
+            else:
+                argv=[sys.executable,"-I","-m","modern_harness.html_capture",recipe.entry,str(folder),
+                      "--browser-executable",item.executable,"--deterministic","--width",str(recipe.width),
+                      "--height",str(recipe.height),"--times-ms",*map(str,recipe.times_ms)]
+                execution=execute(argv,root,recipe.timeout_seconds,max_output=2*1024*1024,env=env,telemetry_component="browser")
+                meta={"exit_code":execution.get("exit_code"),"execution_digest":execution["output_sha256"]}
+                reason="timeout" if execution["termination"]=="timeout" else "capture_failed"
+                if reason=="capture_failed" and not succeeded(execution):
+                    try:
+                        failure=json.loads(read_regular(folder,"capture-failure.json",512))
+                        if failure.get("reason") in ("browser_missing","browser_launch_failed","browser_navigation_failed",
+                                                       "browser_page_failed","browser_snapshot_failed"):
+                            reason=failure["reason"]
+                    except (ValueError,OSError,TypeError,AttributeError):
+                        pass
+                if succeeded(execution):
+                    try:
+                        meta.update(image_metrics(folder,recipe.times_ms,recipe.width,recipe.height))
+                        reason=("webgl_missing" if recipe.require_webgl and not meta["webgl"] else
+                                "loop_difference" if recipe.max_loop_mae is not None and meta["loop_mae"]>recipe.max_loop_mae else
+                                "motion_missing" if recipe.min_motion_fraction is not None and meta["motion_fraction"]<recipe.min_motion_fraction else
+                                "completed")
+                    except (ValueError,OSError,KeyError,TypeError):
+                        reason="invalid_capture"
+            # Every passing result is bound to the exact enrolled inputs and
+            # never re-used after an attempted subsequent edit.
+            try:
+                unchanged=input_digest(root,recipe)==before
+            except (OSError,ValueError):
+                unchanged=False
+            if not unchanged:
+                return result("incomplete","input_changed")
+            if reason=="completed":
+                return result("passed",reason,snapshot=before,**meta)
+            failed=reason in ("exit_nonzero","junit_failed","webgl_missing","loop_difference","motion_missing")
+            return result("failed" if failed else "incomplete",reason,snapshot=before,**meta)
+    except (ValueError,OSError,KeyError,TypeError,RuntimeError):
+        return result("incomplete","execution_unavailable")
+
+
+def run_reserved(policy, descriptors, root):
+    by_id={v.descriptor.id:v for v in policy.checks}
+    if any(d.id not in by_id or by_id[d.id].descriptor!=d for d in descriptors):
+        raise ValueError("Reserved check is not in the owner-enrolled policy")
+    results=[]
+    for d in descriptors:
+        results.append(run_check(by_id[d.id],root))
+    # A later recipe may modify files checked by an earlier one. Recheck
+    # every observed snapshot after the entire suite before advancing.
+    for index,value in enumerate(results):
+        if value.snapshot is None:
+            continue
+        try:
+            unchanged=input_digest(root,by_id[value.id].recipe)==value.snapshot
+        except (OSError,ValueError):
+            unchanged=False
+        if not unchanged:
+            results[index]=CheckResult(id=value.id,digest=value.digest,kind=value.kind,
+                outcome="incomplete",reason="input_changed",duration_ms=value.duration_ms)
+    return tuple(results)

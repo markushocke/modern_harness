@@ -125,6 +125,9 @@ def project_config(cfg, project):
     summary = {name: bool(getattr(intel,name)) for name in
                ("watch_files","task_context","code_graph","learning","public_research",
                 "session_memory","semantic_navigation")}
+    from .iteration_checks import resolve
+    resolved=resolve(project.checks,cfg.agent.tools,goal_workflow=policy.goal_workflow,browser_check=policy.browser_check)
+    summary.update(goal_checks=[d.model_dump(mode="json") for d in resolved.descriptors])
     summary.update(lifecycle=life.enabled, live_research=live is not None,
                    deep_research=bool(live and live.deep), visual_research=bool(live and live.deep and live.deep.visual),
                    artifact_review=artifact, notes=policy.notes, browser_check=policy.browser_check, goal_workflow=policy.goal_workflow,

@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .project_namespace import ProjectGeneration
 from .project_capabilities import Capabilities
+from .iteration_checks import CheckPolicy
 from .worker_services import state_dir as deployment_state
 from .workspaces import Checkout, Selection, validate_selection, valid_name
 
@@ -37,6 +38,7 @@ class Project(ProjectGeneration):
     port: int | None = Field(default=None, ge=1024, le=65535)
     configuration_revision: str | None = None
     capabilities: Capabilities = Field(default_factory=Capabilities)
+    checks: CheckPolicy = Field(default_factory=CheckPolicy)
 
     def selection(self):
         return validate_selection(self.primary, [Checkout(r.name, Path(r.root), r.access)
@@ -187,4 +189,5 @@ class Registry:
 def revision(cfg, project):
     return sha256(json.dumps({"worker": cfg.model_dump(mode="json"),
                               "resources": [r.model_dump() for r in project.resources],
-                              "port": project.port, "capabilities": project.capabilities.model_dump()}, sort_keys=True).encode()).hexdigest()
+                              "port": project.port, "capabilities": project.capabilities.model_dump(),
+                              "checks": project.checks.model_dump(mode="json")}, sort_keys=True).encode()).hexdigest()

@@ -12,6 +12,8 @@ import sqlite3
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
+from .check_contracts import CheckRun, CheckResult, MAX_CHECKS, MAX_CHECK_RUNS, MAX_RETAINED_RUNS
+
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 MAX_OBJECTIVE = 4000
@@ -103,6 +105,12 @@ class Attempt(Strict):
     outcome: Literal["reported", "needs_revision", "blocked"]
     observation: Short
     next_action: Short
+    check_run: UUID | None = None
+
+
+class CheckFinish(Strict):
+    run_id: UUID
+    results: tuple[CheckResult, ...] = Field(min_length=1,max_length=MAX_CHECKS)
 
 
 class ResearchEvidence(Strict):
@@ -143,6 +151,22 @@ class GoalState(Strict):
     attempts: tuple[Attempt, ...] = Field(default=(), max_length=24)
     evidence: tuple[HostEvidence, ...] = Field(default=(), max_length=24)
     reviews: tuple[OwnerReview, ...] = Field(default=(), max_length=10)
+    check_count: int = Field(default=0,ge=0,le=MAX_CHECK_RUNS)
+    check_runs: tuple[CheckRun,...] = Field(default=(),max_length=MAX_RETAINED_RUNS)
+
+    def relevant_checks(self, descriptors, milestone):
+        if not self.proposal:
+            return ()
+        step=next((m for m in self.proposal.milestones if m.id==milestone),None)
+        if step is None:
+            return ()
+        methods={c.method for c in self.proposal.criteria if c.id in step.criteria}
+        # Final milestone always reruns the complete owner-enrolled suite.
+        # This catches cross-milestone regressions and supports final-only
+        # integration checks without blocking foundational implementation.
+        if self.proposal.milestones[-1].id==milestone:
+            return tuple(descriptors)
+        return tuple(d for d in descriptors if d.phase=="milestone" and methods.intersection(d.methods))
 
     @property
     def objective_digest(self):
@@ -185,6 +209,7 @@ class GoalState(Strict):
         return {**self.model_dump(mode="json"), "status": self.status(),
                 "next_milestone": self.next_milestone(), "objective_digest": self.objective_digest,
                 "remaining_model_calls": MAX_MODEL_CALLS-self.model_calls,
+                "remaining_check_runs":MAX_CHECK_RUNS-self.check_count,
                 "note": "Model review and reported progress are advisory; owner acceptance applies to recorded observations only."}
 
     def context(self):
@@ -203,12 +228,13 @@ class GoalState(Strict):
                 "last_attempt": rows, "research": self.research,
                 "research_notes_untrusted": [r.model_dump(mode="json") for r in self.research_notes[:2]],
                 "owner_reviews": [r.model_dump(mode="json") for r in self.reviews],
+                "sandbox_checks_advisory": [r.model_dump(mode="json",exclude_none=True) for r in self.check_runs if r.milestone==step][-1:],
                 "observations": [{"kind": e.kind, "outcome": e.outcome, "observation": e.observation} for e in self.evidence[-3:]]}
 
 
 class Change(Strict):
     revision: int = Field(ge=0)
-    action: Literal["begin", "reserve_model", "proposal", "critique", "research_reserve", "research_result", "progress", "evidence", "owner_review", "owner_set"]
+    action: Literal["begin", "reserve_model", "proposal", "critique", "research_reserve", "research_result", "progress", "evidence", "owner_review", "owner_set", "check_start", "check_finish"]
     objective: Objective | None = None
     proposal: GoalProposal | None = None
     critique: GoalCritique | None = None
@@ -216,12 +242,15 @@ class Change(Strict):
     evidence: HostEvidence | None = None
     review: OwnerReview | None = None
     research_notes: tuple[ResearchEvidence, ...] | None = Field(default=None, max_length=6)
+    check_milestone: Id | None = None
+    check_finish: CheckFinish | None = None
 
     @model_validator(mode="after")
     def payload(self):
         field = {"begin":"objective", "owner_set":"objective", "proposal":"proposal", "critique":"critique",
-                 "progress":"attempt", "evidence":"evidence", "owner_review":"review", "research_result":"research_notes"}.get(self.action)
-        supplied = {n for n in ("objective", "proposal", "critique", "attempt", "evidence", "review", "research_notes") if getattr(self,n) is not None}
+                 "progress":"attempt", "evidence":"evidence", "owner_review":"review", "research_result":"research_notes",
+                 "check_start":"check_milestone","check_finish":"check_finish"}.get(self.action)
+        supplied = {n for n in ("objective", "proposal", "critique", "attempt", "evidence", "review", "research_notes", "check_milestone", "check_finish") if getattr(self,n) is not None}
         if supplied != ({field} if field else set()):
             raise ValueError("Mutation must have exactly the declared payload")
         return self
@@ -231,7 +260,7 @@ class GoalConflict(ValueError):
     pass
 
 
-def changed(state, command, *, owner=False):
+def changed(state, command, *, owner=False, descriptors=(), session=None):
     """Pure state transition; storage supplies revision and atomicity."""
     if command.revision != (state.revision if state else 0):
         raise GoalConflict("Objective changed; reload current revision")
@@ -272,6 +301,34 @@ def changed(state, command, *, owner=False):
         patch.update(research="retrieved" if command.research_notes else "incomplete",
                      research_digests=tuple(dict.fromkeys(r.digest for r in command.research_notes)),
                      research_notes=command.research_notes)
+    elif action == "check_start":
+        step=command.check_milestone
+        if session is None or state.status() not in ("in_progress","blocked","correction_required") or state.next_milestone()!=step:
+            raise GoalConflict("Check requires the current actionable milestone")
+        relevant=state.relevant_checks(descriptors,step)
+        if (not relevant or state.check_count>=MAX_CHECK_RUNS
+                or sum(a.milestone==step for a in state.attempts)>=MAX_ATTEMPTS):
+            raise GoalConflict("No enrolled checks or objective/milestone check budget exhausted")
+        prior=list(state.check_runs)
+        if prior and prior[-1].status=="running":
+            old=prior[-1]
+            if old.session==session and (stamp-old.started_at).total_seconds()<300:
+                raise GoalConflict("A check run is already active")
+            prior[-1]=old.model_copy(update={"status":"interrupted"})
+        run=CheckRun(id=uuid4(),session=session,milestone=step,started_at=stamp,checks=relevant)
+        patch.update(check_count=state.check_count+1,check_runs=tuple((*prior,run)[-MAX_RETAINED_RUNS:]),reviews=())
+    elif action == "check_finish":
+        if not state.check_runs:
+            raise GoalConflict("No active check reservation")
+        run=state.check_runs[-1]
+        finish=command.check_finish
+        if (run.status!="running" or run.id!=finish.run_id or run.session!=session
+                or state.relevant_checks(descriptors,run.milestone)!=run.checks
+                or (stamp-run.started_at).total_seconds()>300):
+            raise GoalConflict("Check reservation is stale or outside scope")
+        completed=CheckRun.model_validate({**run.model_dump(),"status":"completed","results":finish.results,
+                                           "finished_revision":revision})
+        patch.update(check_runs=(*state.check_runs[:-1],completed),reviews=())
     elif action == "progress":
         a = command.attempt
         if not state.proposal or not state.proposal.applicable or not state.critique or not state.critique.accepted or state.status() == "owner_accepted":
@@ -287,6 +344,16 @@ def changed(state, command, *, owner=False):
             raise GoalConflict("Cannot report a later or already reported step")
         if sum(x.milestone == a.milestone for x in state.attempts) >= MAX_ATTEMPTS:
             raise GoalConflict("Milestone iteration budget exhausted")
+        relevant=state.relevant_checks(descriptors,a.milestone)
+        run=state.check_runs[-1] if state.check_runs else None
+        if run and run.status=="running" and run.session==session and (stamp-run.started_at).total_seconds()<300:
+            raise GoalConflict("Wait for the active check run")
+        if a.check_run is not None or (relevant and a.outcome=="reported"):
+            if (not run or run.id!=a.check_run or run.milestone!=a.milestone or run.session!=session
+                    or run.status!="completed" or run.finished_revision!=state.revision or run.checks!=relevant):
+                raise GoalConflict("Progress requires a fresh observation of enrolled checks")
+            if a.outcome=="reported" and not run.passed:
+                raise GoalConflict("Enrolled checks requested correction or are incomplete")
         # Reopening invalidates downstream reports, not the historical log
         # (revision history preserves them). Retain previous attempts so their
         # budgets cannot be reset. next_milestone remains blocked on this step.
@@ -332,12 +399,12 @@ class GoalStore:
             return [GoalState.model_validate_json(row[0]) for row in db.execute(
                 "SELECT document FROM objective ORDER BY revision DESC LIMIT ?", (min(MAX_HISTORY,limit),))]
 
-    def apply(self, command, *, owner=False):
+    def apply(self, command, *, owner=False, descriptors=(), session=None):
         command = Change.model_validate(command)
         with closing(self._open()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             previous = self._latest(db)
-            state = changed(previous, command, owner=owner)
+            state = changed(previous, command, owner=owner, descriptors=descriptors, session=session)
             if state == previous:
                 return state
             raw = state.model_dump_json()
