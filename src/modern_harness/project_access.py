@@ -170,6 +170,8 @@ VIEWER_ROUTES = {
 
 def allowed_route(method, path, grant=None):
     if grant is not None:
+        if path == "/internal/projects/goal":
+            return not grant.read_only and grant.goal_workflow and method in ("GET", "POST")
         if grant.read_only:
             return ((method,path) in VIEWER_ROUTES or
                     (method=="GET" and re.fullmatch(r"/learning/candidates/[0-9]+",path)))
@@ -217,7 +219,7 @@ class ScopedMiddleware:
             # routes can continue. Unknown routes are fenced by default.
             if request.url.path in ("/health", "/metrics", "/metrics/",
                     "/internal/projects/session", "/internal/projects/scope",
-                    "/internal/projects/reset", "/internal/projects/revoke", "/internal/projects/viewer",
+                    "/internal/projects/reset", "/internal/projects/revoke", "/internal/projects/viewer", "/internal/projects/goal-owner",
                     "/explorer", "/explorer/", "/explorer/style.css", "/explorer/app.js",
                     "/internal/projects/legacy-inventory", "/internal/projects/legacy-freeze",
                     "/internal/projects/legacy-backup", "/internal/projects/legacy-thaw"):
@@ -250,7 +252,8 @@ class ScopedMiddleware:
         if error is not None:
             return await error(scope, receive, send)
         context = storage_scope.set(StorageScope(grant, grant))
-        record = not grant.read_only and not request.url.path.startswith("/internal/")
+        record = not grant.read_only and (not request.url.path.startswith("/internal/")
+                                          or request.url.path == "/internal/projects/goal")
         stage = re.sub(r"/[0-9]+", "/id", request.url.path).strip("/").replace("/", "_").replace("-", "_")
         from .project_events import request_correlation
         trace,parent=request_correlation(request.headers)
@@ -415,6 +418,105 @@ def configure_routes(app, legacy_key, admin_key):
         rows, lost = project_event_store(active.grant).snapshot(
             session=active.grant.session_id, after=after, limit=256)
         return JSONResponse({"events":rows, "known_lost":lost},headers={"Cache-Control":"no-store"})
+
+    # Goal storage is distinct from searchable Knowledge and cannot grant tools
+    # or mutate a project's access. Model-writable transitions are advisory;
+    # only independent admin-authenticated host/owner operations admit evidence.
+    from .goal_workflow import GoalStore, Change, GoalConflict, MAX_STATE_BYTES
+
+    def objective_store(generation):
+        return GoalStore(project_storage_root() / generation.namespace / "goal.db")
+
+    async def objective_body(request):
+        import asyncio
+        try:
+            raw = bytearray()
+            async with asyncio.timeout(10):
+                async for part in request.stream():
+                    raw.extend(part)
+                    if len(raw) > MAX_STATE_BYTES:
+                        raise HTTPException(413, "Objective request exceeds budget")
+            return json.loads(raw)
+        except (ValueError, TimeoutError, RecursionError):
+            raise HTTPException(400, "Invalid objective request") from None
+
+    def active_objective():
+        scope = storage_scope.get()
+        if scope is None or scope.grant is None or scope.grant.read_only or not scope.grant.goal_workflow:
+            raise HTTPException(403, "Project objective capability required")
+        return objective_store(scope.generation)
+
+    def objective_response(state):
+        return JSONResponse({"goal": state.view() if state else None}, headers={"Cache-Control": "no-store"})
+
+    def mutate(store, change, owner=False):
+        try:
+            return objective_response(store.apply(change, owner=owner))
+        except PermissionError:
+            raise HTTPException(403, "Owner-only objective operation") from None
+        except GoalConflict as exc:
+            raise HTTPException(409, str(exc)) from None
+        except ValueError:
+            raise HTTPException(400, "Invalid objective transition") from None
+
+    @router.get("/goal")
+    def read_goal():
+        return objective_response(active_objective().read())
+
+    @router.post("/goal")
+    async def change_goal(request: Request):
+        store = active_objective()
+        try:
+            change = Change.model_validate(await objective_body(request))
+        except ValueError:
+            raise HTTPException(400, "Invalid objective mutation") from None
+        return await anyio.to_thread.run_sync(mutate, store, change)
+
+    @router.post("/goal-owner")
+    async def owner_goal(request: Request):
+        require_admin(request, legacy_key, admin_key)
+        try:
+            data = await objective_body(request)
+            if not isinstance(data, dict) or set(data) - {"scope", "change", "history"} or "scope" not in data:
+                raise ValueError("Invalid envelope")
+            generation = ProjectGeneration.model_validate(data["scope"])
+            change = Change.model_validate(data["change"]) if "change" in data else None
+            history = data.get("history", False)
+            if type(history) is not bool or (history and change):
+                raise ValueError("Invalid objective operation")
+        except (ValueError, KeyError, TypeError):
+            raise HTTPException(400, "Invalid owner objective request") from None
+
+        def operate():
+            # Exact generation admission and lock also serialize with reset.
+            pid, gen = str(generation.project_id), generation.generation
+            with LOCK, database() as db:
+                row = db.execute("SELECT generation,state FROM projects WHERE id=?", (pid,)).fetchone()
+                if row is None and gen == 1:
+                    if change is not None and change.action == "owner_set":
+                        db.execute("INSERT INTO projects VALUES (?,1,'active')", (pid,))
+                    elif change is None:
+                        return objective_response(None)
+                    else:
+                        raise HTTPException(409, "Unknown project generation")
+                elif row != (gen, "active"):
+                    raise HTTPException(409, "Project generation unavailable")
+                if change is not None:
+                    # Owners replace objectives/review the final artifact only
+                    # while the project writer is inactive. No live takeover.
+                    if ACTIVE.get(generation.namespace) or db.execute(
+                            "SELECT 1 FROM grants WHERE project=? AND expires>?",(pid,time.time())).fetchone():
+                        raise HTTPException(409, "Stop the project before owner objective changes")
+                    return mutate(objective_store(generation), change, True)
+                if history:
+                    rows = objective_store(generation).history()
+                    # Bounded audit summaries; don't repeat raw goal documents.
+                    return JSONResponse({"history": [{"revision": r.revision, "id":str(r.id),
+                        "updated_at": r.updated_at.isoformat(), "status":r.status(),
+                        "model_calls":r.model_calls,"attempts":len(r.attempts),"evidence":len(r.evidence)} for r in rows]},
+                        headers={"Cache-Control":"no-store"})
+                return objective_response(objective_store(generation).read())
+        return await anyio.to_thread.run_sync(operate)
 
     @router.post("/reset")
     def reset(generation: ProjectGeneration, request: Request, delete: bool = False):

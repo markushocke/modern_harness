@@ -117,3 +117,17 @@ See [project operations](docs/project-operations.md) for actual behavior and
 limitations, including unresolved target-host qualification, legacy cleanup
 and full event coverage. Native scheduling stays with the backend; see
 [Strata serving concurrency](docs/strata-concurrency.md).
+
+#### Goal-oriented project execution
+
+An enrolled project may persist one active objective per generation in a
+bounded Knowledge-side SQLite revision journal. The existing Intelligence
+Gateway uses the same local inference route to draft and critique a structured
+objective, and the existing discovery broker for a bounded public-gap research
+round. It prioritizes the current goal packet over automatically retrieved
+context. Scoped MCP tools record advisory milestone attempts via revision
+compare-and-set; separate administrative operations attach host receipts and
+owner decisions. No agent assertion is promoted to a trusted receipt. Reset
+removes this state with the generation. Native inference scheduling,
+artifact-specific test recipes and actual model/visual quality remain distinct
+from workflow qualification.

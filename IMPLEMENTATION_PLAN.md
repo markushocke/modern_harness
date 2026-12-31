@@ -482,3 +482,21 @@ fully accepted from mocked/unit tests alone.
   graph resolver or automatic native installation/registry proxy yet.
 - Actual target nono Unix socket mediation, wrapper dependencies and public
   registry connectivity still require real worker qualification.
+
+### Seventh implementation increment — Persistent objective and quality loop
+
+- Optional normal-project capability: immutable user objective, structured
+  vision/acceptance criteria, dependency-ordered milestones and explicit gaps.
+- Bounded sequential local draft and independent critique, with one targeted
+  automatic public-gap research round using existing admission and budgets.
+- Generation-scoped SQLite revision state, compare-and-set mutations, prioritized
+  goal context across compaction, scoped MCP status/progress and bounded
+  corrective iterations. No new scheduler or sandbox permissions.
+- Separate model advisory judgments, reported attempts, actual host-observed
+  validation receipts and explicit owner acceptance. Relevant visual-review
+  state feeds the next milestone; host browser/build/visual receipts are kept
+  distinct from criterion acceptance.
+- Metadata-only goal telemetry, CLI objective/history/review, owner-only
+  mutation and generation reset coverage. Automatic arbitrary test synthesis,
+  calibrated quality scoring, real multimodal and Strata performance, and
+  comparative quality acceptance remain open.

@@ -354,7 +354,7 @@ def suggest_topics(scope, query, selected, queue):
 
 
 async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None, on_local_failure=None,
-                 *, tokenizer=None, request_limit=DEFAULT_REQUEST_BYTES, on_budget=None):
+                 *, tokenizer=None, request_limit=DEFAULT_REQUEST_BYTES, on_budget=None, goal_blocks=(), on_goal=None):
     # Tokenizers and multi-megabyte JSON accounting must not stall unrelated
     # HTTP/stream requests on the event loop. This is not an inference queue.
     try:
@@ -365,6 +365,8 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None,
     if budget is not None and on_budget is not None:
         on_budget(budget.metadata())
     if query is None:
+        if goal_blocks and on_goal:
+            on_goal(outcome)
         return raw, outcome, []
     try:
         # Exact prior user message, not raw conversation or a client-claimed
@@ -374,6 +376,33 @@ async def enrich(body, raw, scope, http, cache, topic_queue, live_discover=None,
         turn = await anyio.to_thread.run_sync(lambda: hashlib.sha256(encode(body["messages"][:pos + 1])).digest())
     except (ValueError, UnicodeError, RecursionError):
         return raw, "unsupported", []
+    # The durable objective takes precedence over retrieved context. Preserve
+    # the original query and turn digest for retrieval/cache, and count the
+    # actual amended request before considering additional reference blocks.
+    if goal_blocks:
+        injected = None
+        for block in goal_blocks:
+            injected = await anyio.to_thread.run_sync(_inject, body, raw, pos, block, budget)
+            if injected is not None:
+                break
+        if on_goal:
+            on_goal("injected" if injected is not None else "budget")
+        if injected is not None:
+            goal_bytes = len(injected) - len(raw)
+            raw, body = injected, json.loads(injected)
+            try:
+                _, updated, _, _ = await anyio.to_thread.run_sync(partial(query_and_budget, body, raw, scope,
+                    tokenizer=tokenizer, request_limit=request_limit))
+            except (ValueError, UnicodeError, RecursionError, RuntimeError):
+                updated = None
+            if updated is None or updated.remaining < 512 or updated.byte_allowance < 512:
+                return raw,"goal_only",[]
+            from dataclasses import replace
+            budget = replace(updated, byte_allowance=min(updated.byte_allowance, max(0, MAX_CONTEXT_BYTES-goal_bytes)))
+            if budget.byte_allowance < 512:
+                return raw,"goal_only",[]
+            if on_budget is not None:
+                on_budget(budget.metadata())
     if outcome == "continuation":
         cached = cache.get(turn)
         if cached is None:

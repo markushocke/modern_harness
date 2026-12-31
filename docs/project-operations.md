@@ -425,3 +425,114 @@ idle maintenance. See [Long-context operation](long-context.md) for tokenizer,
 timeout and configuration examples. Actual Strata scheduling and physical
 KV isolation remain deferred; native million-token capability and real
 OpenCode compaction behavior are not yet qualified.
+
+## Goal-oriented project execution (opt-in)
+
+This works with ordinary managed OpenCode projects, not a separate benchmark
+mode. Opt in by adding the following to the existing owner project capability
+file (the capability command replaces the entire file; retain all other
+desired selections):
+
+```toml
+goal_workflow = true
+```
+
+With the project stopped, apply the policy and optionally define its objective
+explicitly. Supply the actual user requirements (UTF-8, max 4000 characters).
+
+```sh
+harness project capabilities giraffe --file project-tools.toml
+harness project goal giraffe --file objective.txt
+harness project start giraffe --lan
+```
+
+An explicit objective is preferred. Otherwise the first eligible substantial
+text prompt (100–4000 characters, a tool-capable model request) may establish a
+goal. This is a conservative heuristic, not reliable task classification;
+the local model can mark automatic objectives inapplicable. Title generation,
+structured responses, short messages and obvious credential strings are not
+used for automatic goal enrollment. The owner's explicit goal is never
+automatically replaced or dismissed. While stopped, use
+`harness project goal giraffe --file objective.txt --replace` to replace it.
+
+The objective (which can include private task requirements) and its bounded
+revision history are stored on the trusted Knowledge server inside the
+project generation. This opt-in persists the task text beyond OpenCode
+compaction. Do not put credentials in the objective or progress observations.
+Raw objective/progress text is not included in exported telemetry. Reset/delete
+purges the goal database with that generation; replacing a goal does not
+purge its bounded revision history.
+
+The existing inference route drafts a concrete vision, explicit acceptance
+criteria and ordered milestones, then a separate critique checks the proposal.
+Both use the project's selected local model sequentially. There is no new
+scheduler, external model or sandbox permission. At most two qualification
+calls per request, four per objective, bounded by the configured context and
+output (at most 8192 output tokens per qualification call) and up to 600 seconds
+of added request preparation time (at most 300 seconds per call, also limited
+by the configured inference timeout). The existing live-research budget applies
+separately. Only material public knowledge gaps get one automatic targeted
+research round if enabled; additional public research remains explicit via MCP.
+Retrieved evidence is not verification. If qualification fails, ordinary
+agent work remains available and missing qualification stays visible.
+
+The worker provides goal_status and goal_progress when enabled. The current
+objective, milestone, critique, public evidence and relevant review status
+receive context priority before ordinary RAG. The agent reports concrete
+observations and a next corrective action, and may reopen a prior milestone;
+later progress has to be reported again. There are at most three reports per
+milestone. A reported milestone is not proof of quality. Exhaustion, blocked
+work and unqualified plans are explicit states, never success.
+
+Inspect status and metadata-only revision history while working:
+
+```sh
+harness project goal giraffe
+harness project goal giraffe --history
+harness project logs giraffe --component goal
+harness project telemetry giraffe
+```
+
+Use the existing host-configured verification recipe, enrolled visual review
+and/or offline browser timeline. Completed host-observed receipts are attached
+to the goal after the writer session ends or the owner runs browser-check.
+A local browser capture checks rendering; a visual model review assesses only
+observed appearance; a test receipt applies to the actual configured checks.
+None automatically accepts a criterion. For explicit owner review of a
+particular criterion, stop the project and create a local JSON file:
+
+```json
+{"criterion":"C1","outcome":"accepted","observation":"Compared rendered side views against the specified proportions."}
+```
+
+```sh
+harness project goal giraffe --review-file review.json
+```
+
+Use the actual criterion ID from goal status and `rejected` or `unverified` if
+appropriate. The state reaches owner_accepted only when all required criteria
+are explicitly accepted after all milestones were reported. Owner decisions
+are not independent signed attestations. Further progress or new evidence
+invalidates existing reviews.
+
+Deploy the matching new Knowledge and Intelligence Gateway revision on their
+owner host, and update the worker's installed Harness package before enabling
+this capability. An old gateway is rejected when it does not acknowledge the
+requested capability. Existing projects default off; no mandatory reset,
+migration, or additional runtime install is needed for enabling the workflow.
+Actual local Strata generation quality, OpenCode tool behavior, secure browser
+launch, multimodal support and comparative artifact quality remain target-host
+qualification; mock inference and API tests do not establish these properties.
+
+## Repository privacy
+
+Keep real owner-specific hostnames, LAN addresses, account names, workstation
+paths, keys, deployment files, captured session logs and generated state
+outside Git. Use reserved example names (e.g. `storage.example.internal`),
+synthetic network fixtures, home-relative paths and XDG/owner configuration.
+Do not add real values to examples, test fixtures, commit messages, or even
+privacy denylist patterns. Actual owner policy files can use an ignored
+`*.local.toml` filename. A repository hygiene test runs in the regular test
+suite and reports only file locations/categories for common private literals.
+This is a defense-in-depth heuristic, not a guarantee of secret detection;
+review the diff before publishing and keep credentials outside the checkout.

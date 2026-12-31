@@ -221,7 +221,7 @@ def live_web_question(gateway, token, question, *, transport=None, timeout_secon
     return json.loads(raw)
 
 
-def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True, packages=None) -> FastMCP:
+def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True, packages=None, goal_workflow=False) -> FastMCP:
     from .tool_telemetry import observed_mcp
     mcp = observed_mcp("mcp_knowledge","modern-harness-knowledge", instructions=(
         "Use list_repositories to locate explicitly approved checkout aliases and read/write access. "
@@ -244,7 +244,11 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
            "or visual approval based on an unreviewed capture." if visual_review else "")
         + (" For missing public dependencies use fetch_public_package, not arbitrary network downloads. "
            "Use exact public coordinates, verify the returned digest and install archives offline "
-           "inside the checkout; no host installation or dependency scripts." if packages else "")))
+           "inside the checkout; no host installation or dependency scripts." if packages else "")
+        + (" Work from the persistent project objective. Use goal_status before substantive edits "
+           "or after compaction. Report each milestone with goal_progress using its current revision. "
+           "Report concrete corrections and blockers, keep functioning versions. A reported milestone "
+           "is not a verified criterion or approval; exercise actual tools and tests, then report their limits." if goal_workflow else "")))
 
     @mcp.tool()
     def index_repository(force: bool = False, repository: str | None = None) -> dict:
@@ -383,6 +387,24 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
             Shares the managed session's research budget and does not approve imports."""
             return live_web(question)
 
+    if goal_workflow:
+        @mcp.tool()
+        def goal_status() -> dict:
+            """Read the durable project vision, criteria, current milestone and remaining iteration budget.
+            Model-proposed and agent-reported fields are advisory, not evidence of passing tests."""
+            return worker.read("GET", "/internal/projects/goal")
+
+        @mcp.tool()
+        def goal_progress(revision: int, milestone: str, outcome: str, observation: str, next_action: str) -> dict:
+            """Record one bounded milestone attempt: reported, needs_revision or blocked.
+            Use the exact current revision and milestone ID from goal_status. Observe the actual result;
+            describe a concrete next action. No commands, source excerpts, secret data, claimed test pass
+            or owner acceptance. The returned objective provides the next action or exhausted budget."""
+            from .goal_workflow import Attempt, Change
+            command=Change(revision=revision,action="progress",attempt=Attempt(milestone=milestone,
+                outcome=outcome,observation=observation,next_action=next_action))
+            return worker.read("POST", "/internal/projects/goal", json=command.model_dump(mode="json",exclude_none=True))
+
     if packages is not None:
         @mcp.tool()
         def fetch_public_package(source: str, name: str, version: str, filename: str | None = None) -> dict:
@@ -450,4 +472,5 @@ def run() -> None:
         packages = lambda source, name, version, filename: download(package_socket, cache_dir(), source, name, version, filename)
     build_mcp(worker, task_context=os.getenv("HARNESS_TASK_CONTEXT") == "1",
               learning=os.getenv("HARNESS_LEARNING") == "1",
-              public_research=os.getenv("HARNESS_PUBLIC_RESEARCH") == "1", checkpoint=checkpoint, topic_queue=topic_queue, topic_ids=topic_ids, live_web=live_web, visual_review=visual_review, notes=os.getenv("HARNESS_PROJECT_NOTES","1")=="1", packages=packages).run(transport="stdio")
+              public_research=os.getenv("HARNESS_PUBLIC_RESEARCH") == "1", checkpoint=checkpoint, topic_queue=topic_queue, topic_ids=topic_ids, live_web=live_web, visual_review=visual_review, notes=os.getenv("HARNESS_PROJECT_NOTES","1")=="1", packages=packages,
+              goal_workflow=os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW")=="1" and worker.key.startswith("mh-project-")).run(transport="stdio")

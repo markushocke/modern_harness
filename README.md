@@ -142,3 +142,10 @@ Project owners can explicitly approve local development tool aliases and
 download-only public npm/PyPI packages without granting registry egress to
 the sandbox. See [project operations](docs/project-operations.md). Actual
 target-host toolchain and broker acceptance remains required.
+
+An opt-in persistent project [goal workflow](docs/project-operations.md#goal-oriented-project-execution-opt-in)
+qualifies a vision and criteria with the local model, directs research to
+material gaps, maintains bounded milestones across compaction and separates
+reported progress from host evidence and owner acceptance. No benchmark mode,
+external model or additional sandbox grant is required. Actual improvement of
+generated artifacts must be measured on the target installation.

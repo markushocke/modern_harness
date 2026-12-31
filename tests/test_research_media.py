@@ -62,7 +62,7 @@ def test_image_search_excludes_private_dynamic_and_nonpublic_urls():
             {"url": PAGES[1], "img_src": URLS[1] + "?token=abc"},
             {"url": PAGES[1], "img_src": "https://127.0.0.1/image"},
         ]})
-    data = search_public("http://search.internal", QUERY, images=True, transport=httpx.MockTransport(respond))
+    data = search_public("http://search.example.internal", QUERY, images=True, transport=httpx.MockTransport(respond))
     assert data["results"] == [{"url": PAGES[0], "title": "", "snippet": "", "image_url": URLS[0]}]
 
 

@@ -36,6 +36,14 @@ def configure(sub):
     capabilities.add_argument("name")
     capabilities.add_argument("--config")
     capabilities.add_argument("--file", help="Replace the owner policy from a local TOML file")
+    goal = commands.add_parser("goal", help="Inspect or enroll the project's durable objective")
+    goal.add_argument("name")
+    goal.add_argument("--config")
+    operations = goal.add_mutually_exclusive_group()
+    operations.add_argument("--file", help="Owner objective text file, up to 4000 characters")
+    operations.add_argument("--history", action="store_true")
+    operations.add_argument("--review-file", help="Owner's explicit criterion assessment JSON")
+    goal.add_argument("--replace", action="store_true", help="Explicitly replace an existing objective")
     explorer = commands.add_parser("explorer")
     explorer.add_argument("name")
     explorer.add_argument("--config")
@@ -218,7 +226,8 @@ def start(registry, project, *, config=None, lan=False):
                              public_research=cfg.intelligence.public_research,
                              learning=effective["learning"], notes=effective["notes"],
                              live_research=effective["live_research"], deep_research=effective["deep_research"],
-                             visual_research=effective["visual_research"], artifact_review=effective["artifact_review"])
+                             visual_research=effective["visual_research"], artifact_review=effective["artifact_review"],
+                             goal_workflow=effective["goal_workflow"])
         project = registry.update(project, state="starting", configuration_revision=revision(cfg, project))
         atomic_json(control, {"project_id": str(project.project_id), "generation": project.generation,
                               "session_id": str(session_id), "pid": os.getpid(),
@@ -237,10 +246,15 @@ def start(registry, project, *, config=None, lan=False):
         started = time.monotonic()
         extra = {"HARNESS_PROJECT_SESSION_ID": str(session_id), "HARNESS_PROJECT_ID": str(project.project_id),
                  "HARNESS_PROJECT_GENERATION": project.namespace, "HARNESS_PROJECT_GENERATION_NUMBER": str(project.generation),
-                 "HARNESS_PROJECT_NOTES": "1" if effective["notes"] else "0"}
+                 "HARNESS_PROJECT_NOTES": "1" if effective["notes"] else "0",
+                 "HARNESS_PROJECT_GOAL_WORKFLOW": "1" if effective["goal_workflow"] else "0"}
         previous = {k: os.environ.get(k) for k in extra}
         try:
             os.environ.update(extra)
+            previous_report = None
+            if effective["goal_workflow"] and cfg.intelligence.lifecycle.enabled:
+                from .lifecycle import latest_report
+                previous_report = latest_report(selection, runtime / "state/lifecycle").get("id")
             from .tool_collector import collect_tools
             with use(runtime), collect_tools(store,session_id,runtime), knowledge_session(cfg, grant) as token, use(runtime, key=token):
                 project = registry.update(project, state="running")
@@ -251,6 +265,17 @@ def start(registry, project, *, config=None, lan=False):
                 else:
                     code = launch(cfg, path, selection, lan=lan)
             completed = True
+            if effective["goal_workflow"] and cfg.intelligence.lifecycle.enabled:
+                try:
+                    from .lifecycle import latest_report
+                    from .goal_evidence import lifecycle_evidence, record_evidence
+                    report = latest_report(selection, runtime / "state/lifecycle")
+                    if report.get("id") and report["id"] != previous_report:
+                        for receipt in lifecycle_evidence(report):
+                            record_evidence(cfg,project,receipt,store,session_id)
+                except (ValueError,TypeError,OSError,httpx.HTTPError,KeyError):
+                    # No observation must be mistaken for successful validation.
+                    store.add(host_event(session_id,"goal_evidence","incomplete",component="goal"))
         except KeyboardInterrupt:
             code = 130
             # The normal owner handles SIGINT and closes children before
@@ -380,6 +405,34 @@ def run(args):
                 registry.update(project, capabilities=chosen, configuration_revision=None)
         return {"project": project.name,"configured":chosen.model_dump(exclude_none=True),"effective":effective,
                 "note":"Changing public-research access of an already enrolled generation requires reset"}
+    if action == "goal":
+        from .goal_workflow import Change, Objective, OwnerReview, MAX_OBJECTIVE
+        from pydantic import TypeAdapter
+        from .goal_evidence import owner_request
+        cfg,_ = load_config(args.config,skip_tools=("session_memory","semantic_navigation"))
+        if not (args.file or args.review_file):
+            return owner_request(cfg,project,history=args.history)
+        if not project.capabilities.goal_workflow:
+            raise ValueError("Enable goal_workflow in the owner project capabilities first")
+        with registry.lease(project):
+            if project.state not in ("stopped","failed") or _control_path(registry,project).exists():
+                raise ValueError("Stop/recover the project before changing an owner objective")
+            old = owner_request(cfg,project)["goal"]
+            rev = old["revision"] if old else 0
+            if args.file:
+                if old and not args.replace:
+                    raise ValueError("An objective already exists; explicitly use --replace to supersede it")
+                path = Path(args.file).expanduser()
+                if path.stat().st_size > MAX_OBJECTIVE*4:
+                    raise ValueError("Objective file exceeds size limit")
+                text=TypeAdapter(Objective).validate_python(path.read_text(encoding="utf-8"))
+                change=Change(revision=rev,action="owner_set",objective=text)
+            else:
+                path=Path(args.review_file).expanduser()
+                if path.stat().st_size > 4096:
+                    raise ValueError("Review file exceeds size limit")
+                change=Change(revision=rev,action="owner_review",review=OwnerReview.model_validate_json(path.read_bytes()))
+            return owner_request(cfg,project,change=change)
     if action == "explorer":
         cfg, _ = load_config(args.config, skip_tools=("session_memory","semantic_navigation"))
         with admin_client(cfg) as admin:

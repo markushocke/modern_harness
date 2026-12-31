@@ -67,7 +67,7 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
     monkeypatch.setattr(db, "close", lambda: None)
     service = importlib.reload(importlib.import_module("modern_harness.service"))
     # Even identical repo/source IDs in different projects must not alias.
-    a = grant(public_research=True)
+    a = grant(public_research=True,goal_workflow=True)
     b = grant(a.repositories[0])
     def register(client, g):
         r = client.post("/internal/projects/session", headers=auth(administrator), json=g.model_dump(mode="json"))
@@ -81,7 +81,24 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
             "fragments": [{"source": "fixture.cpp", "text": text}]})
     with TestClient(service.app) as client:
         assert client.post("/internal/projects/session", headers=auth(legacy), json=a.model_dump(mode="json")).status_code == 403
+        goal_path="/internal/projects/goal"
+        goal_owner="/internal/projects/goal-owner"
+        generation=a.model_dump(mode="json",include={"project_id","generation"})
+        start={"scope":generation,"change":{"revision":0,"action":"owner_set","objective":"Build and verify a local artifact."}}
+        assert client.post(goal_owner,headers=auth(administrator),json=start).status_code==200
         ta, tb = register(client, a), register(client, b)
+        assert client.get(goal_path,headers=auth(ta)).json()["goal"]["origin"]=="owner"
+        assert client.get(goal_path,headers=auth(tb)).status_code==403
+        assert client.get(goal_path,headers=auth(legacy)).status_code==403
+        assert client.post(goal_owner,headers=auth(ta),json=start).status_code==403
+        assert client.post(goal_owner,headers=auth(administrator),json=start).status_code==409
+        forbidden={"revision":1,"action":"evidence","evidence":{"kind":"functional",
+                   "receipt":"a"*64,"outcome":"passed","observation":"not an owner receipt"}}
+        assert client.post(goal_path,headers=auth(ta),json=forbidden).status_code==403
+        assert client.post(goal_path,headers=auth(ta),json={"revision":1,"action":"reserve_model"}).status_code==200
+        assert client.post(goal_path,headers=auth(ta),json={"revision":1,"action":"reserve_model"}).status_code==409
+        assert client.post(goal_path,headers=auth(ta),content=b"x"*65537).status_code==413
+        assert client.post(goal_owner,headers=auth(administrator),json={"scope":generation,"history":True}).json()["history"][0]["revision"]==2
         restricted = grant().model_copy(update={"notes":False,"learning":False,"live_research":False})
         tr=register(client,restricted)
         assert client.get("/memory/search",headers=auth(tr)).status_code==403
@@ -95,6 +112,7 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
         assert view.status_code==200 and view.json()["expires_in"]==900
         viewer = view.json()["api_key"]
         assert client.get("/internal/projects/scope",headers=auth(viewer)).json()["read_only"]
+        assert client.get(goal_path,headers=auth(viewer)).status_code==403
         assert client.post("/knowledge/search",headers=auth(viewer),json={"query":"fixture"}).json()[0]["text"]=="alpha"
         assert put(client, viewer, a, "bad").status_code==403
         assert client.get("/internal/projects/events",headers=auth(viewer)).status_code==403
@@ -132,6 +150,8 @@ def test_namespace_authorization_and_reset(monkeypatch, tmp_path):
         assert client.post("/internal/projects/reset", headers=auth(administrator), json=payload).json()["generation"] == 2
         a2 = a.model_copy(update={"generation":2,"session_id":uuid4()})
         ta2 = register(client,a2)
+        assert client.get(goal_path,headers=auth(ta2)).json()=={"goal":None}
+        assert client.post(goal_owner,headers=auth(administrator),json={"scope":generation}).status_code==409
         assert client.get("/memory/search",headers=auth(ta2)).json()["total"] == 0
         assert client.post("/knowledge/search",headers=auth(ta2),json={"query":"fixture"}).json() == []
         assert client.post("/knowledge/search",headers=auth(tb),json={"query":"fixture"}).json()[0]["text"] == "beta"

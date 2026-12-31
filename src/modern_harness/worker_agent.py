@@ -37,6 +37,8 @@ def local_mcp(server_url, task_context=False, learning=False, refresh_interval=0
                                      HARNESS_GATEWAY_URL=live_gateway,
                                      HARNESS_LIVE_RESEARCH_TIMEOUT=str(live_timeout),
                                      HARNESS_MODEL_KEY="{env:HARNESS_MODEL_KEY}")
+    if os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW") == "1":
+        result["environment"]["HARNESS_PROJECT_GOAL_WORKFLOW"] = "1"
     if os.getenv("HARNESS_PROJECT_NOTES") == "0":
         result["environment"]["HARNESS_PROJECT_NOTES"] = "0"
     if checkpoint:
@@ -75,6 +77,13 @@ def merged_config(base, cfg, session=None, *, checkpoint=False, live_policy=None
     elif cfg.agent.context > LEGACY_CONTEXT_LIMIT or cfg.inference.request_timeout_seconds != DEFAULT_INFERENCE_TIMEOUT:
         providers["harness"]["settings"]["headerTimeout"] = (
             live_response_timeout_seconds(0, cfg.inference.request_timeout_seconds) * 1000)
+    if os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW") == "1":
+        from .goal_gateway import QUALIFICATION_SECONDS
+        # Qualification uses at most two bounded local calls before ordinary
+        # inference. Preserve the existing live research and inference budgets.
+        settings=providers["harness"]["settings"]
+        settings["headerTimeout"] = settings.get("headerTimeout", live_response_timeout_seconds(
+            0,cfg.inference.request_timeout_seconds)*1000) + QUALIFICATION_SECONDS*1000
     config["model"] = "harness/" + cfg.server.model
     mcp = config.setdefault("mcp", {})
     if not isinstance(mcp, dict):
@@ -495,6 +504,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                    HARNESS_REFRESH_INTERVAL=str(cfg.intelligence.refresh_interval_seconds),
                    HARNESS_PUBLIC_RESEARCH="1" if cfg.intelligence.public_research else "0",
                    HARNESS_PROJECT_NOTES=os.getenv("HARNESS_PROJECT_NOTES","1"),
+                   HARNESS_PROJECT_GOAL_WORKFLOW=os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW","0"),
                    HARNESS_CODE_GRAPH="1" if cfg.intelligence.code_graph else "0",
                    HARNESS_NAVIGATION="1" if cfg.intelligence.semantic_navigation is not None else "0")
         if memory_path is not None:
@@ -599,6 +609,8 @@ async def _mcp_check():
             await session.initialize()
             tools = {t.name for t in (await session.list_tools()).tools}
             expected = TOOLS | ({"context_for_task"} if os.getenv("HARNESS_TASK_CONTEXT") == "1" else set())
+            if os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW") == "1":
+                expected |= {"goal_status", "goal_progress"}
             if os.getenv("HARNESS_PROJECT_NOTES", "1") == "0":
                 expected -= {"search_notes", "save_note"}
             if os.getenv("HARNESS_LEARNING") == "1":

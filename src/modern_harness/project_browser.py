@@ -68,6 +68,8 @@ def qualify(registry, project, cfg, config_path, entry, browser, times):
         store = events(registry,project)
         store.add(host_event(identifier,"timeline","started",component="browser",trace=identifier,span_id=span))
         try:
+            entry_digest = (hashlib.sha256(read_regular(selection.cwd,entry,16*1024*1024)).hexdigest()
+                            if project.capabilities.goal_workflow else None)
             with collect_tools(store,identifier,registry.generation_dir(project),expect_opencode=False), \
                  tempfile.TemporaryDirectory(prefix="browser-",dir=registry.generation_dir(project)/"state") as folder, \
                  tempfile.TemporaryDirectory(prefix="mh-browser-ipc-",dir="/tmp") as tmp, \
@@ -91,8 +93,21 @@ def qualify(registry, project, cfg, config_path, entry, browser, times):
                 if row["file"]!=name or row["time_ms"]!=t or hashlib.sha256(read_regular(output,name,8*1024*1024)).hexdigest()!=row["sha256"]:
                     raise ValueError("Capture digest mismatch")
             store.add(host_event(identifier,"timeline","completed",component="browser",count=len(rows),trace=identifier,span_id=span))
+            if project.capabilities.goal_workflow:
+                from .goal_evidence import record_evidence, digest
+                from .goal_workflow import HostEvidence
+                unchanged=entry_digest == hashlib.sha256(read_regular(selection.cwd,entry,16*1024*1024)).hexdigest()
+                record_evidence(cfg,project,HostEvidence(kind="browser",receipt=digest({"capture":manifest,"entry":entry_digest,"unchanged":unchanged}),
+                    snapshot=entry_digest if unchanged else None,
+                    outcome="passed" if manifest.get("webgl_available") is True and unchanged else "incomplete",
+                    observation="Local capture and image digests with entry-file identity only; not proof of dependencies, motion or visual correctness."),store,identifier)
             return {"output":str(output),"captures":len(rows),"webgl_available":manifest["webgl_available"],
                     "functional_animation_verified":False,"note":"Local capture and digests only; independent gait/physics/loop tests remain necessary"}
-        except Exception:
+        except Exception as exc:
             store.add(host_event(identifier,"timeline","failed",component="browser",trace=identifier,span_id=span))
+            if project.capabilities.goal_workflow:
+                from .goal_evidence import record_evidence, digest
+                from .goal_workflow import HostEvidence
+                record_evidence(cfg,project,HostEvidence(kind="browser",receipt=digest({"id":str(identifier),"error":type(exc).__name__}),
+                    outcome="incomplete",observation="Browser capture unsuccessful; no visual or functional criterion is proven."),store,identifier)
             raise

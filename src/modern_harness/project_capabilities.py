@@ -23,6 +23,7 @@ class Capabilities(BaseModel):
     notes: bool = True
     lifecycle: bool | None = None
     browser_check: bool = True
+    goal_workflow: bool = False
     tools: list[str] | None = None
     package_sources: list[str] = Field(default_factory=list)
 
@@ -60,6 +61,8 @@ def choose(value, available, name):
 def project_config(cfg, project):
     """Apply one immutable selection before creating any session or sandbox."""
     policy = project.capabilities
+    if policy.goal_workflow and not cfg.server.intelligence:
+        raise ValueError("Goal workflow requires the scoped Intelligence Gateway")
     cfg = cfg.model_copy(deep=True)
     intel = cfg.intelligence
     life = intel.lifecycle
@@ -124,6 +127,6 @@ def project_config(cfg, project):
                 "session_memory","semantic_navigation")}
     summary.update(lifecycle=life.enabled, live_research=live is not None,
                    deep_research=bool(live and live.deep), visual_research=bool(live and live.deep and live.deep.visual),
-                   artifact_review=artifact, notes=policy.notes, browser_check=policy.browser_check,
+                   artifact_review=artifact, notes=policy.notes, browser_check=policy.browser_check, goal_workflow=policy.goal_workflow,
                    tools=sorted(cfg.agent.tools), package_sources=list(cfg.agent.package_sources))
     return cfg, summary

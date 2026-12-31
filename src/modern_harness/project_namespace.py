@@ -32,6 +32,7 @@ class ProjectGrant(ProjectGeneration):
     deep_research: bool = True
     visual_research: bool = True
     artifact_review: bool = True
+    goal_workflow: bool = False
     read_only: bool = False
 
     def allows(self, rid):

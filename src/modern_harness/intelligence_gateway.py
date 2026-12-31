@@ -61,6 +61,8 @@ class Session:
     project_grant: ProjectGrant | None = None
     project_knowledge: ScopedKnowledge | None = field(default=None, repr=False)
     events: RemoteEvents = field(default_factory=RemoteEvents)
+    goal_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    goal_auto_attempts: int = 0
 
     def event(self, trace, stage, outcome, **data):
         if self.project_grant is not None:
@@ -397,7 +399,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                              "context_limit": scope.context, "output_limit": scope.output,
                              "context_budget_method": ("tokenizer_json" if scope.model in tokenizers else
                                                        "estimated_json" if scope.estimated_context else "byte_envelope"),
-                             **({"project_generation": grant.namespace} if grant else {})},
+                             **({"project_generation": grant.namespace, "goal_workflow": grant.goal_workflow} if grant else {})},
                             headers={"Cache-Control": "no-store"})
 
     @app.delete(SESSION_PATH)
@@ -637,7 +639,36 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 emit("request", "started")
             if scope is not None and request.method == "POST":
                 with lookup.time():
+                    goal = None
+                    blocks = ()
+                    # Enrolled, tool-capable interactive project requests only.
+                    # Goal state is persistent on Knowledge, independent of chat
+                    # compaction; ordinary chat/legacy sessions are unchanged.
+                    if (session.project_grant and session.project_grant.goal_workflow and body.get("tools") and
+                            not body.get("response_format")):
+                        from .gateway_context import query_and_budget
+                        from .goal_gateway import GoalClient, prepare_goal, goal_blocks, QUALIFICATION_SECONDS
+                        from functools import partial
+                        try:
+                            eligible, _, _, _ = await anyio.to_thread.run_sync(partial(query_and_budget, body, raw, scope,
+                                tokenizer=tokenizers.get(scope.model),request_limit=request_limit or MAX_BODY))
+                        except (ValueError, UnicodeError, RecursionError, RuntimeError):
+                            eligible = None
+                        if eligible is not None:
+                            def goal_emit(stage, outcome, **kwargs):
+                                session.event(trace,stage,outcome,component="goal",parent_span_id=span,**agent_ids,**kwargs)
+                            goal = await prepare_goal(session,body,app.state.model_http,
+                                GoalClient(session.knowledge(app,trace,span)), session.discovery(app,trace,span),
+                                emit=goal_emit,credentials=(key,admin_key,research_key,session.project_knowledge.token),
+                                qualification_seconds=min(QUALIFICATION_SECONDS,2*inference_timeout))
+                            blocks = goal_blocks(goal.state, session.live.review_plan)
+                        else:
+                            emit("goal_context","budget_or_unsupported")
                     async def discover(query, candidates, turn):
+                        # One goal-linked automatic gap-research call; don't
+                        # re-plan broad live research on every developer turn.
+                        if goal is not None and goal.managed:
+                            return list(goal.refs)
                         return await session.discovery(app, trace,span).discover(session.live, scope, query, candidates, turn)
                     budget_meta = {}
                     raw, outcome, references = await enrich(body, raw, scope, session.knowledge(app, trace,span),
@@ -647,7 +678,8 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                                                                 session.live, "local_retrieval_failures"),
                                                             tokenizer=tokenizers.get(scope.model),
                                                             request_limit=request_limit or MAX_BODY,
-                                                            on_budget=budget_meta.update)
+                                                            on_budget=budget_meta.update, goal_blocks=blocks,
+                                                            on_goal=lambda outcome: session.event(trace,"goal_context",outcome,component="goal",parent_span_id=span,**agent_ids))
                 count = len(references)
                 session.last_context.update(outcome=outcome, items=count, references=references, budget=budget_meta)
                 if budget_meta:
