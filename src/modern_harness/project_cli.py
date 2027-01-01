@@ -66,6 +66,10 @@ def configure(sub):
     restore.add_argument("--archive", required=True)
     restore.add_argument("--out", required=True)
     restore.add_argument("--confirm", action="store_true", required=True)
+    qualification = commands.add_parser("qualify", help="Run the real scoped worker/server check, without starting an agent conversation")
+    qualification.add_argument("name")
+    qualification.add_argument("--config")
+    qualification.add_argument("--packages", action="store_true", help="Fetch and verify one pinned public archive per approved registry")
     browser = commands.add_parser("browser-check")
     browser.add_argument("name")
     browser.add_argument("--config")
@@ -186,13 +190,17 @@ def stop(registry, project):
     return {"stop_requested": True, "note": "Wait for project status stopped; shared inference is unchanged"}
 
 
-def start(registry, project, *, config=None, lan=False):
+def start(registry, project, *, config=None, lan=False, qualification=False, packages=False):
+    if (qualification and lan) or (packages and not qualification):
+        raise ValueError("Invalid qualification mode")
     if project.state not in ("stopped", "failed"):
         raise ValueError("Project not stopped; inspect/recover or finish pending reset")
     skip_tools = tuple(name for name in ("session_memory","semantic_navigation")
                        if getattr(project.capabilities, name) is False)
     cfg, path = load_config(config, skip_tools=skip_tools)
     cfg, effective = project_config(cfg, project)
+    if packages and not cfg.agent.package_sources:
+        raise ValueError("No package registries approved by this project and worker")
     if not cfg.server.intelligence:
         raise ValueError("Projects require the scoped Intelligence Gateway")
     if lan:
@@ -247,7 +255,11 @@ def start(registry, project, *, config=None, lan=False):
                              context=cfg.agent.context, output=cfg.agent.output,
                              harness=version("modern-harness"))
         store.add(host_event(session_id, "launch", "started"))
-        if deferred_learning:
+        if qualification:
+            store.add(host_event(session_id, "qualification", "started"))
+            print(json.dumps({"qualification_session":str(session_id),
+                              "status":"started","packages_requested":packages}),flush=True)
+        if deferred_learning and not qualification:
             store.add(host_event(session_id, "automatic_idle_learning", "deferred", component="learning"))
         code = 1
         completed = False
@@ -261,20 +273,22 @@ def start(registry, project, *, config=None, lan=False):
         try:
             os.environ.update(extra)
             previous_report = None
-            if effective["goal_workflow"] and cfg.intelligence.lifecycle.enabled:
+            if not qualification and effective["goal_workflow"] and cfg.intelligence.lifecycle.enabled:
                 from .lifecycle import latest_report
                 previous_report = latest_report(selection, runtime / "state/lifecycle").get("id")
             from .tool_collector import collect_tools
-            with use(runtime), collect_tools(store,session_id,runtime), knowledge_session(cfg, grant) as token, use(runtime, key=token):
+            with use(runtime), collect_tools(store,session_id,runtime,expect_opencode=not qualification), knowledge_session(cfg, grant) as token, use(runtime, key=token):
                 project = registry.update(project, state="running")
                 from .worker_agent import launch
-                if cfg.intelligence.lifecycle.enabled:
+                if qualification:
+                    code = launch(cfg, path, selection, check=True, qualification=True, qualify_packages=packages)
+                elif cfg.intelligence.lifecycle.enabled:
                     from .lifecycle import run_locked
                     code = run_locked(cfg, path, selection, runtime / "state/lifecycle", lan=lan)
                 else:
                     code = launch(cfg, path, selection, lan=lan)
             completed = True
-            if effective["goal_workflow"] and cfg.intelligence.lifecycle.enabled:
+            if not qualification and effective["goal_workflow"] and cfg.intelligence.lifecycle.enabled:
                 try:
                     from .lifecycle import latest_report
                     from .goal_evidence import lifecycle_evidence, record_evidence
@@ -304,6 +318,14 @@ def start(registry, project, *, config=None, lan=False):
             if completed:
                 control.unlink(missing_ok=True)
             registry.update(project, state="stopped" if completed else "failed")
+            if qualification and not completed:
+                store.add(host_event(session_id,"qualification","failed"))
+        if qualification:
+            from .qualification import summarize
+            report = summarize(store, session_id, code, tuple(cfg.agent.package_sources) if packages else ())
+            store.add(host_event(session_id,"qualification","completed" if report["status"]=="passed" else "incomplete"))
+            print(json.dumps(report,indent=2))
+            return 0 if report["status"] == "passed" else 1
         return code
 
 
@@ -483,6 +505,8 @@ def run(args):
             return registry.update(project, port=args.port).model_dump(mode="json")
     if action == "status":
         return _status(registry, project)
+    if action == "qualify":
+        return start(registry, project, config=args.config, qualification=True, packages=args.packages)
     if action == "start":
         return start(registry, project, config=args.config, lan=args.lan)
     if action in ("attach", "pair"):

@@ -158,6 +158,15 @@ def test_exact_tool_grants_and_package_socket_only_for_interactive(tmp_path,monk
                             verification=True,package_socket=broker)
         check=sandbox_command(cfg,selection,spec,canary_path=tmp_path/"canary",check=True)
         assert broker not in check and str(binary) not in check
+        qualify=sandbox_command(cfg,selection,spec,canary_path=tmp_path/"canary",check=True,
+                                qualification=True,package_socket=broker)
+        assert broker in qualify and str(binary) in qualify
+        assert "_agent_check" in qualify and "_agent_start" not in qualify
+        assert set(qualify[i+1] for i,a in enumerate(qualify) if a=="--allow-unix-socket")=={broker}
+        assert set(qualify[i+1] for i,a in enumerate(qualify) if a=="--allow-domain")==set(
+                   check[i+1] for i,a in enumerate(check) if a=="--allow-domain")
+        with pytest.raises(ValueError,match="actual project check"):
+            sandbox_command(cfg,selection,spec,canary_path=tmp_path/"canary",qualification=True)
 
 
 def test_toolchain_rejects_writable_binary(tmp_path):

@@ -165,7 +165,7 @@ def privileged_ipc_paths():
 
 
 
-def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=(), memory_index=False, memory_probe=None, browser_capture=None, package_socket=None):
+def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, refresh=False, lan_socket=None, attach_socket=None, verification=False, graph_build=False, graph_tools=(), memory_index=False, memory_probe=None, browser_capture=None, package_socket=None, qualification=False):
     # All arguments are argv elements, no shell interpolation and no fallback without nono.
     agent = cfg.agent
     domains = sorted({urlsplit(u).hostname for u in (cfg.server.gateway, cfg.server.knowledge)})
@@ -173,7 +173,9 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
         raise ValueError("Choose exactly one agent execution mode")
     if graph_tools and not graph_build:
         raise ValueError("Graph tool grants are restricted to offline graph generation")
-    interactive = not (check or refresh or attach_socket or verification or graph_build or memory_index or browser_capture)
+    if qualification and (not check or project_root() is None):
+        raise ValueError("Qualification requires an actual project check")
+    interactive = qualification or not (check or refresh or attach_socket or verification or graph_build or memory_index or browser_capture)
     if package_socket is not None and (not interactive or project_root() is None or not cfg.agent.package_sources):
         raise ValueError("Package IPC is restricted to approved project agent sessions")
     tool_path = None
@@ -189,7 +191,7 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     # cannot authorize a host-installed OpenCode executable outside that HOME.
     # Only the modes that actually spawn OpenCode receive this capability.
     opencode = None
-    if not (check or refresh or verification or graph_build or memory_index or browser_capture):
+    if qualification or not (check or refresh or verification or graph_build or memory_index or browser_capture):
         opencode = executable(agent.executable)
         if project_root() is not None:
             opencode = str(Path(opencode).resolve())
@@ -295,6 +297,10 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
                           NPM_CONFIG_CACHE=str(cache / "npm-cache"), PIP_NO_INDEX="1",
                           PIP_ONLY_BINARY=":all:", PIP_CONFIG_FILE="/dev/null",
                           PIP_CACHE_DIR=str(cache / "pip-cache"))
+    if qualification:
+        scoped_env.update(HARNESS_QUALIFY_OPENCODE=opencode,
+                          HARNESS_QUALIFY_TOOLS=json.dumps(sorted(agent.tools)),
+                          HARNESS_QUALIFY_SOURCES=json.dumps(sorted(agent.package_sources) if package_socket else []))
     if package_socket is not None:
         scoped_env["HARNESS_PACKAGE_SOCKET"] = str(package_socket)
     if project_root() is not None and os.getenv("XDG_RUNTIME_DIR"):
@@ -430,7 +436,9 @@ def runtime_env(*, with_key=False):
     return {name: value for name, value in os.environ.items() if name in names}
 
 
-def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=False, checkpoint_id=None, audit_callback=None, memory_callback=None):
+def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=False, checkpoint_id=None, audit_callback=None, memory_callback=None, qualification=False, qualify_packages=False):
+    if (qualification and (not check or project_root() is None)) or (qualify_packages and not qualification):
+        raise ValueError("Invalid project qualification launch")
     if refresh_only and (check or lan):
         raise ValueError("Refresh-only is a distinct launch mode")
     if refresh_only and cfg.intelligence.session_memory is not None:
@@ -457,7 +465,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                                       checkpoint=bool(checkpoint_id and not check), live_probe=check)
     check_live = check and live_policy is not None
     with (tempfile.TemporaryDirectory(prefix="agent-", dir=folder) as temp,
-          serve_packages(cfg.agent.package_sources if project_root() is not None and not (check or refresh_only) else ()) as package_socket,
+          serve_packages(cfg.agent.package_sources if project_root() is not None and (not (check or refresh_only) or qualify_packages) else ()) as package_socket,
           model_session(cfg, selection, managed_cache(), enabled=not refresh_only,
                         checkpoint_id=checkpoint_id if not check else None, audit_callback=audit_callback, live_probe=check_live) as model_key):
         config_dir = Path(temp)
@@ -486,7 +494,8 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             visual_path.write_text(visual_spec.model_dump_json())
             visual_path.chmod(0o600)
             generated["mcp"]["servers"]["harness_knowledge"]["environment"]["HARNESS_VISUAL_CAPTURE_SPEC"] = str(visual_path)
-        if project_root() is not None and not check and not refresh_only and os.getenv("HARNESS_PROJECT_CHECKS"):
+        checks_path=None
+        if project_root() is not None and (not check or qualification) and not refresh_only and os.getenv("HARNESS_PROJECT_CHECKS"):
             from .iteration_checks import ResolvedPolicy
             checks=ResolvedPolicy.model_validate_json(os.environ["HARNESS_PROJECT_CHECKS"])
             if checks.checks:
@@ -520,6 +529,8 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                    HARNESS_PROJECT_GOAL_WORKFLOW=os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW","0"),
                    HARNESS_CODE_GRAPH="1" if cfg.intelligence.code_graph else "0",
                    HARNESS_NAVIGATION="1" if cfg.intelligence.semantic_navigation is not None else "0")
+        if qualification and checks_path is not None:
+            env["HARNESS_GOAL_CHECKS_SPEC"]=str(checks_path)
         if memory_path is not None:
             env["HARNESS_FUNES_CONFIG"] = str(memory_path)
             env["XDG_DATA_HOME"] = str(memory_root / "opencode-data")
@@ -583,7 +594,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             if refresh_only:
                 return subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, refresh=True, memory_probe=memory_probe), cwd=root, env=env)
             with host_span("nono", "sandbox_lifetime") as sandbox_span, host_span(
-                    "opencode", "lan_lifetime" if lan else "cli_lifetime") as agent_span:
+                    "opencode", "qualification_probe" if qualification else "lan_lifetime" if lan else "cli_lifetime") as agent_span:
                 if lan:
                     from .opencode_lan import run_lan, run_owned
                     if check or cfg.agent.lan is None:
@@ -596,7 +607,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                                             "config_path": str(config_path),
                                             "workspace": selection.encode(), "cwd": str(root)}))
                 else:
-                    code = subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check, memory_probe=memory_probe, package_socket=package_socket),
+                    code = subprocess.call(sandbox_command(cfg, selection, config_dir, canary_path=path, check=check, memory_probe=memory_probe, package_socket=package_socket, qualification=qualification),
                                            cwd=root, env=env)
                 if code:
                     sandbox_span["outcome"] = agent_span["outcome"] = "failed"
@@ -610,7 +621,7 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
             return code
 
 
-async def _mcp_check():
+async def _mcp_check(package_results=None):
     """Real stdio handshake and scoped inventory through the very same sandbox."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
@@ -638,6 +649,10 @@ async def _mcp_check():
                     expected |= {"prepare_task", "checkpoint_task"}
                 if topics:
                     expected |= {"prepare_task", "list_public_research_topics", "request_public_topic"}
+            if os.getenv("HARNESS_GOAL_CHECKS_SPEC"):
+                expected.add("goal_checks_status")
+            if os.getenv("HARNESS_PACKAGE_SOCKET"):
+                expected.add("fetch_public_package")
             if tools != expected:
                 raise RuntimeError(f"Unexpected MCP tool catalogue: {sorted(tools)}")
             selection = decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd())
@@ -648,6 +663,9 @@ async def _mcp_check():
                 result = await session.call_tool("statistics", {"repository": checkout.name})
                 if result.isError:
                     raise RuntimeError(f"MCP statistics failed for {checkout.name}: " + str(result.content))
+            if package_results is not None:
+                from .qualification import probe_packages
+                package_results.extend(await probe_packages(session, json.loads(os.getenv("HARNESS_QUALIFY_SOURCES","[]"))))
             return sorted(tools)
 
 
@@ -709,7 +727,15 @@ def check_inside():
     with client(os.environ["HARNESS_GATEWAY_URL"], os.getenv("HARNESS_MODEL_KEY")) as http:
         # Use full URL to retain the /v1 base path with all httpx versions.
         models = request(http, "GET", os.environ["HARNESS_GATEWAY_URL"].rstrip("/") + "/models")
-    tools = asyncio.run(asyncio.wait_for(_mcp_check(), timeout=120))
+    qualification = bool(os.getenv("HARNESS_QUALIFY_OPENCODE"))
+    package_results=[] if qualification else None
+    tools = asyncio.run(asyncio.wait_for(_mcp_check(package_results), timeout=240 if qualification else 120))
+    executables=None
+    if qualification:
+        from .qualification import probe_executables
+        executables=probe_executables(os.environ["HARNESS_QUALIFY_OPENCODE"],
+                                     json.loads(os.environ["HARNESS_QUALIFY_TOOLS"]),
+                                     Path(os.environ["OPENCODE_CONFIG_DIR"]) / "toolchain")
     memory = None
     if os.getenv("HARNESS_FUNES_CONFIG"):
         from .session_memory import load, MemoryReader
@@ -763,6 +789,14 @@ def check_inside():
                         raise RuntimeError("Graph status failed")
                     return {"tools": sorted(names), "status": result.structuredContent}
         graph = asyncio.run(asyncio.wait_for(verify_graph(), timeout=120))
+    if qualification:
+        print(json.dumps({"sandbox_check":"passed","knowledge":"reachable",
+                          "gateway_models":[m["id"] for m in models["data"]],"mcp_tools":tools,
+                          "executables":executables,"packages":package_results,
+                          "note":"No OpenCode conversation, browser rendering or coding inference was executed."}, indent=2))
+        if not all(row["status"]=="passed" for row in [*executables,*package_results]):
+            raise RuntimeError("One or more approved tool/package probes failed")
+        return
     print(json.dumps({"knowledge": knowledge, "gateway_models": [m["id"] for m in models["data"]],
                       "mcp_tools": tools, "session_memory": memory, "semantic_navigation_tools": navigation, "code_graph": graph, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),
                       "sandbox_check": "passed"}, indent=2))

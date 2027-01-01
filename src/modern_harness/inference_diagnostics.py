@@ -198,6 +198,9 @@ async def check_context(url, model, key, *, input_bytes=None, input_tokens=None,
 
 def diagnostics(args):
     topology, _ = load_topology(args.config)
+    if args.action=="vision-check":
+        from .vision_probe import run
+        return run(args,topology)
     host = local_host(topology)
     if "inference" not in topology.placement or topology.placement["inference"].host != host:
         raise ValueError("Run on the placed inference owner, not necessarily the agent host")
@@ -260,11 +263,14 @@ def diagnostics(args):
 def configure(sub):
     parser = sub.add_parser("inference", help="Inspect/qualify the existing backend without changing it")
     cmds = parser.add_subparsers(dest="action",required=True)
-    for name in ("queue-check","capacity","context-check"):
+    for name in ("queue-check","capacity","context-check","vision-check"):
         cmd = cmds.add_parser(name)
         cmd.add_argument("--config")
         cmd.add_argument("--out")
-        if name == "queue-check":
+        if name == "vision-check":
+            cmd.add_argument("--alias",required=True)
+            cmd.add_argument("--idle-confirmed",action="store_true",required=True)
+        elif name == "queue-check":
             cmd.add_argument("--idle-confirmed",action="store_true")
             cmd.add_argument("--concurrency",type=int,default=4)
         elif name == "context-check":

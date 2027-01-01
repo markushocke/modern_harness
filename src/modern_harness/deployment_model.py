@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from .worker_config import Agent, Intelligence, WorkspaceConfig, WorkerConfig, Strict, SemanticNavigation
-from .network_bind import bind_selector, loopback_selector, resolve_ipv4, local_ipv4_addresses, require_local_ipv4
+from .network_bind import bind_selector, loopback_selector, resolve_ipv4, local_ipv4_addresses, require_local_ipv4, private_ipv4
 from .session_memory import SessionMemorySpec
 from .embedding_cache import validate_cache_setting
 from .tool_contracts import FunesDeclaration, SerenaDeclaration
@@ -35,6 +35,7 @@ class Definition:
 # intentionally match the original Compose project to preserve data/ownership.
 SERVICES = {
     "inference": Definition("systemd", "strata", 8080),
+    "vision": Definition("external", "vision", 8090),
     "embedding": Definition("systemd", "embedding", 8081),
     "qdrant": Definition("compose", "qdrant", 6333, volume="qdrant", health="/healthz"),
     "knowledge": Definition("compose", "knowledge", 8001, deps=("qdrant", "embedding"), publish=True, volume="knowledge"),
@@ -176,6 +177,20 @@ class InferenceSettings(Strict):
         return value
 
 
+class VisionSettings(Strict):
+    """Explicit independent owner-managed local vision service, never installed here."""
+    alias: str = "vision"
+    model_id: str
+
+    @model_validator(mode="after")
+    def safe(self):
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}",self.alias) or self.alias == "embedding"
+                or not self.model_id.strip() or len(self.model_id)>200 or "$" in self.model_id
+                or any(ord(c)<32 for c in self.model_id)):
+            raise ValueError("Invalid vision alias or model ID")
+        return self
+
+
 class EmbeddingSettings(Strict):
     cache_dir: str | None = None  # local to the embedding owner
     _cache = field_validator("cache_dir")(validate_cache_setting)
@@ -194,8 +209,8 @@ class TokenizerArtifact(Strict):
 class GatewaySettings(Strict):
     model: str = "coding"
     intelligence: bool = True
-    # Model aliases are all served by the selected inference API. Additional
-    # independent replicas/engines are a later extension, not implicit routing.
+    # Coding aliases use the selected inference API. The optional separately
+    # enrolled vision service has one distinct alias, no failover or replicas.
     aliases: dict[str, str] = Field(default_factory=dict, max_length=32)
     request_limit_bytes: int = Field(default=DEFAULT_REQUEST_BYTES, ge=1024*1024, le=MAX_REQUEST_BYTES)
     tokenizers: dict[str, TokenizerArtifact] = Field(default_factory=dict, max_length=32)
@@ -248,6 +263,7 @@ class Topology(Strict):
     hosts: dict[str, Host] = Field(min_length=1, max_length=32)
     placement: dict[str, Placement] = Field(default_factory=dict)
     inference: InferenceSettings = Field(default_factory=InferenceSettings)
+    vision: VisionSettings | None = None
     embedding: EmbeddingSettings = Field(default_factory=EmbeddingSettings)
     gateway: GatewaySettings = Field(default_factory=GatewaySettings)
     qdrant: QdrantSettings = Field(default_factory=QdrantSettings)
@@ -302,8 +318,23 @@ class Topology(Strict):
             raise ValueError("Managed Intelligence tools require an agent placement")
         if "inference" in self.placement and self.runtime("inference") == "systemd" and self.inference.backend != "strata":
             raise ValueError("Managed inference is Strata; other engines use external runtime")
+        coding=self.coding_aliases()
+        if (self.vision is not None)!=("vision" in self.placement):
+            raise ValueError("Configure both [vision] and [placement.vision] for an independent vision service")
+        if self.vision:
+            p=self.placement["vision"]
+            parsed=urlsplit(p.url)
+            # Pin the additional service to an owner-selected private IPv4,
+            # not a DNS/public/cloud destination or requester-controlled URL.
+            private_ipv4(parsed.hostname, allow_loopback=False)
+            if parsed.path or (parsed.scheme=="http" and not self.deployment.private_network):
+                raise ValueError("Vision requires a private root HTTP(S) endpoint and acknowledged private network for HTTP")
+            if self.vision.alias in coding or self.gateway.model==self.vision.alias:
+                raise ValueError("Independent vision alias must be distinct from coding aliases")
+            if not self.gateway.intelligence or "routing" not in self.placement or self.runtime("routing")!="compose":
+                raise ValueError("Independent vision requires managed routing and Intelligence Gateway")
         aliases = self.aliases()
-        if (self.gateway.model not in aliases or any(not _ALIAS.fullmatch(a) or a == "embedding" or
+        if (self.gateway.model not in coding or any(not _ALIAS.fullmatch(a) or a == "embedding" or
                 not isinstance(model, str) or not model.strip() or len(model) > 200 or "$" in model
                 for a, model in aliases.items())):
             raise ValueError("Invalid local coding alias mapping or selected gateway.model")
@@ -385,6 +416,8 @@ class Topology(Strict):
     def dependencies(self, name):
         if self.runtime(name) == "external":
             return ()
+        if name == "routing" and self.vision:
+            return (*SERVICES[name].deps,"vision")
         if name == "agent" and self.intelligence.lifecycle.research:
             return (*SERVICES[name].deps, "research")
         if name == "gateway" and self.intelligence.lifecycle.research and self.intelligence.lifecycle.research.live:
@@ -448,8 +481,14 @@ class Topology(Strict):
         return ("qdrant" in self.placement and "knowledge" in self.placement and
                 not self.same_network("qdrant", "knowledge"))
 
-    def aliases(self):
+    def coding_aliases(self):
         return self.gateway.aliases or {"coding": self.inference.model_id}
+
+    def aliases(self):
+        result=dict(self.coding_aliases())
+        if self.vision:
+            result[self.vision.alias]=self.vision.model_id
+        return result
 
     def volume(self, name):
         spec, p = SERVICES[name], self.placement[name]

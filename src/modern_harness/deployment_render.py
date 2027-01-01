@@ -112,17 +112,23 @@ def render(topology, host, folder, source=None, *, bindings=None):
                         {"model_name": alias, "litellm_params": {
                             "model": "openai/" + model, "api_base": topology.url("inference", n) + "/v1",
                             "api_key": "os.environ/INFERENCE_API_KEY"}}
-                        for alias, model in topology.aliases().items()
+                        for alias, model in topology.coding_aliases().items()
                     ] + [{"model_name": "embedding", "litellm_params": {
                         "model": "openai/" + topology.embedding.model,
                         "api_base": topology.url("embedding", n) + "/v1", "api_key": "local"}}],
                     "general_settings": {"master_key": "os.environ/HARNESS_API_KEY"},
                     "router_settings": {"timeout": topology.inference.request_timeout_seconds, "num_retries": 0}
                 }
+                if topology.vision:
+                    config["model_list"].append({"model_name":topology.vision.alias,"litellm_params":{
+                        "model":"openai/"+topology.vision.model_id,"api_base":topology.url("vision",n)+"/v1",
+                        "api_key":"os.environ/VISION_API_KEY"}})
                 path = folder / "litellm.yaml"
                 _write_yaml(path, config)
                 mounts.append(_mount(path, "/app/config.yaml"))
                 env = {"HARNESS_API_KEY": key("HARNESS_API_KEY"), "INFERENCE_API_KEY": key("INFERENCE_API_KEY")}
+                if topology.vision:
+                    env["VISION_API_KEY"]=key("VISION_API_KEY")
                 svc["command"] = ["--config", "/app/config.yaml", "--port", str(d.port)]
                 svc["healthcheck"] = _health(d.health, d.port)
             elif n == "gateway":

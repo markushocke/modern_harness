@@ -362,3 +362,43 @@ certificate infrastructure, DNS or firewalls. SearXNG can be managed or external
 saved model must be prepared; embedding preparation runs only with explicit --install. One placement per
 logical service; replicas, failover and remote orchestration are not
 implemented. Real Docker/nono/LAN/model acceptance must run on target hosts.
+
+### Independent local vision endpoint (optional)
+
+Coding stays on the configured Strata/inference route. The owner may run an
+independent OpenAI-compatible multimodal server (e.g. a local GGUF VLM server
+with its matching vision projector). Harness does **not** download models,
+launch, stop, update or size that external service. Set its API key on the
+managed routing owner using `harness key set vision`; configure the same
+credential in the vision service through its own protected configuration.
+Do not reuse the project or gateway administration key.
+
+Add to the common owner-local topology:
+
+```toml
+[vision]
+alias = "vision"
+model_id = "local-vision" # exact actual API model ID
+
+[placement.vision]
+host = "compute"
+runtime = "external"
+url = "http://192.168.10.10:8090" # illustrative RFC1918 address; replace locally
+```
+
+This requires managed routing and Intelligence Gateway. The endpoint must
+be a specific RFC1918 IPv4 root URL, not loopback, DNS, a public URL, or a
+routing override. For HTTP the private-network acknowledgement must be set
+and enforced by the operator; otherwise use verified HTTPS with an appropriate
+certificate. Protect the endpoint with a firewall and authentication. The
+vision credential is scoped to the routing container; the worker, reviewer,
+and Knowledge service do not receive it. There is no fallover to a remote
+provider. The separate alias is available for explicitly selected visual
+recipes; it cannot replace the default coding alias. Reconcile the topology
+on both owners, rebuilding the changed server-side Harness image explicitly.
+
+`harness inference vision-check --alias vision --idle-confirmed` sends two
+different fresh image challenges through the actual Gateway/LiteLLM route.
+Both answers must match pixel-derived known facts. Success demonstrates
+basic image grounding, not anatomical or design judgment, long-context
+capacity, resource adequacy or simultaneous model operation.

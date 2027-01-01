@@ -260,3 +260,54 @@ def test_key_import_selective_and_non_overwriting(tmp_path, monkeypatch):
     env.write_text("HARNESS_RESEARCH_KEY=$(not-executed)\n")
     with pytest.raises(ValueError, match="literal"):
         credentials.import_env(env, ["HARNESS_RESEARCH_KEY"])
+
+
+def test_independent_local_vision_route(tmp_path):
+    data=topology().model_dump(mode="json")
+    data["vision"]={"alias":"vision","model_id":"vl-local"}
+    data["placement"]["vision"]={"host":"compute","runtime":"external","url":"http://192.168.10.10:8090"}
+    t=Topology.model_validate(data)
+    assert t.coding_aliases()=={"coding":t.inference.model_id}
+    assert t.aliases()["vision"]=="vl-local"
+    assert "vision" in t.dependencies("routing")
+    r=render(t,"storage",tmp_path,ROOT)[0]
+    routes={m["model_name"]:m["litellm_params"] for m in yaml.safe_load((tmp_path/"litellm.yaml").read_text())["model_list"]}
+    assert routes["vision"]=={"model":"openai/vl-local","api_base":"http://192.168.10.10:8090/v1","api_key":"os.environ/VISION_API_KEY"}
+    assert routes["coding"]["api_base"]==t.url("inference","routing")+"/v1"
+    assert "VISION_API_KEY" in r.required_keys
+    assert "VISION_API_KEY" in r.compose["services"]["gateway"]["environment"]
+    assert "VISION_API_KEY" not in r.compose["services"]["intelligence_gateway"]["environment"]
+    assert "vision" not in r.compose["services"]
+    assert "vision" in r.compose["services"]["intelligence_gateway"]["environment"]["HARNESS_INTELLIGENCE_MODELS"].split(",")
+    for invalid_url in ("http://127.0.0.1:8090","https://public.example.internal","https://8.8.8.8:8090",
+                        "http://192.168.10.10:8090/proxy"):
+        changed={**data,"placement":{**data["placement"],"vision":{**data["placement"]["vision"],"url":invalid_url}}}
+        with pytest.raises(ValueError):
+            Topology.model_validate(changed)
+    with pytest.raises(ValueError,match="distinct"):
+        Topology.model_validate({**data,"vision":{"alias":"coding","model_id":"vl-local"}})
+    with pytest.raises(ValueError,match="both"):
+        Topology.model_validate({**data,"vision":None})
+    with pytest.raises(ValueError):
+        Topology.model_validate({**data,"deployment":{**data["deployment"],"private_network":False}})
+
+
+def test_prometheus_actual_target_health_is_not_service_readiness():
+    import httpx
+    from modern_harness.deployment_runtime import prometheus_scrapes,METRICS
+    t=topology()
+    targets=[{"scrapePool":{"inference":"inference_proxy","gateway":"intelligence_gateway"}.get(name,name),
+              "health":"up","scrapeUrl":t.url(name,"prometheus")+(t.inference.metrics_path if name=="inference" else path)}
+             for name,path in METRICS.items() if name in t.placement]
+    def handler(req):
+        assert req.url.path=="/api/v1/targets"
+        return httpx.Response(200,json={"status":"success","data":{"activeTargets":targets}})
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        assert prometheus_scrapes(http,t)["status"]=="passed"
+        targets[0]["health"]="down"
+        assert prometheus_scrapes(http,t)["status"]=="incomplete"
+        targets[0]["health"]="up"
+        targets[0]["scrapeUrl"]="http://other.example.internal/metrics"
+        assert "target_mismatch" in prometheus_scrapes(http,t)["jobs"].values()
+        targets.clear()
+        assert set(prometheus_scrapes(http,t)["jobs"].values())=={"missing"}

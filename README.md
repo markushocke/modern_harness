@@ -155,3 +155,12 @@ optimistic decisions. It returns concrete corrections or missing evidence, not
 functional proof or owner acceptance. No benchmark mode, external model or
 additional sandbox grant is required. Actual improvement of
 generated artifacts must be measured on the target installation.
+
+Use `harness project qualify NAME [--packages]` to exercise the actual scoped
+worker, server, broker and observed event chains without an agent conversation.
+`harness deploy doctor` also reports managed Prometheus scrape health.
+An optional [independent local vision endpoint](docs/deployment.md#independent-local-vision-endpoint-optional)
+and `harness inference vision-check --alias vision --idle-confirmed` allow
+separate image-grounding qualification before semantic screenshot review.
+See [practical qualification](docs/project-operations.md#practical-qualification-on-the-actual-installation);
+the real deployment and semantic quality still need acceptance.

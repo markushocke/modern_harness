@@ -721,3 +721,68 @@ privacy denylist patterns. Actual owner policy files can use an ignored
 suite and reports only file locations/categories for common private literals.
 This is a defense-in-depth heuristic, not a guarantee of secret detection;
 review the diff before publishing and keep credentials outside the checkout.
+
+### Practical qualification on the actual installation
+
+Stop the selected project normally before starting these checks. No
+project reset, knowledge deletion, policy broadening, or benchmark mode is
+required.
+
+On both deployment owners:
+
+```sh
+harness deploy doctor
+```
+
+For managed Prometheus, inspect `prometheus_scrapes`: the API's actual active
+targets must match every expected job and URL, with an up health state. A
+reachable process with missing/down targets does not pass. This does not
+verify the Grafana dashboard's data source or queries; inspect those separately.
+
+On the worker (with the approved project toolchain):
+
+```sh
+harness project qualify giraffe
+harness project qualify giraffe --packages
+harness project browser-check giraffe --browser /path/to/approved/chromium --times-ms 0 4000 8000 12000 16000 19999
+harness inference vision-check --alias vision --idle-confirmed
+```
+
+Choose the first command for connectivity only, or the second to also test the
+broker; the latter requires at least one package source approved by worker and
+project. Qualification uses the normal project generation lease, credentials,
+real nono IPC and private-file denial canaries, scoped Gateway model listing,
+Knowledge/MCP stdio protocol, and exact owner-approved tool version invocations.
+It verifies a small pinned public npm archive and/or PyPI wheel through the
+actual package broker and project cache; there is no install or execution of
+downloaded packages. No OpenCode conversation, knowledge learning, model
+generation or browser is started by this command. The returned qualification
+session requires MCP-to-Knowledge and, when selected, MCP-to-package-owner
+trace/parent-span correlation, actual observed nono audit records and gap-free
+known telemetry. Missing observations or a failed check yield nonzero status;
+no claim is made about hidden internals or OpenCode hook coverage.
+The package step accesses only registry coordinates, never project text.
+
+Use the reported qualification and browser session UUIDs to inspect or export:
+
+```sh
+harness project telemetry giraffe --session SESSION_UUID
+harness project export giraffe --session SESSION_UUID --out events.zip
+```
+
+The browser check uses actual Chromium with native sandboxing plus nono and
+fresh timed frames, not a stub or a no-sandbox fallback. To check the actual
+semantic quality of real project screenshots, enroll the visual semantic recipe
+above and use the normal goal workflow:
+
+```sh
+harness project checks giraffe --file project-checks.toml
+harness project start giraffe --lan
+```
+
+The semantic model must identify criterion-specific problems from actual
+screenshots; it is not sufficient to correctly identify shapes in a probe.
+Review findings, correction runs and final regression, along with independent
+owner acceptance. A normal project session is also needed to exercise coding
+generation, OpenCode hooks, LAN/Android and (if applicable) web research.
+Native performance and KV-cache isolation remain deferred.

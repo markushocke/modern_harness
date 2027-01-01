@@ -538,3 +538,20 @@ fully accepted from mocked/unit tests alone.
   image normalization. Deployed Strata/vision quality, native Chromium/nono,
   OpenCode timeout behavior and comparative artifact improvement are still
   explicit real-installation acceptance work.
+
+### Tenth implementation increment — Practical qualification and independent local vision route
+
+- Owner-side ordinary project qualification: scoped worker/server MCP,
+  executable version probes and optional real pinned registry artifacts in the
+  normal sandbox, with parent-span correlation and explicit audit gaps.
+- Deployment doctor checks managed Prometheus actual target inventory and
+  scrape health independently of service readiness; Grafana query acceptance
+  remains an owner check.
+- Optional distinct owner-managed, private IPv4 vision endpoint, separate
+  routing-only credential, no automatic model download or cloud route.
+  Two randomized image-grounding requests pass through the configured Gateway.
+  Real screenshot semantic assessment uses the existing criterion recipe.
+- Target worker/server/Nono/Chromium, registry egress, live vision quality,
+  OpenCode hook/LAN behavior and Grafana query acceptance remain unverified
+  until these commands execute on the real deployment. Native concurrency and
+  KV-cache isolation remain deliberately deferred.

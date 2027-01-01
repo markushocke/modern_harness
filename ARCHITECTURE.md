@@ -146,3 +146,16 @@ knowledge index. Closed-loop correction uses criterion-linked observations and
 rejects stale/unchanged negative repeats, without promoting semantic support into
 objective test evidence. Native inference scheduling
 and actual model/visual quality remain distinct from workflow qualification.
+
+#### Installation qualification and optional multimodal routing
+
+The owner can create a scoped project qualification session without starting
+an agent conversation. It traverses the same sandbox and credentials, verifies
+real MCP/Knowledge observations and explicitly requested pinned broker
+downloads, and checks session/trace/parent-span correlation. The deployment
+doctor checks actual managed Prometheus scrape targets. An optional externally
+managed private vision endpoint is represented by a separate local model alias
+in the existing routing service, with its own routing-only credential. A
+randomized image grounding diagnostic and existing actual screenshot semantic
+recipes are separate: neither establishes domain expertise without real
+artifact review. The harness does not install or manage that model.
