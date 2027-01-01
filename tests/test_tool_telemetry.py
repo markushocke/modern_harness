@@ -187,14 +187,24 @@ def test_journal_validation_recovery_and_gap(tmp_path):
     assert lost2==lost
 
 
-def test_project_local_nono_audit_metadata_only(tmp_path):
+@pytest.mark.parametrize("audit_path", [
+    "agent/state/nono/audit",
+    "agent/home/.nono/audit",
+    "agent/state/nono/audit/sessions",
+    "agent/home/.nono/audit/sessions",
+])
+def test_project_local_nono_audit_metadata_only(tmp_path,audit_path):
     store,session,runtime=make_scope(tmp_path)
-    root=runtime/"agent/state/nono/audit/sessions"
+    root=runtime/audit_path
     root.mkdir(parents=True)
     old=root/"previous"
     old.mkdir()
     (old/"audit-events.ndjson").write_text(json.dumps({"sequence":0,"event":{"type":"session_started","command":["PRIVATE_OLD"]}})+"\n")
     with collect_tools(store,session,runtime):
+        # nono also creates root-level ledger files, not session directories.
+        ledger_root=root.parent if root.name=="sessions" else root
+        (ledger_root/"ledger.ndjson").write_text(json.dumps({"session_id":"PRIVATE_LEDGER"})+"\n")
+        (ledger_root/"ledger.lock").touch()
         current=root/"session-current";current.mkdir()
         rows=[
             {"type":"session_started","started":"2026-01-01T00:00:00Z","command":["PRIVATE_COMMAND"]},
@@ -213,6 +223,21 @@ def test_project_local_nono_audit_metadata_only(tmp_path):
     assert all(r["session_id"]==str(session) for r in audit)
     assert "PRIVATE_" not in repr(audit)
     assert audit[1]["timestamp_basis"]=="source" and audit[2]["timestamp_basis"]=="ingested"
+    assert not [r for r in store.snapshot(component="observability")[0]
+                if r["stage"].startswith("nono_audit_")]
+
+
+def test_nono_audit_direct_root_does_not_follow_session_symlinks(tmp_path):
+    store,session,runtime=make_scope(tmp_path)
+    root=runtime/"agent/state/nono/audit"
+    root.mkdir(parents=True)
+    foreign=tmp_path/"foreign";foreign.mkdir()
+    (foreign/"audit-events.ndjson").write_text(json.dumps({"sequence":0,"event":{"type":"session_ended","exit_code":0}})+"\n")
+    with collect_tools(store,session,runtime):
+        (root/"foreign-session").symlink_to(foreign,target_is_directory=True)
+    assert not store.snapshot(producer="nono_audit_observed")[0]
+    assert store.snapshot(stage="nono_audit_unreadable")[0]
+    assert store.snapshot(stage="nono_audit_coverage")[0]
 
 
 def test_tool_journal_rejects_replaced_agent_directory(tmp_path):

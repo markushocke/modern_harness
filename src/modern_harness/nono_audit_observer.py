@@ -18,7 +18,11 @@ import time
 
 from .project_events import Event,host_event
 
-ROOTS=(("agent","state","nono","audit","sessions"),
+# nono 0.83 stores sessions directly under the audit root. Retain the
+# previously supported nested layout, but never discover host-global audit logs.
+ROOTS=(("agent","state","nono","audit"),
+       ("agent","state","nono","audit","sessions"),
+       ("agent","home",".nono","audit"),
        ("agent","home",".nono","audit","sessions"))
 DIR_FLAGS=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC
 FILE_FLAGS=os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC
@@ -191,6 +195,13 @@ class NonoAuditObserver:
                             break
                         name=item.name
                         if name in (".","..") or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}",name):continue
+                        # The nested layout is scanned separately; ledger and
+                        # other regular files are not per-session directories.
+                        if parts[-1]=="audit" and name=="sessions":continue
+                        try:
+                            if not item.is_dir(follow_symlinks=False) and not item.is_symlink():continue
+                        except OSError:
+                            self.marker("nono_audit_unreadable","incomplete");continue
                         key=(parts,name)
                         if initial:
                             self.baseline.add(key);continue
