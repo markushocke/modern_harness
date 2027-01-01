@@ -482,7 +482,7 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
 
     if packages is not None:
         @mcp.tool()
-        def fetch_public_package(source: str, name: str, version: str, filename: str | None = None) -> dict:
+        def fetch_public_package(source: str, name: str, version: str, filename: str | None = None) -> dict[str, object]:
             """Download a public npm archive or PyPI wheel into the project cache.
             Source is npm or pypi; version is exact or latest; filename selects a
             PyPI wheel if needed. Public coordinates only, never private text.
