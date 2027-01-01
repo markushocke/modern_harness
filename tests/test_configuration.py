@@ -12,24 +12,24 @@ from modern_harness.worker_config import WorkerConfig
 
 def test_server_host_defaults_and_explicit_override(monkeypatch):
     monkeypatch.delenv("HARNESS_SERVER_HOST", raising=False)
-    value = {"server": {"host": "nas.local"}, "agent": {}}
+    value = {"server": {"host": "storage.example.internal"}, "agent": {}}
     cfg = WorkerConfig.model_validate(value)
-    assert cfg.server.gateway == "http://nas.local:4000/v1"
-    assert cfg.server.knowledge == "http://nas.local:8001"
-    monkeypatch.setenv("HARNESS_SERVER_HOST", "nas2.local")
+    assert cfg.server.gateway == "http://storage.example.internal:4000/v1"
+    assert cfg.server.knowledge == "http://storage.example.internal:8001"
+    monkeypatch.setenv("HARNESS_SERVER_HOST", "storage2.example.internal")
     cfg = WorkerConfig.model_validate(value)
-    assert cfg.server.gateway == "http://nas2.local:4000/v1"
-    cfg = WorkerConfig.model_validate({"server": {"host": "nas.local", "gateway": "https://gateway.local/v1"}, "agent": {}})
-    assert cfg.server.gateway == "https://gateway.local/v1"
-    assert cfg.server.knowledge == "http://nas2.local:8001"
-    monkeypatch.setenv("HARNESS_SERVER_HOST", "http://nas.local:1234")
+    assert cfg.server.gateway == "http://storage2.example.internal:4000/v1"
+    cfg = WorkerConfig.model_validate({"server": {"host": "storage.example.internal", "gateway": "https://gateway.example.internal/v1"}, "agent": {}})
+    assert cfg.server.gateway == "https://gateway.example.internal/v1"
+    assert cfg.server.knowledge == "http://storage2.example.internal:8001"
+    monkeypatch.setenv("HARNESS_SERVER_HOST", "http://storage.example.internal:1234")
     with pytest.raises(ValueError, match="DNS name or IPv4"):
         WorkerConfig.model_validate(value)
 
 
 def test_private_key_file_and_client_defaults(monkeypatch, tmp_path):
     path = tmp_path / "harness.toml"
-    path.write_text('[hosts.nas]\naddress="nas.local"\n[placement.gateway]\nhost="nas"\nruntime="external"\nurl="http://nas.local:4000"\n[placement.knowledge]\nhost="nas"\nruntime="external"\nurl="http://nas.local:8001"\n')
+    path.write_text('[hosts.nas]\naddress="storage.example.internal"\n[placement.gateway]\nhost="nas"\nruntime="external"\nurl="http://storage.example.internal:4000"\n[placement.knowledge]\nhost="nas"\nruntime="external"\nurl="http://storage.example.internal:8001"\n')
     monkeypatch.setattr(credentials, "default_config", lambda: path)
     for name in ("HARNESS_API_KEY", "HARNESS_URL", "HARNESS_GATEWAY_URL", "HARNESS_WORKER_CONFIG", "HARNESS_SERVER_HOST"):
         monkeypatch.delenv(name, raising=False)
@@ -44,8 +44,8 @@ def test_private_key_file_and_client_defaults(monkeypatch, tmp_path):
         monkeypatch.setenv(name, "")
     credentials.configure_client()
     assert os.environ["HARNESS_API_KEY"] == "secret"
-    assert os.environ["HARNESS_URL"] == "http://nas.local:8001"
-    assert os.environ["HARNESS_GATEWAY_URL"] == "http://nas.local:4000/v1"
+    assert os.environ["HARNESS_URL"] == "http://storage.example.internal:8001"
+    assert os.environ["HARNESS_GATEWAY_URL"] == "http://storage.example.internal:4000/v1"
     monkeypatch.setenv("HARNESS_API_KEY", "override")
     credentials.load_key("HARNESS_API_KEY")
     assert os.environ["HARNESS_API_KEY"] == "override"

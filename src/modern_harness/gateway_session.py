@@ -9,7 +9,16 @@ import httpx
 from .credentials import load_key
 from .gateway_context import MAX_AUTO_TOPICS, ResearchTrigger, Scope
 from .repository import identity
-from .lifecycle_config import selected_live_policy
+from .lifecycle_config import selected_live_policy, selected_visual_capture
+from .gateway_timeouts import live_response_timeout_seconds
+from .context_limits import LEGACY_CONTEXT_LIMIT, DEFAULT_INFERENCE_TIMEOUT
+
+
+def session_live_policy(cfg, selection, *, enabled=True, checkpoint=False, live_probe=False):
+    """The same live permission decision for registration and client config."""
+    if not cfg.server.intelligence or not enabled or not (checkpoint or live_probe):
+        return None
+    return selected_live_policy(cfg.intelligence.lifecycle, selection)
 
 
 @contextmanager
@@ -28,26 +37,69 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
     topics = tuple(ResearchTrigger(id=topic.id, terms=tuple(topic.gateway_triggers))
                    for topic in lifecycle.research.topics if topic.gateway_triggers
                    ) if checkpoint_id and lifecycle.enabled and lifecycle.research else ()
-    live = selected_live_policy(lifecycle, selection) if (checkpoint_id or live_probe) else None
+    live = session_live_policy(cfg, selection, enabled=enabled,
+                               checkpoint=bool(checkpoint_id), live_probe=live_probe)
     if live_probe and live is None:
         raise ValueError("Live research is disabled for this deployment or workspace")
     scope = Scope(repositories=tuple(identity(checkout.root, cache / "identity")["repository_id"]
                                      for checkout in ordered),
                   model=cfg.server.model, context=cfg.agent.context, output=cfg.agent.output,
                   lessons=cfg.intelligence.learning, public_research=cfg.intelligence.public_research,
-                  research_topics=topics, live_research=live is not None)
+                  research_topics=topics, live_research=live is not None,
+                  estimated_context=(cfg.agent.context > LEGACY_CONTEXT_LIMIT or os.environ["HARNESS_API_KEY"].startswith("mh-project-")),
+                  artifact_review=bool(checkpoint_id and not live_probe and selected_visual_capture(lifecycle, selection)))
     url = cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session"
     with httpx.Client(timeout=10, trust_env=False, follow_redirects=False, transport=transport) as http:
         try:
-            response = http.post(url, headers={"Authorization": "Bearer " + admin}, json=scope.model_dump(mode="json"))
+            headers = {"Authorization": "Bearer " + admin}
+            if os.environ["HARNESS_API_KEY"].startswith("mh-project-"):
+                headers["X-Harness-Project-Session"] = os.environ["HARNESS_API_KEY"]
+            response = http.post(url, headers=headers, json=scope.model_dump(mode="json"))
             response.raise_for_status()
-            token = response.json()["api_key"]
+            payload = response.json()
+            token = payload["api_key"]
             if not isinstance(token, str) or re.fullmatch(r"mh-session-[a-zA-Z0-9_-]{43}", token) is None:
                 raise ValueError("Invalid scoped credential")
+            expected = os.environ.get("HARNESS_PROJECT_GENERATION")
+            checks=[]
+            adaptive_alias=None
+            if os.getenv("HARNESS_PROJECT_CHECKS"):
+                from .iteration_checks import ResolvedPolicy
+                policy=ResolvedPolicy.model_validate_json(os.environ["HARNESS_PROJECT_CHECKS"])
+                checks=[d.model_dump(mode="json") for d in policy.descriptors]
+                adaptive_alias=policy.adaptive.alias if policy.adaptive else None
+            if (("X-Harness-Project-Session" in headers and
+                    (not expected or payload.get("project_generation") != expected or
+                     (os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW") == "1" and payload.get("goal_workflow") is not True)
+                     or (checks and payload.get("goal_checks")!=checks)
+                     or payload.get("adaptive_vision_alias")!=adaptive_alias)) or
+                    (cfg.agent.context > LEGACY_CONTEXT_LIMIT and (
+                     payload.get("context_limit") != cfg.agent.context or payload.get("output_limit") != cfg.agent.output))):
+                # Do not keep a valid but incorrectly acknowledged credential.
+                try:
+                    http.delete(url, headers={"Authorization": "Bearer " + token}).raise_for_status()
+                except httpx.HTTPError:
+                    print("Warning: mismatched gateway session revocation failed.", file=sys.stderr)
+                raise ValueError("Gateway did not acknowledge the exact scope or context limits")
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code == 409:
+                try:
+                    reason = exc.response.json().get("error", {}).get("code")
+                except (ValueError, AttributeError):
+                    reason = None
+                if reason == "context_limit":
+                    raise RuntimeError("Gateway context ceiling is lower than agent.context; redeploy consistent inference.context_limit") from None
+            raise RuntimeError(f"Cannot register intelligence session (HTTP {code}); check gateway deployment and administrator key") from None
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            raise RuntimeError("Cannot register the intelligence session; check gateway deployment and administrator key") from None
+            raise RuntimeError("Cannot register the intelligence session; check gateway deployment, context limits and administrator key") from None
         research_export, audit, retention, public_candidates = None, None, {}, ()
+        collector = None
         try:
+            if "X-Harness-Project-Session" in headers:
+                from .project_runtime import GatewayCollector
+                collector = GatewayCollector(http, url, token)
+                collector.__enter__()
             yield token
             # A normal agent return (including a reported failure) hands
             # only validated topic IDs to the existing host lifecycle queue.
@@ -77,6 +129,11 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                     retention["retention_failures"] = 1
                     print("Warning: live public documents could not be collected.", file=sys.stderr)
         finally:
+            if collector is not None:
+                try:
+                    collector.__exit__(None, None, None)
+                except Exception:
+                    print("Warning: project event export incomplete.", file=sys.stderr)
             if audit_callback is not None:
                 try:
                     from .outcomes import GatewayAudit
@@ -84,6 +141,8 @@ def model_session(cfg, selection, cache, *, enabled=True, checkpoint_id=None, tr
                     result.raise_for_status()
                     audit = GatewayAudit.model_validate(result.json())
                     from .contracts import PUBLIC_RESEARCH_ID
+                    if audit.artifact_review and not scope.artifact_review:
+                        raise ValueError("Unexpected visual review outside registered scope")
                     if any(ref.repository_id not in scope.repositories and not (
                             scope.public_research and scope.lessons and str(ref.repository_id) == PUBLIC_RESEARCH_ID)
                            for ref in audit.lesson_references):
@@ -126,7 +185,12 @@ def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transpo
         raise ValueError("Use a nonempty query of at most 4000 characters")
     load_key("HARNESS_API_KEY")
     with model_session(cfg, selection, cache, transport=transport, live_probe=live_research) as token:
-        with httpx.Client(timeout=180, trust_env=False, follow_redirects=False, transport=transport) as http:
+        live = session_live_policy(cfg, selection, live_probe=live_research)
+        timeout = 180
+        if live or cfg.agent.context > LEGACY_CONTEXT_LIMIT or cfg.inference.request_timeout_seconds != DEFAULT_INFERENCE_TIMEOUT:
+            timeout = live_response_timeout_seconds(live.timeout_seconds if live else 0,
+                                                    cfg.inference.request_timeout_seconds)
+        with httpx.Client(timeout=timeout, trust_env=False, follow_redirects=False, transport=transport) as http:
             response = http.post(cfg.server.gateway + "/chat/completions",
                                  headers={"Authorization": "Bearer " + token},
                                  json={"model": cfg.server.model,
@@ -146,16 +210,20 @@ def gateway_check(cfg, selection, cache, query, *, idle_confirmed=False, transpo
             references = report.get("references")
             consistent = (report.get("outcome") == outcome and report.get("items") == count
                           and isinstance(references, list) and len(references) == count)
-            research = {}
+            research, reports = {}, []
             if live_research:
                 audit = http.get(cfg.server.gateway.removesuffix("/v1") + "/internal/intelligence/session/audit",
                                  headers={"Authorization": "Bearer " + token})
                 audit.raise_for_status()
                 from .outcomes import GatewayAudit
-                research = GatewayAudit.model_validate(audit.json()).model_dump(mode="json")["live_research"]
-            return {"model": cfg.server.model, "context": outcome, "items": count, **({"live_research": research} if live_research else {}),
+                checked = GatewayAudit.model_validate(audit.json()).model_dump(mode="json")
+                research, reports = checked["live_research"], checked["deep_reports"]
+            return {"model": cfg.server.model, "context": outcome, "items": count,
+                    **({"live_research": research, "deep_reports": reports} if live_research else {}),
                     "references": references if consistent else [],
                     "finish_reason": choices[0].get("finish_reason"),
                     "usage": body.get("usage"), "verified": consistent and outcome == "enriched" and count > 0
                     and choices[0].get("finish_reason") in ("stop", "length")
-                    and (not live_research or any(ref.get("kind") == "live_public_reference" for ref in references))}
+                    and (not live_research or any(ref.get("kind") == "live_public_reference" for ref in references)
+                         or (research.get("deep_indexed_reviewed", 0) > 0
+                             and any(ref.get("kind") == "public_reference" for ref in references)))}

@@ -15,3 +15,16 @@ harness.toml
 host-id
 compose.core.yaml
 compose.research.yaml
+
+# Local owner configuration and credentials are never source artifacts.
+.env.*
+!.env.example
+*.local.toml
+*.local.yaml
+*.local.yml
+*.local.json
+*.local.jsonc
+*.key
+*.pem
+*.p12
+*.pfx

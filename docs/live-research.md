@@ -1,5 +1,20 @@
 # F — Live, task-driven public research
 
+[Docs](README.md) · [Projects](project-operations.md) · [Observability](observability.md)
+
+```mermaid
+flowchart LR
+    G["Gateway · task gap"] --> Q["Approved public query"]
+    Q --> B["Isolated research broker"]
+    B --> S["SearXNG"]
+    B --> F["Bounded public fetch"]
+    S --> F
+    F --> E["Source evidence"]
+    E --> G
+```
+
+Public research is optional and may disclose model-generated search terms. Enable it at deployment and project scope only when that disclosure is permitted. Search, fetch, synthesis and evidence quality are distinct: a completed search is not a verified answer.
+
 The existing Intelligence Gateway is the composition root. Keep the same
 OpenAI-compatible /v1 endpoint, trusted local inference alias, Knowledge and
 separate Research Broker. No new service, port, database or agent framework.
@@ -240,3 +255,305 @@ identity, bounded follow-up, disallowed queries, malformed comparison,
 retention failure, independent review, stale invalidation and public lesson
 scope. Real provider behavior, quality of source comparison, source selection,
 latency and total model cost still require target-host measurement.
+
+## Deep research (G6–G13)
+
+Deep research is a separate **optional workflow**, not a new inference endpoint
+or a client agent. HIGH describes the requested *model reasoning effort*; the
+workflow uses it for planning, domain analysis, independent critical review
+and cross-domain synthesis. It never rewrites the client's own reasoning
+setting. Existing live search and comparative analysis remain unchanged when
+deep research is absent.
+
+After qualifying the actual local inference route, merge the following into
+the canonical TOML (replace the existing live values; remove the optional
+`.live.analysis` table, since the two workflows are alternatives):
+
+```toml
+[intelligence.lifecycle.research.live]
+allow_model_query_disclosure = true
+max_attempts_per_session = 12
+max_documents = 3
+timeout_seconds = 600
+
+[intelligence.lifecycle.research.live.deep]
+model_aliases = ["coding"]
+max_topics = 6
+max_rounds_per_topic = 2
+max_model_calls = 26
+max_output_tokens = 8192
+max_claims_per_topic = 2
+reuse_indexed = true
+# Opt-in: persist structured advisory domain reports with task outcomes.
+record_reports = false
+# Opt-in: extract bounded text from public PDFs.
+pdf_documents = false
+
+# Optional; enable only with a verified local multimodal HIGH route.
+# [intelligence.lifecycle.research.live.deep.visual]
+# model_alias = "local-vision"
+# max_topics = 2
+# max_images_per_topic = 2
+# review_artifacts = false
+# max_review_rounds = 3
+```
+
+All existing broker, consent, session-scope, egress and project-veto rules
+apply. **The alias list is an operator assertion of capability**, not detection:
+check that the configured LiteLLM route actually passes or correctly translates
+`reasoning_effort: "high"` to the local backend and that the model honors it.
+Do not declare an alias qualified merely because an HTTP request succeeds.
+There is no silent fallback to ordinary inference within deep research. An
+unqualified alias or a rejected/truncated HIGH request gives an incomplete
+research report; the original user request still proceeds. The model-call
+counter measures requested HIGH calls, not actual thinking quality; the
+optional reasoning-reported counter records positive reasoning-token usage
+when the provider exposes it.
+
+The Gateway uses the same private local text model alias for textual research stages:
+
+1. Plan multiple task-specific public questions (or none if not needed), using
+   scoped public references and existing approved public knowledge.
+2. Retrieve already indexed, licensed public fragments separately for each
+   planned domain. Existing chunks must pass the same analyst/critic gate;
+   search the web only when evidence is inadequate. A new snapshot replaces
+   stale chunks of the same source within the topic. Collect evidence breadth
+   first. Each query is sanitized individually before
+   the broker receives it. Sample distinct hosts among up to ten search results;
+   fetch and read actual public document chunks, not only result snippets.
+3. Analyze each domain, then independently criticize that analysis in a fresh
+   model context with the original indexed chunks. Resolve all evidence IDs to
+   the gateway's actual source identities, not invented URLs.
+4. Deepen unresolved domains round-robin with distinct follow-up queries and
+   the same shared session search budget. A model-declared adequate domain
+   still needs claims, no unresolved gaps or conflicts, and multiple distinct
+   origins/content for every claim to pass the conservative coverage gate.
+   Multiple origins do not establish source independence or truth.
+5. Integrate domains; synthesis can identify a missing public domain and
+   initiate one additional bounded research pass, subject to the same topic,
+   attempt and model-call budgets. Produce evidence-linked cross-domain
+   recommendations, coverage and open gaps. The original task receives a bounded advisory brief and selected
+   evidence within the existing context envelope. It may still need additional
+   verification or implementation-specific research. No model judgment is
+   automatically promoted to verified or approved knowledge.
+6. On host session return, existing source-retention permission and review
+   rules control promotion to pending reusable claims. Unapproved data is
+   never promoted to trusted lessons by deep research. Reused evidence identities
+   (source, digest, line and offset) must still resolve against the active
+   Knowledge generation and current retention policy before storing candidates.
+   Reports are separate from Knowledge and opt-in: the existing outcome audit
+   stores domain status, gaps, finding IDs and evidence identities, advisory
+   criteria and timing/counts, not raw task text, queries, source excerpts,
+   images or model transcripts. Domain labels/criteria can still contain task
+   details; enable report recording only if acceptable.
+
+The session still has at most 12 search attempts and 36 retained public
+documents, with the original aggregate document-byte cap. The deep deadline
+can be at most 900 seconds; per-stage output is capped by the registered model
+output and the configured maximum, and a per-turn model-call bound applies.
+These are resource caps, not targets or guarantees of comprehensive research.
+Every textual HIGH stage receives its JSON response schema and relevant
+operator limits. One bounded regeneration is permitted for malformed,
+oversized or incomplete model output; it consumes the same model-call and time
+budget, never repeats a transport or disclosure-policy failure, and includes
+only sanitized validation field/type metadata (no raw invalid output). If the
+repaired plan still has invalid topic rows, structurally valid rows can proceed
+only after the normal complete-plan disclosure checks. Rejected domains make
+coverage incomplete. A failed search or analysis/critique is isolated to its
+own domain; other domains keep their evidence and can be synthesized, without
+claiming overall completeness. A failed local Knowledge retrieval discards all
+local candidates but does not suppress independently authorized public research.
+The existing audit records local retrieval failures, rejected plan topics,
+invalid output/schema/length counts, repair attempts and successes, and fixed
+stage/reason failure codes (never raw exception text). Opt-in reports include
+sanitized field/type diagnostics for unrecoverable model-output validation.
+The final client may wait for research before receiving the first answer
+byte. For an authorized live session, the managed OpenCode V2 provider's
+`settings.headerTimeout` is calculated from a shared bounded budget: 5 seconds
+of local retrieval, the configured live research deadline, 600 seconds for
+upstream inference headers, and 30 seconds of margin. For a 600-second
+research deadline this is 1,235,000 milliseconds. The live gateway check and
+paired research benchmark use the same client budget in seconds. The
+explicit MCP research tool retains its separate research-only timeout.
+Normal sessions retain their existing defaults; neither stream inactivity
+limits nor overall stream duration limits are modified. Verify the actual
+OpenCode runtime, any reverse proxy, and the backend on the deployment.
+A deadline or missing evidence yields incomplete coverage, not fabricated
+approval.
+
+Upgrade the trusted package and apply the existing deployment on affected
+gateway/knowledge and worker hosts. No new service, port or database is
+needed. The existing session audit and Explorer show topic/review counts,
+requested HIGH calls, synthesis count, repair/failure counts and incomplete runs. Use the existing
+`harness intelligence gateway-check` with `--live-research --idle-confirmed`
+on a real public multi-domain task to inspect the actual route and evidence;
+this is a transport/evidence injection check, not a factual-quality benchmark.
+Real model reasoning support, target-host latency and multi-task quality
+improvement remain acceptance gates.
+
+### Public media (G12)
+
+With `pdf_documents = true`, deep discovery can read public PDF text (4 MiB
+input, up to 40 pages and 80,000 extracted characters, explicit page markers).
+There is no OCR. Existing HTML/plain-text support remains unchanged. Images
+are optional and require the separate `deep.visual` configuration, an alias
+allowed by the gateway and a verified local vision/HIGH route. The planner
+can propose sanitized image queries for relevant domains, subject to the
+same shared search and model-call budget. The broker retrieves only URLs
+returned from image search, applies the same public HTTPS/DNS/redirect policy,
+and normalizes images to metadata-free JPEG (4 MiB input, 12 million pixels,
+one frame, at most 1024 px per side and 512 KiB output). A fixed isolated
+Python subprocess with resource/time limits extracts/normalizes media without
+passing broker secrets. This is defense in depth, not a separate OS sandbox.
+Use the isolated broker deployment; do not run it with access to private files.
+The local vision model receives only inline image data and the public domain
+question, not remote fetch URLs or private checkout data. Its observations and
+limitations are transient, labeled advisory, and not passed to learning
+as textual evidence. Visual comparisons are not measurements or proof.
+An unavailable vision route or missing requested comparison is incomplete.
+Image search engine availability and backend image/context tokenization
+require target testing. OCR and video ingestion are outside this increment;
+multiple timestamped screenshots do not prove continuous motion.
+
+### Research-backed artifact review
+
+The managed worker can now close the visual feedback loop without a second
+network or database service. This is separate from build/JUnit verification.
+It requires a qualified **local** vision alias, the operator's explicit
+`review_artifacts = true` setting under `deep.visual`, and an enrolled
+capture recipe on the writable primary project. No project recipe, denied
+workspace live research, or a benchmark/probe session means no private artifact
+review grant. A declared alias must exist in the local gateway route table.
+Do not enable on a text-only Strata profile or any externally hosted model.
+
+Merge an operator recipe into the existing project enrollment (example for
+a standalone HTML artifact; use the actual approved input list and installed
+browser path, not these illustrative paths):
+
+```toml
+[intelligence.lifecycle.research.live.deep.visual]
+model_alias = "local-vision"
+max_topics = 2
+max_images_per_topic = 2
+review_artifacts = true
+max_review_rounds = 3
+
+[[intelligence.lifecycle.projects]]
+root = "/path/to/approved/project"
+
+[intelligence.lifecycle.projects.visual_capture]
+render = ["python3", "-I", "-m", "modern_harness.html_capture", "index.html", "{output}", "--browser-executable", "/path/to/installed/chromium", "--times-ms", "100", "1100", "2100"]
+inputs = ["index.html", "three.min.js"]
+views = ["view-1.png", "view-2.png", "view-3.png"]
+timeout_seconds = 90
+```
+
+The optional `visual-worker` extra installs the Playwright Python adapter
+(`pip install '.[visual-worker]'`); Chromium installation and nono access
+grants are explicit host setup, never automatic. Use the same interpreter as the
+installed Harness. The HTML adapter opens a local file, denies external
+page requests and WebSockets, retains Chromium's sandbox, checks resource/
+script errors, and captures the configured times. Vendor assets locally.
+If the target cannot launch Chromium with its sandbox, use a separately
+qualified operator renderer; no silent no-sandbox fallback. For other tasks
+(e.g. native GUI, CAD, charts), supply a fixed argv renderer that writes the
+listed PNG/JPEG/WebP files under the unique `{output}` directory. No shell
+interpolation, model-selected command or model-selected path.
+
+The workflow:
+
+1. If the task planner identifies an actual visual artifact creation/modification
+   task and requests visual domains, the Gateway creates an active
+   review ID, retaining normalized public reference images in bounded **session
+   memory only** (3 MiB encoded data; one active plan). The initial task context
+   and MCP tool instructions request review after implementation.
+2. `visual_review_status` exposes the active plan; the agent calls
+   `review_visual_result(review_id)` after creating or modifying the artifact.
+   The worker executes only the enrolled capture recipe inside its existing
+   nono boundary, with a stripped environment and fresh temporary output.
+   Input paths and views are bounded regular files without symlinks or
+   hardlinks; fingerprint explicitly enrolled inputs before and after capture.
+   The Gateway validates/normalizes capture bytes again before inference.
+3. For each visual domain, the local vision model receives the actual artifact
+   frames, public reference frames and relevant research findings. A separate
+   HIGH critic sees the same frames and the proposed analysis. Model-reviewed
+   requires both to support a match, concrete image IDs and two reference
+   sources; gaps/contradictions/failed calls remain open. Corrections go back
+   to the executing agent for edits and a fresh capture.
+4. A reference gap can trigger one distinct public follow-up per domain using
+   only the *original sanitized public query* plus a fixed suffix. It uses
+   the same session search budget. Artifact bytes, private review feedback
+   and file paths **never** become broker requests. New reference views are
+   used on the next review round. The per-plan round limit and a separate
+   24-call session cap bound the visual loop; no recursive infinite agent.
+5. The host checks the final enrolled input hash against the latest
+   model-reviewed capture on exit. Pending, stale, failed or incomplete
+   comparisons make an enrolled managed session exit nonzero. If the planner
+   misses the visual task but enrolled inputs changed or cannot be fingerprinted,
+   the gate reports review_missing, not success. An unchanged artifact without
+   a visual plan is explicitly not planned. The agent remains responsible for
+   source edits; the Harness never executes suggested commands. It cannot
+   guarantee an agent follows the review instructions, but the host gate
+   prevents reporting a missing review as approved. The existing offline
+   build/JUnit gate remains independent.
+
+Only bounded status, counts, capture/input hashes and public reference image
+hashes enter the audit and outcome/Explorer. The raw artifact, evaluation
+text, images and renderer output are not persisted by the research layer.
+The fingerprint is only as complete as the operator's enrolled input list
+(include all relevant code/assets/configuration, even untracked files).
+The worker/session is not an attested renderer and static frames cannot
+establish physics, animation timing, runtime safety or functional correctness.
+Model review is advisory and never creates an approved learning candidate.
+
+
+### Paired target benchmark (G13)
+
+After configuring candidate local aliases and confirming the target is idle,
+run a **synthetic route qualification probe** (no public search or source
+retention):
+
+```sh
+harness intelligence qualify-research --workspace modern_platform --idle-confirmed
+```
+
+It requests LOW and HIGH for the same fixed arithmetic task, captures exposed
+reasoning token usage and latency, and if vision is configured, tests two
+opposite synthetic inline color images on the local vision route. Correct
+outputs and a positive reasoning token count are observations, not proof of
+the backend honoring the intended HIGH semantics. Inspect the actual
+LiteLLM/Strata route, model/profile and traces before qualification.
+
+Then run the paired domain benchmark:
+
+```sh
+harness intelligence benchmark-research --workspace modern_platform \
+  --cases config/deep-research-benchmark.json --repetitions 1 \
+  --max-tokens 4096 --idle-confirmed --live-research
+```
+
+Only submit public tasks. Fresh scoped sessions, identical requested HIGH
+setting, model alias, task and output budget; alternate baseline/deep order.
+The baseline retains ordinary scoped context lookup but disables live research.
+No source retention, agent tools or workspace edits. The command records timing,
+actual research counters (including provider-reported prompt/completion/reasoning tokens where available) and final answer texts in a host-local mode-0600
+report; scores are intentionally blank and require human source/quality checks
+against the case-specific rubric. Enter 0/1/2 for each criterion in every
+sample's `human_scores` field, then summarize the paired comparison:
+
+```sh
+harness intelligence score-research --workspace modern_platform --report /path/to/benchmark-report.json
+```
+
+A missing/failed/unscored pair prevents a positive aggregate, rather than
+dropping inconvenient cases. Do not equate transport success, multiple
+origins, or reviewer agreement with factual correctness. This evaluates text
+answers/designs, not completed or rendered artifacts. Final model HIGH support,
+actual latency and quality gates on Strata remain to be measured.
+
+For end-to-end acceptance, run a normal enrolled `harness work` session on
+an actual public visual task; inspect `harness intelligence lifecycle-status`
+and Explorer for the final visual gate, model-review rounds, reference
+refinements, and independent functional-test outcome. Inspect Strata/Prometheus
+for actual GPU/RAM and latency with the same model configuration. No target
+Strata, SearXNG, OpenCode or nono browser acceptance is implied by contract tests.

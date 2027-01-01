@@ -34,6 +34,7 @@ class Checkout:
 class Selection:
     primary: str
     checkouts: tuple[Checkout, ...]
+    plain: bool = False
 
     @property
     def cwd(self):
@@ -54,16 +55,19 @@ class Selection:
         return tuple(c.root for c in self.checkouts if c.access == "read")
 
     def as_dict(self):
-        return {"primary": self.primary, "repositories": [
+        result = {"primary": self.primary, "repositories": [
             {"name": c.name, "root": str(c.root), "access": c.access}
             for c in self.checkouts]}
+        if self.plain:
+            result["plain"] = True
+        return result
 
     def encode(self):
         # Safe for OpenCode's environment substitution inside JSON strings.
         return base64.urlsafe_b64encode(json.dumps(self.as_dict()).encode()).decode("ascii")
 
 
-def validate_selection(primary, checkouts):
+def validate_selection(primary, checkouts, *, plain=False):
     if not checkouts:
         raise ValueError("Workspace requires at least one approved Git checkout")
     names = set()
@@ -72,13 +76,14 @@ def validate_selection(primary, checkouts):
         valid_name(c.name)
         if c.access not in ("read", "write") or c.name in names:
             raise ValueError("Duplicate repository name or invalid access")
-        if not c.root.is_absolute() or c.root.resolve() != c.root or repository_root(c.root) != c.root:
+        if (not c.root.is_absolute() or c.root.resolve() != c.root or not c.root.is_dir()
+                or (not plain and repository_root(c.root) != c.root)):
             raise ValueError(f"Repository must be a canonical Git checkout root: {c.root}")
         if any(c.root.is_relative_to(r) or r.is_relative_to(c.root) for r in roots):
             raise ValueError("Workspace checkout roots must not overlap")
         names.add(c.name)
         roots.add(c.root)
-    selection = Selection(primary, tuple(checkouts))
+    selection = Selection(primary, tuple(checkouts), plain)
     selection.get()  # require an approved primary
     return selection
 
@@ -117,11 +122,12 @@ def decode(value, cwd):
     if not value:
         return single(cwd)
     data = json.loads(base64.b64decode(value, altchars=b"-_", validate=True))
-    if not isinstance(data, dict) or set(data) != {"primary", "repositories"}:
+    if not isinstance(data, dict) or set(data) not in ({"primary", "repositories"}, {"primary", "repositories", "plain"}):
         raise ValueError("Invalid managed workspace")
     checkouts = [Checkout(item["name"], Path(item["root"]), item["access"])
                  for item in data["repositories"]]
-    selected = validate_selection(data["primary"], checkouts)
-    if repository_root(Path(cwd)) != selected.cwd:
+    plain = data.get("plain") is True
+    selected = validate_selection(data["primary"], checkouts, plain=plain)
+    if (Path(cwd).resolve() if plain else repository_root(Path(cwd))) != selected.cwd:
         raise ValueError("Knowledge MCP must start in the selected workspace primary")
     return selected

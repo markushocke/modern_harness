@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const pageSize = 25;
-const state = { key: "", scope: "", view: "sources", sourceOffset: 0, fragmentOffset: 0, noteOffset: 0, lessonOffset: 0, outcomeOffset: 0,
+const state = { key: "", project: null, scope: "", view: "sources", sourceOffset: 0, fragmentOffset: 0, noteOffset: 0, lessonOffset: 0, outcomeOffset: 0,
   selected: null, request: null, generation: 0 };
 function el(tag, text, cls) {
   const node = document.createElement(tag);
@@ -26,6 +26,8 @@ function reset() {
   state.request?.abort();
   state.request = null;
   state.key = "";
+  state.project = null;
+  $("review-key").parentElement.hidden = false;
   state.scope = "";
   state.selected = null;
   state.sourceOffset = state.fragmentOffset = state.noteOffset = state.lessonOffset = state.outcomeOffset = 0;
@@ -164,7 +166,7 @@ async function fragments() {
   $("fragments").replaceChildren(...data.items.map(row => fragment(row)));
   if (!data.items.length) empty($("fragments"), "No stored fragments.");
   $("fragment-pagination").hidden = false;
-  $("remove-source").hidden = false;
+  $("remove-source").hidden = !!state.project;
   pagination("fragments", data.total, state.fragmentOffset);
 }
 async function search() {
@@ -195,7 +197,7 @@ async function notes() {
         notice("Note deleted.");
       });
     };
-    header.append(remove);
+    if (!state.project) header.append(remove);
     box.append(header, el("pre", note.note));
     return box;
   });
@@ -210,7 +212,7 @@ async function lessons() {
     const box = el("article", undefined, "note");
     const header = el("header", lesson.status.toUpperCase() + " · " + lesson.kind + " · " + lesson.model + " · " + date(lesson.created_at));
     const controls = lesson.status === "pending" ? (lesson.assessment === "conflicted" ? ["rejected"] : ["approved", "rejected"]) : lesson.status === "approved" ? ["rejected"] : [];
-    for (const decision of controls) {
+    for (const decision of state.project ? [] : controls) {
       const button = el("button", decision === "approved" ? "Approve" : "Reject / revoke");
       button.onclick = () => {
         if (!confirm("Mark this candidate " + decision + "?")) return;
@@ -257,7 +259,7 @@ async function lessons() {
         ": " + lesson.resolution.rationale));
     }
     box.append(el("p", "Knowledge scope: " + lesson.repository_id), evidence);
-    if (lesson.status === "pending" && lesson.assessment === "conflicted") {
+    if (!state.project && lesson.status === "pending" && lesson.assessment === "conflicted") {
       const details = el("details", undefined, "resolution");
       details.append(el("summary", "Resolve contradictory evidence"));
       const form = el("form");
@@ -344,6 +346,51 @@ async function outcomes() {
         (live.retained_findings || 0) + " retained · " +
         ((live.analysis_failures || 0) + (live.finding_retention_failures || 0)) + " failures"));
     }
+    if (gateway && ((gateway.live_research || {}).deep_planned || (gateway.live_research || {}).deep_incomplete)) {
+      const live = gateway.live_research;
+      box.append(el("p", "Deep research: " + (live.deep_topics || 0) + " domains · " +
+        (live.deep_topic_reviewed || 0) + " model-reviewed · " +
+        ((live.deep_topic_incomplete || 0) + (live.deep_topic_unresearched || 0)) + " unresolved · " +
+        (live.deep_model_calls || 0) + " HIGH requests · " + (live.deep_syntheses || 0) + " syntheses · " +
+        (live.deep_incomplete || 0) + " incomplete runs · " +
+        (live.deep_indexed_reviewed || 0) + " domains covered from indexed knowledge"));
+      if (live.deep_repair_attempts || live.deep_stage_failures || live.deep_plan_topics_rejected || live.local_retrieval_failures) {
+        box.append(el("p", "Research resilience: " + (live.deep_repair_successes || 0) + " / " +
+          (live.deep_repair_attempts || 0) + " repairs succeeded · " + (live.deep_plan_topics_rejected || 0) +
+          " rejected domains · " + (live.deep_stage_failures || 0) + " stage failures · " +
+          (live.local_retrieval_failures || 0) + " local retrieval failures"));
+      }
+    }
+    if (item.visual_gate && item.visual_gate !== "not_run") box.append(el("p", "Final visual gate: " + item.visual_gate));
+    if (gateway && gateway.artifact_review) {
+      const review = gateway.artifact_review;
+      box.append(el("p", "Visual artifact review: " + review.status + " · " +
+        review.domains + " domains · " + review.round + " rounds. Model assessment, not functional verification."));
+    }
+    if (gateway) for (const report of (gateway.deep_reports || [])) {
+      const section = el("details");
+      section.append(el("summary", "Research report · " + report.status + " · " +
+        report.topics.length + " domains · " + report.web_searches + " web searches · " +
+        (report.elapsed_ms / 1000).toFixed(1) + " s"));
+      section.append(el("p", "Advisory model assessment, not verified or approved knowledge."));
+      if (report.reason) section.append(el("p", report.reason));
+      for (const topic of report.topics) {
+        section.append(el("h4", topic.question), el("p", topic.status + " · " +
+          topic.indexed_fragments + " indexed fragments · " + topic.web_rounds + " web rounds" +
+          (topic.visual_status && topic.visual_status !== "not_requested" ? " · visual: " + topic.visual_status : "")));
+        for (const gap of topic.gaps) section.append(el("p", "Open gap: " + gap));
+        const sources = el("ul");
+        for (const finding of topic.findings) for (const source of finding.evidence) {
+          sources.append(el("li", finding.assessment + " · " + source.relation + " · " +
+            source.source + ":" + source.line + " · " + source.digest));
+        }
+        section.append(sources);
+      }
+      for (const criterion of report.criteria) section.append(el("p", "Criterion: " + criterion.text));
+      for (const gap of report.unresolved) section.append(el("p", "Unresolved: " + gap));
+      box.append(section);
+    }
+    if (gateway && gateway.deep_reports_truncated) box.append(el("p", "Research report history was bounded."));
     if (item.session_memory) {
       const m = item.session_memory;
       box.append(el("p", "Local session memory: " + m.status + " · " + m.sessions + " sessions · " +
@@ -403,15 +450,28 @@ $("login-form").onsubmit = event => {
   state.key = $("key").value;
   $("key").value = "";
   action(async () => {
+    if (state.key.startsWith("mh-project-")) {
+      const project = await api("/internal/projects/scope");
+      if (!project.read_only) {
+        reset();
+        throw new Error("Request an Explorer read-only key using harness project explorer NAME.");
+      }
+      state.project = project;
+      $("review-key").parentElement.hidden = true;
+    }
     await statistics();
     $("login").hidden = true;
     $("logout").hidden = false;
     $("workspace").hidden = false;
-    $("connection").textContent = "Connected";
+    $("connection").textContent = state.project ? "Project " + state.project.project_id.slice(0,8) + " · generation " + state.project.generation + " · read-only" : "Legacy knowledge";
     await sources();
   });
 };
-$("logout").onclick = () => { reset(); notice("Disconnected."); };
+$("logout").onclick = () => {
+  const key = state.project ? state.key : "";
+  reset(); notice("Disconnected.");
+  if (key) fetch("/internal/projects/session", {method:"DELETE", headers:{Authorization:"Bearer "+key}, cache:"no-store"}).catch(() => {});
+};
 $("scope").onchange = () => action(async () => {
   state.scope = $("scope").value;
   state.sourceOffset = state.noteOffset = state.lessonOffset = state.outcomeOffset = 0;

@@ -1,5 +1,17 @@
 # Code intelligence and autonomous knowledge — integration roadmap
 
+[Docs](README.md) · [Current implementation plan](../IMPLEMENTATION_PLAN.md) · [Qualification](qualification.md)
+
+**Design history.** These milestones describe the integration direction. Implementation and actual host acceptance are separate; use the current project workflow rather than the historical pilot commands.
+
+```mermaid
+flowchart LR
+    A["Navigation"] --> B["Scoped retrieval"]
+    B --> C["Public research"]
+    C --> D["Reviewed learning"]
+    D --> E["Evidence-driven verification"]
+```
+
 Research date: 2026-12-23. This is a proposed design and acceptance plan, not an installed stack. Upstream descriptions and tool interfaces must be qualified against pinned versions on the real worker. The existing managed worker, Qdrant/SQLite and Knowledge Explorer remain the foundation.
 
 ## Target architecture
@@ -48,7 +60,7 @@ CGC documents scope and optional compiler-derived SCIP indexing:
 - K3 — Automated indexing and context routing: registered repos only; incremental checks for file deletion and rename, compile database changes, worktrees, submodules/dependency scope; bounded CPU/RAM. Benchmark baseline vs hybrid+navigation vs graph+rerank on fixed tasks; report recall, evidence, build/test success, tokens, latency and resource usage.
 - K4 — Documents and research: explicit egress zone, SearXNG JSON, extract/crawl, Docling optional conversion, source version/license and evidence storage, sanitized search terms, redirect/DNS/IP restrictions, no access to private endpoints or code. Test fail-closed and offline modes.
 - K5 — Learning and memory: candidate lesson extraction through local LiteLLM coding alias, schema validation, evidence links, review/rejection/invalidation; separate persistent scopes; Explorer inventory and status. Cap concurrent model use, idle-only learning jobs; no hidden automatic access to full chats or private code transfer.
-- K6 — Task loop and evaluation: agent learns/retrieves before editing, runs tests, records evidence, verifies outcome; optional isolated Playwright for UI and vision-enabled verification if supported. Compare multiple repeat runs of modern_* C++ refactor/debug tasks and the Three.js giraffe task on same model/config, with and without intelligence tools.
-- K7 — Integrate installer, worker.toml capabilities and `harness agent --check`/doctor/tool health, version pinning/upgrade, restart/backup, full worker/NAS acceptance. Keep disabled capabilities absent from tool catalogue, and limit per-task tool exposure; do not stack redundant graph or memory systems.
+- K6 — Task loop and evaluation: agent learns/retrieves before editing, runs tests, records evidence, verifies outcome; optional isolated Playwright for UI and vision-enabled verification if supported. Compare multiple repeat runs of representative C++ refactor/debug tasks and a standalone browser animation task on same model/config, with and without intelligence tools.
+- K7 — Integrate installer, worker.toml capabilities and `harness agent --check`/doctor/tool health, version pinning/upgrade, restart/backup, full worker/server acceptance. Keep disabled capabilities absent from tool catalogue, and limit per-task tool exposure; do not stack redundant graph or memory systems.
 
 Pilot UX: see [Intelligence pilot](intelligence-pilot.md) and [second integration increment](intelligence-next.md) for versioned installation, coalesced refresh, graph import, public research, and explicit model-driven learning. Ordinary work remains `harness work .`; [managed knowledge lifecycle](knowledge-lifecycle.md) automates preparation and post-session maintenance with host-owned policy. The roadmap lists release gates, not claims that target-machine acceptance is complete.

@@ -1,113 +1,114 @@
 <div align="center">
 
-<img src="docs/harness.svg" alt="Modern Harness — local AI infrastructure" width="900">
+<img src="docs/harness.svg" alt="Modern Harness — local AI infrastructure" width="1000">
 
-**One local AI platform. Any agent. Your models and your knowledge.**
+**Your models. Your projects. Your knowledge.**
 
-[Quick install](#quick-install) · [Setup](#setup) · [Run](#run) · [Architecture](ARCHITECTURE.md) · [Roadmap](IMPLEMENTATION_PLAN.md)
+[Get started](docs/setup.md) · [Deploy](docs/deployment.md) · [Work on projects](docs/project-operations.md) · [Architecture](ARCHITECTURE.md) · [All documentation](docs/README.md)
 
 </div>
+
+Modern Harness connects local inference, project-scoped knowledge, sandboxed coding agents and evidence-driven verification. Run everything on one Linux machine or separate compute from persistent services. Keep the model and agent you choose; the infrastructure stays yours.
+
+## One task, a complete feedback loop
+
+```mermaid
+flowchart LR
+    U["Objective"] --> P["Plan & criteria"]
+    P --> R["Find relevant evidence"]
+    R --> I["Implement"]
+    I --> V["Test & inspect"]
+    V --> D{"Criteria supported?"}
+    D -->|No · correct| I
+    D -->|Yes · review| A["Owner acceptance"]
+    V -.-> T["Project event trail"]
+```
+
+The optional goal workflow maintains the objective, milestones and criteria across sessions. It can use code retrieval, approved public research, executable tests and actual browser screenshots. With opt-in adaptive visual review, the agent selects the current local HTML artifact and representative capture times; Harness snapshots, renders, reviews and gates progress on fresh evidence. Model feedback is advisory; the owner retains final acceptance.
+
+## What you get
+
+| Capability | What it does |
+| --- | --- |
+| Local inference | One OpenAI-compatible API, using Strata or an existing compatible server |
+| Project knowledge | Scoped indexing, hybrid retrieval, explicit notes and reviewed lessons |
+| Sandboxed tools | OpenCode in nono, owner-approved MCP and developer tools; optional package broker |
+| Research | Opt-in public web/PDF research, source retention and structured assessment |
+| Verification | Bounded command/JUnit checks, deterministic browser captures, optional semantic review |
+| Observability | Project event chains, exportable traces, metrics and scrape diagnostics |
+| Project isolation | Separate generations and credentials; reset a project's data without deleting its sources |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    A["OpenCode + MCP<br/>nono sandbox"] --> G[Intelligence Gateway]
-    C[Other API clients] --> G
-    A --> K[Knowledge]
-    G --> R[LiteLLM]
-    R --> I[Strata / OpenAI-compatible inference]
-    G --> K
-    K --> Q[Qdrant + local knowledge storage]
-    K --> E[Embedding service]
-    G -.-> W[Research broker / SearXNG]
-    X[Knowledge Explorer] --> K
+    subgraph W["Compute / agent owner"]
+        A["OpenCode + nono"]
+        M["Local inference"]
+        E["Embeddings"]
+    end
+    subgraph S["Persistent service owner"]
+        G["Intelligence Gateway"]
+        L["LiteLLM"]
+        K["Knowledge"]
+        Q["Qdrant + SQLite"]
+        T["Prometheus"]
+    end
+    A --> G --> L --> M
+    A --> K
+    G --> K --> Q
+    K --> E
+    T -.-> G
+    T -.-> K
+    T -.-> M
+    G -.-> R["Optional public research broker"]
 ```
 
-- **Gateway:** one OpenAI-compatible `/v1` API; optional scoped context enrichment.
-- **Knowledge:** incremental code indexing, hybrid search, explicit memory, reviewed lessons and source inspection.
-- **Agent:** OpenCode and local `harness_knowledge` MCP inside nono; optional `code_semantic_navigation` (Serena/clangd), `code_dependency_graph` (SCIP) and `session_memory` (Funes) MCPs.
-- **Operations:** host-owned systemd services and Docker Compose; optional monitoring and web UIs. Existing external services can be reused.
+The same services can run on a single host. [Explore the architecture →](ARCHITECTURE.md)
 
-## Quick install
+## Quick start
 
-On each managed host, from a trusted Harness checkout (Python 3.11+):
+> **Prerequisites:** Linux, Python 3.11+, Docker Compose v2 on service hosts, a prepared local model profile or compatible inference endpoint, and OpenCode V2 + nono on the agent host. No public exposure is intended.
+
+On each participating host, in a trusted clone:
 
 ```bash
 python3 -m venv ~/.local/share/modern-harness/venv
 source ~/.local/share/modern-harness/venv/bin/activate
-pip install '.[worker]'  # pip install . on Compose-only hosts
+pip install '.[worker]'          # compute / agent host
+# pip install .                 # Compose-only host
 ```
 
-Required where selected: Docker Compose v2; Strata with an existing saved model profile; OpenCode V2 and nono on the agent host. On the agent host, install the [nono profile](docs/worker-managed.md#setup) once:
+Then follow the **[step-by-step setup](docs/setup.md)** to choose the topology, enter the keys, install the nono profile and deploy services.
+
+Once deployed, on the agent host:
 
 ```bash
-install -Dm600 deployments/worker/nono-harness-opencode.json ~/.config/nono/profiles/harness-opencode.json
+mkdir -p ~/work/demo
+harness project create demo --root ~/work/demo
+harness project qualify demo
+harness project start demo
 ```
 
-Harness manages declared optional tools, embedding models and optional SearXNG/Research Broker containers, not the native prerequisites or Strata weights.
-
-## Setup
-
-One `~/.config/modern-harness/harness.toml` defines all hosts, services, placement, models and optional features. Choose:
-
-| Setup | Configuration |
-| --- | --- |
-| All-in-one | [Single-host example](deployments/harness.single.example.toml) |
-| Distributed / external services | [Multi-host example](deployments/harness.example.toml) |
-
-Copy the chosen example for a new setup; configure DNS addresses and the inference profile; private bind overrides are optional. Use the same TOML on every host. For hosts requiring privileged Docker access, set `docker_sudo = true` in the corresponding host section; run Harness as your normal user ([Docker access](docs/deployment.md#docker-access-on-restricted-hosts)). Global OpenCode settings: `~/.config/modern-harness/opencode.json(c)`.
+Use `--lan` for the configured OpenCode app connection. In a second terminal:
 
 ```bash
-install -Dm600 deployments/harness.single.example.toml ~/.config/modern-harness/harness.toml
-# Edit harness.toml before applying; select this machine's logical host ID.
-harness deploy use-host local
-harness deploy plan
-harness key set api
-harness key set gateway     # independent scoped-intelligence key
-harness key set inference   # backend API key
-harness deploy apply --install
-harness deploy status
+harness project status demo
+harness project telemetry demo
+harness project export demo --out demo-events.zip
 ```
 
-Reuse existing keys where available; in distributed setups, set keys on the required hosts and apply upstream hosts first. `--install` explicitly builds/pulls images, prepares embedding models and installs declared optional agent tools. Regular startup performs no such downloads. For existing installations, migrate rather than overwrite: [deployment, keys and migration](docs/deployment.md).
+Stop the session with Ctrl+C in its owner terminal or `harness project stop demo`. Shared services continue running.
 
-Enable features in the same TOML as needed:
+## Documentation
 
-- `[gateway] intelligence = true`: automatic repository context for enrolled agents.
-- `[intelligence.lifecycle] enabled = true`: managed indexing, task context, verification and candidate lessons ([lifecycle](docs/knowledge-lifecycle.md)).
-- Optional [Funes and Serena/clangd](docs/managed-intelligence-tools.md), [public research](docs/live-research.md) and [monitoring / external services](docs/deployment.md).
+| Start here | Operations | Optional capabilities |
+| --- | --- | --- |
+| [Installation walkthrough](docs/setup.md) | [CLI by task](docs/cli.md) | [Public research](docs/live-research.md) |
+| [Deployment and updates](docs/deployment.md) | [Projects and usage](docs/project-operations.md) | [Knowledge lifecycle](docs/knowledge-lifecycle.md) |
+| [Architecture](ARCHITECTURE.md) | [Qualification & troubleshooting](docs/qualification.md) | [Vision & semantic review](docs/vision.md) |
+| [Configuration examples](deployments/harness.example.toml) | [Telemetry & export](docs/observability.md) | [Long context](docs/long-context.md) |
 
-## Run
+[Documentation index](docs/README.md) · [Implementation status and remaining acceptance](IMPLEMENTATION_PLAN.md)
 
-From an approved project checkout on the agent host:
-
-```bash
-harness work .                            # Start local services and sandboxed OpenCode
-harness work --workspace example          # Configured multi-repository workspace
-harness work . --lan                      # Alternative: OpenCode app / LAN server
-# In another terminal while the LAN server runs:
-harness pair                              # Fresh pairing QR code
-harness attach                            # Terminal UI for the running LAN session
-```
-
-Configure `[workspaces.*]` and `[agent.lan]` before using those options; see the [agent guide](docs/worker-managed.md). The regular entry point is `harness work .`; services on other hosts are managed locally on those hosts. Enabled indexing runs in an owned background process inside nono rather than blocking OpenCode readiness. Embedding preparation and serving share a persistent local model cache.
-
-| Inspect / operate | Command or URL |
-| --- | --- |
-| Health | `harness status`, `harness doctor` |
-| Sandbox and MCP | `harness agent . --check` |
-| Logs | `harness logs knowledge` |
-| Knowledge | `harness knowledge stats`, `harness knowledge repositories` |
-| Background index progress | `harness index-status --workspace example --watch` |
-| Models | `harness models` |
-| Knowledge Explorer | Knowledge URL + `/explorer` |
-| Client API | Gateway URL + `/v1` |
-| Local service lifecycle | `harness up`, `harness down`, `harness start/stop/restart SERVICE` |
-| Upgrade existing deployments | `harness deploy migration-plan`; [migration guide](docs/deployment.md#existing-installations-migration) |
-
-Explicit deployment reports local service actions and replaces changed, Harness-owned native units; unchanged services are kept where possible. Stop/restart of a service with configured dependents requires `--allow-disruption`. External services are untouched.
-
-## Status
-
-In development; not production-ready. Real host/model/sandbox acceptance and measured coding-quality improvements remain open. See the [implementation plan](IMPLEMENTATION_PLAN.md) and [coding benchmarks](docs/intelligence-hardening.md). Single-tenant: use a trusted private network with firewall restrictions; do not expose the stack publicly.
+> **Status:** Active development, single-tenant private deployments. APIs, project lifecycle, research, diagnostics and review workflows are implemented. Actual backend capacity, full audit coverage, browser/agent compatibility, multimodal quality and comparative outcomes must be measured on each installation. No automatic guarantee of result quality or native KV-cache isolation.

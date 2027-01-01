@@ -15,19 +15,28 @@ from collections import Counter as Counts
 
 import anyio
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Query
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from prometheus_client import CollectorRegistry, Counter, Histogram, make_asgi_app
 from starlette.requests import ClientDisconnect
 
 from .outcomes import GatewayAudit, LessonRef, LiveReference
+from .artifact_review import CaptureRequest, CaptureView, review
 from .lifecycle_config import LiveResearch
 from .live_research import LiveState, LiveDiscovery
 from .gateway_context import CHAT_FIELDS, LOCAL_EXTENSIONS, EMBED_FIELDS, Scope, TurnCache, enrich
+from .gateway_timeouts import LOCAL_RETRIEVAL_TIMEOUT_SECONDS, UPSTREAM_INFERENCE_TIMEOUT_SECONDS
+from .project_gateway import ScopedKnowledge, ResearchTraceHTTP
+from .project_namespace import ProjectGrant
+from .project_events import RemoteEvents,request_correlation,request_agent_ids
+from .usage_observer import UsageObserver
+from .context_limits import (LEGACY_CONTEXT_LIMIT, MAX_CONTEXT_TOKENS, DEFAULT_REQUEST_BYTES,
+                             MAX_REQUEST_BYTES, MAX_INFERENCE_TIMEOUT)
+from uuid import uuid4
 
 SESSION_TTL = 24 * 3600
 MAX_SESSIONS = 128
-MAX_BODY = 8 * 1024 * 1024
+MAX_BODY = DEFAULT_REQUEST_BYTES
 SESSION_PATH = "/internal/intelligence/session"
 # Existing backend aliases, restricted for scope registration. A deployment
 # with different trusted local aliases must set HARNESS_INTELLIGENCE_MODELS.
@@ -49,6 +58,36 @@ class Session:
     lessons_truncated: bool = False
     live: LiveState = field(default_factory=LiveState)
     live_references: dict = field(default_factory=dict)
+    project_grant: ProjectGrant | None = None
+    project_knowledge: ScopedKnowledge | None = field(default=None, repr=False)
+    events: RemoteEvents = field(default_factory=RemoteEvents)
+    goal_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    goal_auto_attempts: int = 0
+
+    def event(self, trace, stage, outcome, **data):
+        if self.project_grant is not None:
+            self.events.append(self.project_grant.session_id, trace, stage, outcome, **data)
+
+    def knowledge(self, app, trace=None,parent=None):
+        return self.project_knowledge.traced(trace,parent) if self.project_knowledge else app.state.knowledge_http
+
+    def discovery(self, app, trace=None,parent=None):
+        if not self.project_knowledge:
+            return app.state.discovery
+        scoped = self.knowledge(app, trace,parent).discovery(app.state.discovery, self.project_grant)
+        if scoped is not None and trace is not None:
+            original = scoped.observe
+            def observe(event, amount=1):
+                original(event, amount)
+                outcome = ("failed" if event.endswith("_failures") or event == "failed"
+                           else "incomplete" if event.endswith("_incomplete") else "observed")
+                self.event(trace, "research_" + event, outcome, count=amount, component="research",parent_span_id=parent)
+            scoped.observe = observe
+            def emit(stage,outcome,**values):
+                self.event(trace,stage,outcome,component="research",parent_span_id=parent,**values)
+            scoped.model = ResearchTraceHTTP(scoped.model,emit)
+            scoped.broker = ResearchTraceHTTP(scoped.broker,emit)
+        return scoped
 
     def observe_live(self, references):
         for ref in references:
@@ -77,7 +116,10 @@ class Session:
                             lesson_references=tuple(LessonRef(repository_id=rid, lesson_id=i)
                                                     for rid, i in sorted(self.lessons)),
                             lesson_references_truncated=self.lessons_truncated,
-                            live_research=self.live.audit(), live_references=tuple(self.live_references.values()))
+                            live_research=self.live.audit(), live_references=tuple(self.live_references.values()),
+                            deep_reports=tuple(self.live.deep_reports),
+                            deep_reports_truncated=self.live.deep_reports_truncated,
+                            artifact_review=self.live.review_plan.receipt() if self.live.review_plan else None)
 
 
 
@@ -198,11 +240,12 @@ def _invalid_constant(value):
     raise ValueError("Invalid JSON constant")
 
 
-async def limited_body(request):
+async def limited_body(request, limit=None):
+    limit = MAX_BODY if limit is None else limit
     chunks = bytearray()
     async with asyncio.timeout(30):
         async for part in request.stream():
-            if len(chunks) + len(part) > MAX_BODY:
+            if len(chunks) + len(part) > limit:
                 return None
             chunks.extend(part)
     return bytes(chunks)
@@ -210,7 +253,9 @@ async def limited_body(request):
 
 def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="http://knowledge:8001",
                models=DEFAULT_MODELS, upstream_transport=None, knowledge_transport=None, clock=time.monotonic,
-               live_policy=None, research_url="", research_key="", research_transport=None):
+               live_policy=None, research_url="", research_key="", research_transport=None,
+               context_limit=LEGACY_CONTEXT_LIMIT, request_limit=None,
+               inference_timeout=None, tokenizer_specs=None):
     if len(key) < 16 or key == "replace-with-random-secret":
         raise RuntimeError("Set a strong HARNESS_API_KEY")
     if admin_key and (len(admin_key) < 16 or _same(admin_key, key)):
@@ -224,6 +269,24 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             raise RuntimeError("Live research requires a trusted broker and independent research key")
         live_policy = LiveResearch.model_validate(live_policy)
     allowed_models = frozenset(m.strip() for m in models.split(",") if m.strip())
+    if (live_policy and live_policy.deep and live_policy.deep.visual
+            and live_policy.deep.visual.model_alias not in allowed_models):
+        raise RuntimeError("Visual research requires an explicitly allowed local vision model")
+    if (type(context_limit) is not int or not 1024 <= context_limit <= MAX_CONTEXT_TOKENS or
+            (request_limit is not None and (type(request_limit) is not int or not 1024*1024 <= request_limit <= MAX_REQUEST_BYTES)) or
+            (inference_timeout is not None and (type(inference_timeout) is not int or
+             not 30 <= inference_timeout <= MAX_INFERENCE_TIMEOUT))):
+        raise ValueError("Invalid gateway context, transport or timeout ceiling")
+    inference_timeout = UPSTREAM_INFERENCE_TIMEOUT_SECONDS if inference_timeout is None else inference_timeout
+    tokenizer_specs = tokenizer_specs if tokenizer_specs is not None else {}
+    if not isinstance(tokenizer_specs, dict) or not set(tokenizer_specs) <= allowed_models:
+        raise ValueError("Tokenizer aliases must be configured local models")
+    from .tokenizer_budget import OfflineTokenizer
+    tokenizers = {}
+    for alias, spec in tokenizer_specs.items():
+        if not isinstance(spec, dict) or set(spec) != {"path", "sha256"}:
+            raise ValueError("Invalid tokenizer artifact declaration")
+        tokenizers[alias] = OfflineTokenizer(**spec)
     sessions = {}
     registry = CollectorRegistry()
     decisions = Counter("harness_gateway_context", "Context decisions without prompt or repository labels", ["outcome"], registry=registry)
@@ -238,10 +301,10 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         headers = {"Authorization": "Bearer " + key, "Accept-Encoding": "identity"}
         async with (
             httpx.AsyncClient(base_url=upstream.rstrip("/"), headers=headers, trust_env=False,
-                              follow_redirects=False, timeout=httpx.Timeout(600, connect=5),
+                              follow_redirects=False, timeout=httpx.Timeout(inference_timeout, connect=5),
                               transport=upstream_transport) as model_http,
             httpx.AsyncClient(base_url=knowledge.rstrip("/"), headers=headers, trust_env=False,
-                              follow_redirects=False, timeout=5, transport=knowledge_transport) as knowledge_http
+                              follow_redirects=False, timeout=LOCAL_RETRIEVAL_TIMEOUT_SECONDS, transport=knowledge_transport) as knowledge_http
         ):
             app.state.model_http = model_http
             app.state.knowledge_http = knowledge_http
@@ -253,7 +316,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                             "Accept-Encoding": "identity"}, trust_env=False, follow_redirects=False,
                         timeout=httpx.Timeout(live_policy.timeout_seconds, connect=5), transport=research_transport))
                     app.state.discovery = LiveDiscovery(live_policy, model_http, broker,
-                        credentials=(key, admin_key, research_key), observe=lambda event: research_events.labels(event).inc())
+                        knowledge_http=knowledge_http, credentials=(key, admin_key, research_key), observe=lambda event, amount=1: research_events.labels(event).inc(amount))
                 yield
         sessions.clear()
 
@@ -265,17 +328,25 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         for token in [token for token, session in sessions.items() if session.expires <= now]:
             del sessions[token]
 
-    def authorized(request):
+    async def authorized(request):
         token = _bearer(request)
         if token and _same(token, key):
             return True, None
         remove_expired()
         session = sessions.get(_hash(token)) if token.startswith("mh-session-") else None
+        if session is not None and session.project_knowledge:
+            try:
+                if await session.project_knowledge.grant() != session.project_grant:
+                    return False, None
+            except (httpx.HTTPError, ValueError):
+                return False, None
         return session is not None, session
 
     @app.get("/health")
     async def health():
-        return {"status": "ok", "scoped_sessions_enabled": bool(admin_key), "live_research_enabled": live_policy is not None}
+        return {"status": "ok", "scoped_sessions_enabled": bool(admin_key), "live_research_enabled": live_policy is not None,
+                "configured_context_limit": context_limit, "request_limit_bytes": request_limit or MAX_BODY,
+                "inference_timeout_seconds": inference_timeout, "native_context_verified": False}
 
     @app.post(SESSION_PATH)
     async def register(request: Request):
@@ -290,16 +361,48 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             scope = Scope.model_validate_json(raw)
         except (ValueError, TimeoutError, ClientDisconnect):
             return error(400, "Invalid workspace scope", "invalid_scope")
+        if scope.context > context_limit:
+            return error(409, "Requested context exceeds the configured gateway ceiling", "context_limit")
+        if scope.context > LEGACY_CONTEXT_LIMIT and not scope.estimated_context:
+            scope = scope.model_copy(update={"estimated_context": True})
         if scope.live_research and live_policy is None:
             return error(409, "Live research is not enabled on this gateway", "live_research_disabled")
+        if scope.artifact_review and not (live_policy and live_policy.deep and live_policy.deep.visual
+                                          and live_policy.deep.visual.review_artifacts):
+            return error(409, "Artifact review is not enabled on this gateway", "artifact_review_disabled")
         if scope.model not in allowed_models:
             return error(403, "Model is not approved for scoped retrieval", "model_not_allowed")
         remove_expired()
         if len(sessions) >= MAX_SESSIONS:
             return error(503, "Too many active scoped sessions", "session_capacity")
+        project_token = request.headers.get("x-harness-project-session", "")
+        grant = scoped_http = None
+        if project_token:
+            from .project_access import TOKEN
+            if not TOKEN.fullmatch(project_token):
+                return error(403, "Invalid project credential", "project_scope")
+            scoped_http = ScopedKnowledge(app.state.knowledge_http, project_token)
+            try:
+                grant = await scoped_http.grant()
+                if (grant.read_only or set(scope.repositories) != set(grant.repositories) or
+                        scope.public_research != grant.public_research or
+                        (scope.lessons and not grant.learning) or
+                        (scope.live_research and not grant.live_research) or
+                        (scope.artifact_review and not (grant.artifact_review and grant.visual_research and grant.deep_research)) or
+                        (grant.adaptive_vision_alias and grant.adaptive_vision_alias not in allowed_models) or
+                        any(d.semantic and d.semantic.vision_alias and d.semantic.vision_alias not in allowed_models for d in grant.goal_checks)):
+                    raise ValueError("Scope mismatch")
+            except (httpx.HTTPError, ValueError):
+                return error(403, "Project credential or scope unavailable", "project_scope")
         token = "mh-session-" + secrets.token_urlsafe(32)
-        sessions[_hash(token)] = Session(scope, clock() + SESSION_TTL)
-        return JSONResponse({"api_key": token, "expires_in": SESSION_TTL}, headers={"Cache-Control": "no-store"})
+        sessions[_hash(token)] = Session(scope, clock() + SESSION_TTL,
+                                           project_grant=grant, project_knowledge=scoped_http)
+        return JSONResponse({"api_key": token, "expires_in": SESSION_TTL,
+                             "context_limit": scope.context, "output_limit": scope.output,
+                             "context_budget_method": ("tokenizer_json" if scope.model in tokenizers else
+                                                       "estimated_json" if scope.estimated_context else "byte_envelope"),
+                             **({"project_generation": grant.namespace, "goal_workflow": grant.goal_workflow,"goal_checks":[d.model_dump(mode="json") for d in grant.goal_checks], "adaptive_vision_alias":grant.adaptive_vision_alias} if grant else {})},
+                            headers={"Cache-Control": "no-store"})
 
     @app.delete(SESSION_PATH)
     async def revoke(request: Request):
@@ -312,21 +415,21 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
 
     @app.get(SESSION_PATH + "/context")
     async def session_context(request: Request):
-        ok, session = authorized(request)
+        ok, session = await authorized(request)
         if not ok or session is None:
             return error(403, "Scoped session credential required", "forbidden")
         return JSONResponse(session.last_context, headers={"Cache-Control": "no-store"})
 
     @app.get(SESSION_PATH + "/research")
     async def session_research(request: Request):
-        ok, session = authorized(request)
+        ok, session = await authorized(request)
         if not ok or session is None:
             return error(403, "Scoped session credential required", "forbidden")
         return JSONResponse({"topics": session.research_requests}, headers={"Cache-Control": "no-store"})
 
     @app.post(SESSION_PATH + "/live-research")
     async def session_live_research(request: Request):
-        ok, session = authorized(request)
+        ok, session = await authorized(request)
         if not ok or session is None or not session.scope.live_research or app.state.discovery is None:
             return error(403, "Live research session required", "forbidden")
         try:
@@ -344,10 +447,14 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         # Same planner, broker, session budget and credential boundary as the
         # transparent request path, not a generic URL-fetch or egress proxy.
         turn = _hash("mcp:" + question.strip())
+        trace,parent=request_correlation(request.headers) if session.project_grant else (uuid4(),None)
+        span=uuid4()
+        started = clock()
+        session.event(trace, "research", "started",span_id=span,parent_span_id=parent)
         async def discover():
-            app.state.discovery.count(session.live, "tool_requests")
-            refs = await app.state.discovery.discover(session.live, session.scope,
-                question.strip(), [], turn)
+            session.discovery(app, trace,span).count(session.live, "tool_requests")
+            refs = await session.discovery(app, trace,span).discover(session.live, session.scope,
+                question.strip(), [], turn, artifact_plan=False)
             # Align the server's serialized response with the MCP client's
             # 64 KiB wire bound, preserving primary evidence before assessments.
             selected = []
@@ -359,12 +466,131 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 if len(JSONResponse(payload).body) > 65536:
                     selected.pop()
             if selected:
-                app.state.discovery.count(session.live, "tool_results")
+                session.discovery(app, trace,span).count(session.live, "tool_results")
                 session.observe_live(selected)
             else:
                 payload["status"] = "no_reference"
+            session.event(trace, "research", "completed" if selected else "incomplete", duration_ms=max(0,int((clock()-started)*1000)), count=len(selected),span_id=span,parent_span_id=parent)
             return JSONResponse(payload, headers={"Cache-Control": "no-store"})
         result = await prepare_until_disconnect(request, discover)
+        if result is None:
+            session.event(trace, "research", "interrupted",span_id=span,parent_span_id=parent)
+        return result if result is not None else Response(status_code=499)
+
+    @app.get(SESSION_PATH + "/artifact-review")
+    async def artifact_status(request: Request):
+        ok, session = await authorized(request)
+        if not ok or session is None or not session.scope.artifact_review or app.state.discovery is None:
+            return error(403, "Artifact review scope required", "forbidden")
+        plan = session.live.review_plan
+        result = plan.brief() if plan else {"status": "not_planned"}
+        if plan:
+            result["remaining_rounds"] = live_policy.deep.visual.max_review_rounds - plan.round
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.post(SESSION_PATH + "/artifact-review")
+    async def artifact_compare(request: Request):
+        ok, session = await authorized(request)
+        if not ok or session is None or not session.scope.artifact_review or app.state.discovery is None:
+            return error(403, "Artifact review scope required", "forbidden")
+        trace,parent=request_correlation(request.headers) if session.project_grant else (uuid4(),None)
+        span=uuid4()
+        discovery = session.discovery(app, trace,span)
+        plan = session.live.review_plan
+        if plan is None:
+            return error(409, "No active research-backed artifact review", "review_not_planned")
+        try:
+            raw = await limited_body(request)
+            if raw is None or len(raw) > 3 * 1024 * 1024:
+                return error(413, "Capture exceeds byte budget", "capture_too_large")
+            capture = CaptureRequest.model_validate_json(raw)
+        except (ValueError, ClientDisconnect, TimeoutError, RecursionError):
+            return error(400, "Invalid normalized artifact capture", "invalid_capture")
+        if plan.id != capture.review_id or plan is not session.live.review_plan:
+            return error(409, "Artifact review plan is stale", "stale_review")
+        if plan.busy or discovery.capacity.locked():
+            return error(409, "Research/visual review busy", "review_busy")
+        if plan.round >= live_policy.deep.visual.max_review_rounds:
+            return error(409, "Artifact review round limit exhausted", "review_budget")
+        plan.busy = True
+        plan.round += 1
+        plan.status = "incomplete"
+        plan.input_digest = None
+        plan.view_digests = ()
+        plan.reference_digests = ()
+        discovery.count(session.live, "artifact_review_rounds")
+        started=clock()
+        session.event(trace,"artifact_review","started",component="research",span_id=span,parent_span_id=parent)
+        async def compare():
+            try:
+                # Decode and normalize again at the trusted boundary, not just
+                # a magic-byte check on arbitrary session-client data. Do not
+                # forward private images anywhere other than the local vision route.
+                import base64
+                from .research import decode_media
+                async with discovery.capacity, asyncio.timeout(live_policy.timeout_seconds):
+                    # Charge a failed decoder attempt as well; do not preserve a
+                    # previous positive review if a requested new capture fails.
+                    plan.status = "incomplete"
+                    views = []
+                    for view in capture.views:
+                        data = await asyncio.to_thread(decode_media, base64.b64decode(view.data, validate=True), "image/jpeg")
+                        if data["width"] != view.width or data["height"] != view.height:
+                            raise ValueError("Invalid capture dimensions")
+                        views.append(CaptureView(**data, digest=hashlib.sha256(base64.b64decode(data["data"])).hexdigest()))
+                    result = await review(discovery, session.live, session.scope, plan,
+                        capture.model_copy(update={"views": views}))
+                    if plan is not session.live.review_plan:
+                        return error(409, "Artifact review superseded", "stale_review")
+                    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+            except (ValueError, KeyError, TypeError, OSError, httpx.HTTPError, TimeoutError):
+                discovery.count(session.live, "artifact_review_failures")
+                return error(409, "Artifact review incomplete", "review_incomplete")
+            finally:
+                plan.busy = False
+        try:
+            result = await prepare_until_disconnect(request, compare)
+            outcome="interrupted" if result is None else "completed" if 200<=result.status_code<400 else "failed"
+            session.event(trace,"artifact_review",outcome,component="research",span_id=span,parent_span_id=parent,
+                          duration_ms=max(0,int((clock()-started)*1000)))
+            return result if result is not None else Response(status_code=499)
+        finally:
+            # The operation may be cancelled before the coroutine starts.
+            plan.busy = False
+
+    @app.post(SESSION_PATH + "/semantic-review")
+    async def semantic_compare(request: Request):
+        ok,session=await authorized(request)
+        if (not ok or not session or not session.project_grant or not session.project_grant.goal_workflow or
+                not (session.project_grant.adaptive_vision_alias or any(d.kind=="semantic" for d in session.project_grant.goal_checks))):
+            return error(403,"Enrolled semantic review required","forbidden")
+        from .semantic_review import ReviewRequest,review as semantic_review
+        from .semantic_contracts import MAX_REVIEW_BODY
+        try:
+            raw=await limited_body(request,min(MAX_REVIEW_BODY,request_limit or MAX_BODY))
+            if raw is None:
+                return error(413,"Semantic evidence exceeds byte budget","capture_too_large")
+            capture=ReviewRequest.model_validate_json(raw)
+        except (ValueError,ClientDisconnect,TimeoutError,RecursionError):
+            return error(400,"Invalid semantic evidence","invalid_capture")
+        trace,parent=request_correlation(request.headers)
+        span=uuid4()
+        def emit(stage,outcome,**values):
+            session.event(trace,stage,outcome,component="goal",parent_span_id=span,**values)
+        async def compare():
+            try:
+                record=await semantic_review(session,session.knowledge(app,trace,span),app.state.model_http,key,capture,
+                    emit=emit,allowed_models=allowed_models,timeout=min(180,inference_timeout),
+                    credentials=(key,admin_key,research_key,session.project_knowledge.token,_bearer(request)))
+                return JSONResponse(record.model_dump(mode="json"),headers={"Cache-Control":"no-store"})
+            except (ValueError,TypeError,KeyError,AttributeError,OSError,httpx.HTTPError,TimeoutError):
+                emit("semantic_review","incomplete")
+                return error(409,"Semantic review unavailable or stale","review_incomplete")
+        began=clock()
+        session.event(trace,"semantic_request","started",component="goal",span_id=span,parent_span_id=parent)
+        result=await prepare_until_disconnect(request,compare)
+        session.event(trace,"semantic_request","interrupted" if result is None else "completed" if result.status_code==200 else "failed",
+                      component="goal",span_id=span,parent_span_id=parent,duration_ms=max(0,int((clock()-began)*1000)))
         return result if result is not None else Response(status_code=499)
 
     @app.get(SESSION_PATH + "/live-documents")
@@ -378,25 +604,50 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         session = sessions.get(_hash(token)) if token.startswith("mh-session-") else None
         if session is None or not session.scope.live_research:
             return error(403, "Live research session required", "forbidden")
+        if session.project_knowledge:
+            try:
+                if await session.project_knowledge.grant() != session.project_grant:
+                    raise ValueError("Scope mismatch")
+            except (httpx.HTTPError, ValueError):
+                return error(403, "Project session revoked", "forbidden")
         return JSONResponse(session.live.export().model_dump(mode="json"),
+                            headers={"Cache-Control": "no-store"})
+
+    @app.get(SESSION_PATH + "/events")
+    async def session_events(request: Request, after: int = Query(0, ge=0, le=2**63-1),
+                             stream_id: str | None = Query(None, max_length=36)):
+        ok, session = await authorized(request)
+        if not ok or session is None or session.project_grant is None:
+            return error(403, "Project session required", "forbidden")
+        # A cursor is scoped to the specific gateway registration, not just
+        # the worker session (which can register more than one gateway).
+        return JSONResponse(session.events.export(after=after if stream_id == str(session.events.stream_id) else 0),
                             headers={"Cache-Control": "no-store"})
 
     @app.get(SESSION_PATH + "/audit")
     async def session_audit(request: Request):
-        ok, session = authorized(request)
+        ok, session = await authorized(request)
         if not ok or session is None:
             return error(403, "Scoped session credential required", "forbidden")
         return JSONResponse(session.audit().model_dump(mode="json"), headers={"Cache-Control": "no-store"})
 
     async def forward(request, path):
-        ok, session = authorized(request)
+        ok, session = await authorized(request)
         scope = session.scope if session else None
         if not ok:
             return error(401, "Invalid or expired API credential", "unauthorized")
         outcome, count, raw = "unscoped", 0, None
+        project=bool(session and session.project_grant)
+        trace,parent=request_correlation(request.headers) if project else (uuid4(),None)
+        span=uuid4()
+        agent_ids=request_agent_ids(request.headers) if project else {}
+        def emit(stage,outcome,**kwargs):
+            if session:
+                session.event(trace,stage,outcome,span_id=span,parent_span_id=parent,**agent_ids,**kwargs)
+        started = clock()
         if request.method == "POST":
             try:
-                raw = await limited_body(request)
+                raw = await limited_body(request, request_limit)
             except ClientDisconnect:
                 return Response(status_code=499)
             except TimeoutError:
@@ -421,16 +672,58 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                 return error(403, "Request outside registered model scope", "model_not_allowed")
         async def prepare():
             nonlocal raw, outcome, count
+            if session:
+                emit("request", "started")
             if scope is not None and request.method == "POST":
                 with lookup.time():
+                    goal = None
+                    blocks = ()
+                    # Enrolled, tool-capable interactive project requests only.
+                    # Goal state is persistent on Knowledge, independent of chat
+                    # compaction; ordinary chat/legacy sessions are unchanged.
+                    if (session.project_grant and session.project_grant.goal_workflow and body.get("tools") and
+                            not body.get("response_format")):
+                        from .gateway_context import query_and_budget
+                        from .goal_gateway import GoalClient, prepare_goal, goal_blocks, QUALIFICATION_SECONDS
+                        from functools import partial
+                        try:
+                            eligible, _, _, _ = await anyio.to_thread.run_sync(partial(query_and_budget, body, raw, scope,
+                                tokenizer=tokenizers.get(scope.model),request_limit=request_limit or MAX_BODY))
+                        except (ValueError, UnicodeError, RecursionError, RuntimeError):
+                            eligible = None
+                        if eligible is not None:
+                            def goal_emit(stage, outcome, **kwargs):
+                                session.event(trace,stage,outcome,component="goal",parent_span_id=span,**agent_ids,**kwargs)
+                            goal = await prepare_goal(session,body,app.state.model_http,
+                                GoalClient(session.knowledge(app,trace,span)), session.discovery(app,trace,span),
+                                emit=goal_emit,credentials=(key,admin_key,research_key,session.project_knowledge.token),
+                                qualification_seconds=min(QUALIFICATION_SECONDS,2*inference_timeout))
+                            blocks = goal_blocks(goal.state,session.live.review_plan,session.project_grant.goal_checks,session.project_grant.adaptive_vision_alias)
+                        else:
+                            emit("goal_context","budget_or_unsupported")
                     async def discover(query, candidates, turn):
-                        return await app.state.discovery.discover(session.live, scope, query, candidates, turn)
-                    raw, outcome, references = await enrich(body, raw, scope, app.state.knowledge_http,
+                        # One goal-linked automatic gap-research call; don't
+                        # re-plan broad live research on every developer turn.
+                        if goal is not None and goal.managed:
+                            return list(goal.refs)
+                        return await session.discovery(app, trace,span).discover(session.live, scope, query, candidates, turn)
+                    budget_meta = {}
+                    raw, outcome, references = await enrich(body, raw, scope, session.knowledge(app, trace,span),
                                                             session.cache, session.research_requests,
-                                                            discover if app.state.discovery is not None else None)
+                                                            discover if app.state.discovery is not None else None,
+                                                            on_local_failure=lambda: session.discovery(app, trace,span).count(
+                                                                session.live, "local_retrieval_failures"),
+                                                            tokenizer=tokenizers.get(scope.model),
+                                                            request_limit=request_limit or MAX_BODY,
+                                                            on_budget=budget_meta.update, goal_blocks=blocks,
+                                                            on_goal=lambda outcome: session.event(trace,"goal_context",outcome,component="goal",parent_span_id=span,**agent_ids))
                 count = len(references)
-                session.last_context.update(outcome=outcome, items=count, references=references)
+                session.last_context.update(outcome=outcome, items=count, references=references, budget=budget_meta)
+                if budget_meta:
+                    emit("context_input_count", budget_meta["method"], count=budget_meta["serialized_input_count"])
+                    emit("context_remaining", budget_meta["method"], count=budget_meta["remaining"])
                 session.observe(outcome, references)
+                emit("context", outcome, duration_ms=max(0, int((clock()-started)*1000)), count=count)
             # Ordinary key is deliberately raw: internal learning/model
             # benchmarks and unregistered clients cannot recursively augment.
             decisions.labels(outcome).inc()
@@ -438,17 +731,27 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             headers = {"Content-Type": "application/json"} if raw is not None else {}
             outgoing = app.state.model_http.build_request(request.method, path, content=raw, headers=headers)
             try:
-                upstream_response = await app.state.model_http.send(outgoing, stream=True)
+                # Scoped live requests have a shared hard pre-header budget.
+                # Leave the normal route's existing inactivity timeouts and
+                # the streamed body unchanged; cancellation still owns the
+                # upstream response before headers are forwarded.
+                async with asyncio.timeout(inference_timeout
+                                           if scope is not None and scope.live_research else None):
+                    upstream_response = await app.state.model_http.send(outgoing, stream=True)
+                if session:
+                    emit("headers", "received", duration_ms=max(0, int((clock()-started)*1000)), count=upstream_response.status_code)
                 return (upstream_response, outcome, count)
-            except httpx.TimeoutException:
+            except (httpx.TimeoutException, TimeoutError):
                 responses.labels("timeout").inc()
                 if session:
                     session.transport_failures += 1
+                    emit("headers", "timeout")
                 return error(504, "Inference gateway timed out", "upstream_timeout")
             except httpx.HTTPError:
                 responses.labels("unavailable").inc()
                 if session:
                     session.transport_failures += 1
+                    emit("headers", "unavailable")
                 return error(502, "Inference gateway unavailable", "upstream_unavailable")
 
         prepared = await prepare_until_disconnect(request, prepare)
@@ -456,6 +759,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
             responses.labels("client_disconnected").inc()
             if session:
                 session.transport_failures += 1
+                emit("response", "interrupted")
             return Response(status_code=499)
         if isinstance(prepared, Response):
             return prepared
@@ -469,13 +773,25 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
 
         async def chunks():
             completed = False
+            observer = (UsageObserver(upstream_response.headers.get("content-type", "")) if
+                        session and request.method == "POST" and 200 <= upstream_response.status_code < 300
+                        and upstream_response.headers.get("content-encoding", "identity") == "identity" else None)
             try:
                 async for part in upstream_response.aiter_raw():
+                    if observer is not None:
+                        observer.feed(part)
                     yield part
                 completed = True
             finally:
+                if completed and observer is not None:
+                    usage = observer.finish()
+                    for name, value in usage.items():
+                        emit("backend_" + name, "reported", count=value)
+                    if "prompt_tokens" not in usage:
+                        emit("backend_prompt_tokens", "unavailable")
                 responses.labels(f"http_{upstream_response.status_code // 100}xx" if completed else "stream_interrupted").inc()
                 if session and request.method == "POST":
+                    emit("response", "completed" if completed and 200 <= upstream_response.status_code < 300 else "failed", duration_ms=max(0, int((clock()-started)*1000)))
                     if completed and 200 <= upstream_response.status_code < 300:
                         session.completed_2xx += 1
                     else:
@@ -508,4 +824,8 @@ def from_env():
                       knowledge=os.getenv("HARNESS_KNOWLEDGE_URL", "http://knowledge:8001"),
                       live_policy=json.loads(policy) if policy else None,
                       research_url=os.getenv("HARNESS_RESEARCH_URL", ""),
-                      research_key=os.getenv("HARNESS_RESEARCH_KEY", ""))
+                      research_key=os.getenv("HARNESS_RESEARCH_KEY", ""),
+                      context_limit=int(os.getenv("HARNESS_CONTEXT_LIMIT", str(LEGACY_CONTEXT_LIMIT))),
+                      request_limit=int(os.getenv("HARNESS_REQUEST_LIMIT_BYTES", str(DEFAULT_REQUEST_BYTES))),
+                      inference_timeout=int(os.getenv("HARNESS_INFERENCE_TIMEOUT_SECONDS", str(UPSTREAM_INFERENCE_TIMEOUT_SECONDS))),
+                      tokenizer_specs=json.loads(os.getenv("HARNESS_CONTEXT_TOKENIZERS", "{}")))

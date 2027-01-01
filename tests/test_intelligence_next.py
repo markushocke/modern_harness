@@ -87,13 +87,13 @@ def test_learning_requires_idle_and_valid_evidence(tmp_path):
 
 
 def test_research_mixed_dns_and_redirect_revalidated():
-    for url in ("http://example.org", "https://127.0.0.1", "https://internal.local",
+    for url in ("http://example.org", "https://127.0.0.1", "https://blocked.example.internal",
                 "https://example.org:8080", "https://user@example.org", "https://example.org/?token=x"):
         with pytest.raises(ValueError):
             public_url(url)
     def records(*args, **kwargs):
         return [(None, None, None, None, ("93.184.216.34", 443)),
-                (None, None, None, None, ("192.168.1.1", 443))]
+                (None, None, None, None, ("192.168.10.1", 443))]
     with pytest.raises(ValueError):
         resolve_public("example.org", records)
     connections = []
@@ -104,7 +104,7 @@ def test_research_mixed_dns_and_redirect_revalidated():
         def getresponse(self):
             return self
         status = 302
-        def getheader(self, name): return "https://internal.local/"
+        def getheader(self, name): return "https://blocked.example.internal/"
         def close(self): pass
     with pytest.raises(ValueError):
         fetch_public("https://example.org", resolver=lambda *a, **k: records()[0:1], connection=Redirect)

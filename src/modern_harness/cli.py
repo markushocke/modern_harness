@@ -33,15 +33,20 @@ def main():
     knowledge_cli.configure(sub.add_parser("knowledge", help="Inspect persistent knowledge"))
     bench=sub.add_parser("benchmark"); bench.add_argument("models", nargs="+"); bench.add_argument("--repetitions",type=int,default=2); bench.add_argument("--max-tokens",type=int,default=128); bench.add_argument("--prompt"); bench.add_argument("--tools",action="store_true")
     worker_cli.configure(sub)
+    from . import project_cli
+    project_cli.configure(sub)
+    from . import inference_diagnostics
+    inference_diagnostics.configure(sub)
     from . import research_cli
     research_cli.configure(sub.add_parser("research", help="Operator-only public research"))
     intelligence = sub.add_parser("intelligence", help="Inspect opt-in code intelligence capabilities")
-    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "history", "gateway-check", "benchmark-model", "benchmark-code", "funes-setup", "benchmark-memory"])
+    intelligence.add_argument("action", choices=["status", "benchmark-context", "setup", "graph-snapshot", "graph-import", "graph-status", "learn", "verify", "lifecycle-status", "history", "gateway-check", "benchmark-model", "benchmark-code", "benchmark-research", "qualify-research", "score-research", "funes-setup", "benchmark-memory"])
     intelligence.add_argument("project", nargs="?")
     intelligence.add_argument("--workspace")
     intelligence.add_argument("--repository")
     intelligence.add_argument("--config")
     intelligence.add_argument("--cases", help="JSON gold cases for benchmark-context")
+    intelligence.add_argument("--report", help="Locally scored paired research benchmark report")
     intelligence.add_argument("--max-chars", type=int, default=12000)
     intelligence.add_argument("--repetitions", type=int, default=2)
     intelligence.add_argument("--max-tokens", type=int, default=256)
@@ -56,7 +61,7 @@ def main():
     intelligence.add_argument("--funes-version", default="1.14.0")
     intelligence.add_argument("--funes-model-cache", help="Dedicated model-only cache")
     intelligence.add_argument("--download-models", action="store_true", help="Explicit host-side synthetic Funes model prewarm")
-    intelligence.add_argument("--live-research", action="store_true", help="Opt-in live research for gateway-check (no retention)")
+    intelligence.add_argument("--live-research", action="store_true", help="Opt-in public live research for gateway-check or benchmark-research (no retention)")
     intelligence.add_argument("--query", help="Learning focus or gateway-check query")
     intelligence.add_argument("--idle-confirmed", action="store_true", help="Operator confirms model is idle")
     intelligence.add_argument("--store", action="store_true", help="Store extracted candidates as pending")
@@ -64,6 +69,7 @@ def main():
     intelligence.add_argument("--snapshot", help="Snapshot JSON captured before indexing")
     intelligence.add_argument("--verification-spec", help="Operator JSON build/test argv with a fresh JUnit path")
     sub.add_parser("_verify", help=argparse.SUPPRESS).add_argument("spec")
+    sub.add_parser("_project_capture", help=argparse.SUPPRESS).add_argument("spec")
     sub.add_parser("_graph_build", help=argparse.SUPPRESS).add_argument("spec")
     sub.add_parser("_code_graph", help=argparse.SUPPRESS)
     sub.add_parser("_semantic_navigation", help=argparse.SUPPRESS).add_argument("session")
@@ -77,6 +83,23 @@ def main():
             raise SystemExit(deployment_cli.run(args) or 0)
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
+    if args.cmd == "inference":
+        try:
+            raise SystemExit(inference_diagnostics.diagnostics(args))
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
+    if args.cmd == "project":
+        try:
+            result = project_cli.run(args)
+            if type(result) is int:
+                raise SystemExit(result)
+            if result is not None:
+                print(json.dumps(result, indent=2))
+        except KeyboardInterrupt:
+            raise SystemExit(130)
+        except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
+            parser.exit(1, f"harness: {exc}\n")
+        return
     if args.cmd == "research":
         research_cli.run(args)
         return
@@ -122,6 +145,25 @@ def main():
                     result = compare(cfg, config_path, selection, managed_cache(), cases, folder,
                                      repetitions=args.repetitions, max_tokens=args.max_tokens,
                                      idle_confirmed=args.idle_confirmed)
+            elif args.action == "qualify-research":
+                from .research_qualification import qualify
+                from .lifecycle import session_lock
+                with session_lock():
+                    result = qualify(cfg, selection, idle_confirmed=args.idle_confirmed)
+            elif args.action == "score-research":
+                if not args.report:
+                    raise ValueError("score-research requires --report")
+                from .research_benchmark import score_report
+                result = score_report(args.report)
+            elif args.action == "benchmark-research":
+                if not args.cases:
+                    raise ValueError("benchmark-research requires --cases")
+                from .research_benchmark import compare, load_cases
+                from .lifecycle import session_lock
+                with session_lock():
+                    result = compare(cfg, selection, managed_cache(), load_cases(args.cases),
+                                     repetitions=args.repetitions, max_tokens=args.max_tokens,
+                                     idle_confirmed=args.idle_confirmed, public_confirmed=args.live_research)
             elif args.action == "benchmark-model":
                 if not args.cases:
                     raise ValueError("benchmark-model requires --cases")
@@ -189,6 +231,9 @@ def main():
         except (ValueError, RuntimeError, OSError, httpx.HTTPError, subprocess.SubprocessError) as exc:
             parser.exit(1, f"harness: {exc}\n")
         return
+    if args.cmd == "_project_capture":
+        from .project_browser import capture_inside
+        return capture_inside(args.spec)
     if args.cmd == "_graph_build":
         from .graph_build import run_inside
         return run_inside(args.spec)

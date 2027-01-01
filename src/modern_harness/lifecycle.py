@@ -21,7 +21,7 @@ from .code_graph import MAX_BYTES, MAX_FILES, tracked, snapshot
 from .indexer import eligible_source
 from .workspaces import Selection
 from .worker_agent import launch, managed_cache, validate_launch
-from .worker_services import state_dir
+from .project_runtime import state_dir, lifecycle_event
 
 
 def now():
@@ -61,6 +61,7 @@ class Report:
     def stage(self, name, fn):
         self.data["stages"][name] = {"status": "running", "started_at": now()}
         self.save()
+        lifecycle_event(name, "started")
         print(f"Harness lifecycle: {name}", file=sys.stderr)
         try:
             result = fn()
@@ -69,17 +70,20 @@ class Report:
             # URLs, command output or credentials. Detailed logs remain local.
             self.data["stages"][name].update(status="failed", error=type(exc).__name__, completed_at=now())
             self.save()
+            lifecycle_event(name, "failed")
             print(f"Harness lifecycle: {name} failed ({type(exc).__name__})", file=sys.stderr)
             return None
         status = ("failed" if isinstance(result, dict) and result.get("verified") is False else
                   "partial" if isinstance(result, dict) and result.get("failed", 0) else "ok")
         self.data["stages"][name].update(status=status, result=result, completed_at=now())
         self.save()
+        lifecycle_event(name, status)
         return result
 
     def skip(self, name, reason):
         self.data["stages"][name] = {"status": "skipped", "reason": reason}
         self.save()
+        lifecycle_event(name, "skipped")
 
     def finish(self, code, *, interrupted=False):
         self.data.update(state="interrupted" if interrupted else "completed",
@@ -174,8 +178,10 @@ def source_fingerprints(selection):
         if checkout.access != "write":
             continue
         paths = {}
-        for relative in tracked(checkout.root):
-            path = checkout.root / relative
+        from .indexer import source_paths
+        candidates = source_paths(checkout.root) if selection.plain and not (checkout.root / ".git").exists() else (
+            checkout.root / relative for relative in tracked(checkout.root))
+        for path in candidates:
             if not eligible_source(checkout.root, path):
                 continue
             count += 1
@@ -234,7 +240,7 @@ def learn_changed(cfg, selection, changes):
     remaining = sum(len(item["changed"]) for item in changes.values())
     for checkout in selection.checkouts:
         paths = changes.get(checkout.name, {}).get("changed", [])
-        scope = Selection(checkout.name, selection.checkouts)
+        scope = Selection(checkout.name, selection.checkouts, selection.plain)
         for start in range(0, len(paths), settings.max_sources_per_call):
             if calls >= settings.max_learning_calls:
                 return {"model_calls": calls, "stored": stored, "failed": failures, "unprocessed_sources": remaining}
@@ -286,6 +292,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
     report = Report(selection, folder)
     exit_code = 1
     repositories = {}
+    initial_visual_digest = None
     def repository_ids():
         from .repository import identity
         return {c.name: identity(c.root, managed_cache() / "index.json")["repository_id"] for c in selection.checkouts}
@@ -300,6 +307,14 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         report.save()
 
     def finish(code, *, interrupted=False, failed=False):
+        from .lifecycle_config import selected_visual_capture
+        visual = selected_visual_capture(settings, selection) if cfg.server.intelligence else None
+        if visual and not interrupted and not failed:
+            from .visual_capture import final_review
+            result = report.stage("visual_review", lambda: final_review(selection.cwd, visual, report.data.get("gateway_audit"),
+                            initial_digest=initial_visual_digest))
+            if result is None or result.get("verified") is False:
+                code = code or 1
         report.finish(code, interrupted=interrupted)
         if failed:
             report.data["state"] = "failed"
@@ -323,6 +338,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         if settings.publish_outcomes and recorded is not None and not interrupted and not failed:
             from .outcomes import Outcome
             report.stage("publish_outcome", lambda: publish_outcome(cfg, Outcome.model_validate(report.data["outcome"])))
+        return code
     try:
         validate_launch(cfg, config_path, selection, require_key=False)
         if start_services is not None:
@@ -355,7 +371,18 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
                 before_all = snapshot(selection, cache=managed_cache())
                 return {"files": before_all["files"], "snapshot": before_all["snapshot"]}
             report.stage("capture_build_inputs", capture_all)
+        from .lifecycle_config import selected_visual_capture
+        visual = selected_visual_capture(settings, selection) if cfg.server.intelligence else None
+        if visual:
+            from .visual_capture import input_digest
+            try:
+                initial_visual_digest = input_digest(selection.cwd, visual)
+            except (OSError, ValueError):
+                # Newly created files may not yet exist. Require a later
+                # actual review instead of assuming unchanged inputs.
+                initial_visual_digest = None
         # Existing launch invokes the startup refresh (including LAN preflight).
+        lifecycle_event("agent", "started")
         report.data["stages"]["agent"] = {"status": "running", "started_at": now()}
         report.save()
         exit_code = launch(cfg, config_path, selection, lan=lan,
@@ -364,6 +391,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         report.data["stages"]["agent"].update(status="ok" if exit_code == 0 else "exited",
                                                exit_code=exit_code, completed_at=now())
         report.save()
+        lifecycle_event("agent", "completed" if exit_code == 0 else "failed")
         changes = None
         def detect():
             nonlocal changes
@@ -408,8 +436,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
         if not changed and not hints and not build_inputs_changed:
             for name in ("verification", "final_index", "graph_refresh", "learning"):
                 report.skip(name, "No eligible tracked source changes or task checkpoints")
-            finish(exit_code)
-            return exit_code
+            return finish(exit_code)
 
         # The primary profile is the integration gate; also verify changed
         # writable siblings using their own explicitly enrolled owner profiles.
@@ -418,7 +445,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
             owner = settings.for_root(checkout.root)
             touched = build_inputs_changed or changes is None or any(changes.get(checkout.name, {}).values()) or bool(hints.get(checkout.name))
             if checkout.access == "write" and owner and owner.verification and (checkout.name == selection.primary or touched):
-                plans.append((Selection(checkout.name, selection.checkouts), owner.verification))
+                plans.append((Selection(checkout.name, selection.checkouts, selection.plain), owner.verification))
         validation = None
         if plans:
             from .verification import verify
@@ -471,8 +498,7 @@ def run_locked(cfg, config_path, selection, folder, *, lan=False, start_services
             for name, paths in hints.items():
                 learning_sources.setdefault(name, {"changed": paths, "removed": 0})
             report.stage("learning", lambda: learn_changed(cfg, selection, learning_sources))
-        finish(exit_code)
-        return exit_code
+        return finish(exit_code)
     except KeyboardInterrupt:
         for stage in report.data["stages"].values():
             if stage["status"] == "running":

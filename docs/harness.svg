@@ -1,1 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="356" viewBox="0 0 1000 356" role="img"><title>Modern Harness architecture</title><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#91a5bd"/></marker></defs><rect width="1000" height="356" rx="20" fill="#0b1321"/><g font-family="system-ui, -apple-system, sans-serif"><text x="38" y="59" fill="#f1f5f9" font-size="39" font-weight="750" text-anchor="start">modern-harness</text><text x="40" y="91" fill="#9aadc5" font-size="13" font-weight="600" text-anchor="start">LOCAL AI INFRASTRUCTURE / OPEN INTERFACES / DISTRIBUTED BY DESIGN</text><rect x="38" y="120" width="924" height="64" rx="9" fill="#192b40" stroke="#39516c"/><text x="500" y="144" fill="#79b8ff" font-size="16" font-weight="650" text-anchor="middle">Any agent or application</text><text x="500" y="164" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">OpenAI API  ·  MCP  ·  REST</text><rect x="38" y="215" width="444" height="103" rx="14" fill="#111e30" stroke="#30455e"/><text x="58" y="245" fill="#c4b5fd" font-size="20" font-weight="650" text-anchor="start">Server</text><text x="58" y="266" fill="#9aadc5" font-size="13" font-weight="400" text-anchor="start">Gateway · knowledge · memory · observability</text><rect x="518" y="215" width="444" height="103" rx="14" fill="#111e30" stroke="#30455e"/><text x="538" y="245" fill="#5eead4" font-size="20" font-weight="650" text-anchor="start">Worker</text><text x="538" y="266" fill="#9aadc5" font-size="13" font-weight="400" text-anchor="start">llama-swap · embeddings · system metrics</text><path d="M260 184V215" fill="none" stroke="#79b8ff" stroke-width="2"  marker-end="url(#arrow)"/><path d="M482 267H518" fill="none" stroke="#5eead4" stroke-width="2"  marker-end="url(#arrow)"/><text x="500" y="340" fill="#9aadc5" font-size="14" font-weight="500" text-anchor="middle">Self-hosted. Modular. No agent framework required.</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="320" viewBox="0 0 1000 320" role="img" aria-labelledby="title desc">
+  <title id="title">Modern Harness</title>
+  <desc id="desc">Local AI infrastructure connecting sandboxed agents, local models and project-scoped knowledge.</desc>
+  <defs>
+    <linearGradient id="background" x2="1" y2="1"><stop stop-color="#0b1321"/><stop offset="1" stop-color="#16283c"/></linearGradient>
+    <linearGradient id="accent"><stop stop-color="#5eead4"/><stop offset="1" stop-color="#a78bfa"/></linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#90a4bf" stroke-opacity=".065"/></pattern>
+  </defs>
+  <rect x="1" y="1" width="998" height="318" rx="20" fill="url(#background)" stroke="#30455e"/>
+  <rect x="1" y="1" width="998" height="318" rx="20" fill="url(#grid)"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <g transform="translate(40 43)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3">
+      <path d="M3 19L22 7 41 19 22 31Z M3 30L22 42 41 30 M3 41L22 53 41 41" stroke="url(#accent)"/>
+    </g>
+    <text x="101" y="80" font-size="16" font-weight="650" fill="#5eead4" letter-spacing="3">LOCAL AI INFRASTRUCTURE</text>
+    <text x="40" y="137" font-size="49" font-weight="750" fill="#f3f6fb">Modern Harness</text>
+    <text x="42" y="181" font-size="20" fill="#c2d0e0">One API. Isolated projects.</text>
+    <text x="42" y="210" font-size="20" fill="#c2d0e0">Evidence-driven work on your hardware.</text>
+    <path d="M42 246H520" stroke="url(#accent)" stroke-width="2"/>
+    <text x="42" y="278" font-size="14" fill="#9fb4ca">Open interfaces  ·  Private network  ·  Self-hosted</text>
+    <g transform="translate(624 32)">
+      <rect x="0" y="0" width="330" height="70" rx="12" fill="#15293b" stroke="#4aa5a5"/>
+      <text x="22" y="28" fill="#5eead4" font-size="17" font-weight="650">Agent &amp; project</text>
+      <text x="22" y="50" fill="#b5c5d6" font-size="14">OpenCode · nono · tools</text>
+      <path d="M165 70V86" stroke="#5eead4" stroke-width="2"/>
+      <circle cx="165" cy="79" r="3" fill="#5eead4"/>
+      <rect x="0" y="86" width="330" height="70" rx="12" fill="#15293b" stroke="#728db2"/>
+      <text x="22" y="114" fill="#9ac8fc" font-size="17" font-weight="650">Intelligence Gateway</text>
+      <text x="22" y="136" fill="#b5c5d6" font-size="14">OpenAI-compatible · scoped context</text>
+      <path d="M165 156V172H77V184 M165 172H253V184" stroke="#90a4bf" fill="none" stroke-width="2"/>
+      <rect x="0" y="184" width="154" height="74" rx="12" fill="#15293b" stroke="#4aa5a5"/>
+      <text x="77" y="212" fill="#5eead4" font-size="16" font-weight="650" text-anchor="middle">Local models</text>
+      <text x="77" y="235" fill="#b5c5d6" font-size="13" text-anchor="middle">Inference</text>
+      <rect x="176" y="184" width="154" height="74" rx="12" fill="#15293b" stroke="#8974bc"/>
+      <text x="253" y="212" fill="#c4b5fd" font-size="16" font-weight="650" text-anchor="middle">Knowledge</text>
+      <text x="253" y="235" fill="#b5c5d6" font-size="13" text-anchor="middle">Research · retrieval</text>
+    </g>
+  </g>
+</svg>

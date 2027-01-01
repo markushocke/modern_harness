@@ -10,6 +10,8 @@ from prometheus_client import make_asgi_app
 from .contracts import Fragment, Search, ContextSearch, SymbolSearch, SourceMetadata, SourceRef
 from .knowledge import Knowledge
 from .memory import search_notes, save_note, forget_note, note_counts
+from .project_access import configure_routes, require_repository
+from .project_namespace import storage_scope
 
 key = os.environ["HARNESS_API_KEY"]
 if key == "replace-with-random-secret" or len(key) < 16:
@@ -36,6 +38,8 @@ mcp = FastMCP(
 )
 
 def authorize(authorization: str = Header(default="")):
+    if storage_scope.get() is not None:
+        return
     if not hmac.compare_digest(authorization, "Bearer " + key):
         raise HTTPException(401, "Unauthorized")
 
@@ -86,22 +90,28 @@ def knowledge_info():
     return {"collection":knowledge.collection,"model":knowledge.model,"dimension":knowledge.dimension}
 @app.post("/knowledge/search",dependencies=[Depends(authorize)])
 def search(body: Search):
+    require_repository(body.repository_id, optional=True)
     return Knowledge().search(body.query,body.limit,body.source,body.repository_id)
 @app.post("/knowledge/context-search", dependencies=[Depends(authorize)])
 def context_search(body: ContextSearch):
+    for rid in body.repository_ids:
+        require_repository(rid)
     return Knowledge().search_context(body.query, body.repository_ids, body.limit)
 
 @app.post("/knowledge/symbol",dependencies=[Depends(authorize)])
 def symbol(body: SymbolSearch):
+    require_repository(body.repository_id, optional=True)
     return Knowledge().search_symbol(body.symbol,body.limit,body.source,body.repository_id)
 @app.put("/knowledge/source",dependencies=[Depends(authorize)])
 def index(body: Batch):
+    require_repository(body.metadata.repository_id if body.metadata else None)
     if any(f.source != body.source for f in body.fragments):
         raise HTTPException(400,"Source mismatch")
     Knowledge().replace(body.source,body.fragments,body.metadata)
     return {"indexed":len(body.fragments)}
 @app.post("/memory",dependencies=[Depends(authorize)])
 def remember(body: Note):
+    require_repository(body.scope)
     return save_note(body.scope, body.note)
 
 @app.delete("/memory/{note_id}",dependencies=[Depends(authorize)])
@@ -112,18 +122,21 @@ def forget(note_id: int):
 @app.get("/memory/search", dependencies=[Depends(authorize)])
 def notes(scope: str | None = None, query: str = "", offset: int = Query(0, ge=0),
           limit: int = Query(20, ge=1, le=100)):
+    require_repository(scope, optional=True)
     return search_notes(scope, query, offset, limit)
 
 
 @app.get("/knowledge/sources", dependencies=[Depends(authorize)])
 def sources(repository_id: str | None = None, offset: int = Query(0, ge=0),
             limit: int = Query(100, ge=1, le=250)):
+    require_repository(repository_id, optional=True)
     rows = Knowledge().inventory(repository_id)
     return {"total": len(rows), "offset": offset, "items": rows[offset:offset+limit]}
 
 
 @app.get("/knowledge/sync-state", dependencies=[Depends(authorize)])
 def sync_state(repository_id: str = Query(..., pattern=r"^[a-f0-9-]{36}$")):
+    require_repository(repository_id)
     try:
         return Knowledge().sync_state(repository_id)
     except ValueError as exc:
@@ -131,6 +144,7 @@ def sync_state(repository_id: str = Query(..., pattern=r"^[a-f0-9-]{36}$")):
 
 @app.get("/knowledge/statistics", dependencies=[Depends(authorize)])
 def statistics(repository_id: str | None = None):
+    require_repository(repository_id, optional=True)
     knowledge = Knowledge()
     rows = knowledge.inventory(repository_id)
     groups = {}
@@ -141,7 +155,8 @@ def statistics(repository_id: str | None = None):
         })
         group["sources"] += 1
         group["fragments"] += row["fragments"]
-    counts = note_counts(repository_id)
+    active = storage_scope.get()
+    counts = note_counts(repository_id) if active is None or active.grant is None or active.grant.notes else {}
     for scope, count in counts.items():
         group = groups.setdefault(scope, {"repository_id": scope, "name": "Notes only",
                                          "root": scope, "sources": 0, "fragments": 0})
@@ -153,10 +168,12 @@ def statistics(repository_id: str | None = None):
 
 @app.post("/knowledge/inspect", dependencies=[Depends(authorize)])
 def inspect(body: SourceRef):
+    require_repository(body.repository_id, optional=True)
     return Knowledge().inspect_source(body.source, body.repository_id, body.offset, body.limit)
 
 @app.post("/knowledge/remove-source", dependencies=[Depends(authorize)])
 def remove_source(body: SourceRef):
+    require_repository(body.repository_id)
     if not body.repository_id:
         raise HTTPException(400, "Explicit checkout or legacy scope required")
     return Knowledge().remove_source(body.source, body.repository_id)
@@ -166,6 +183,7 @@ from . import learning
 
 @app.post("/learning/candidates", dependencies=[Depends(authorize)])
 def propose_candidate(body: learning.Candidate):
+    require_repository(body.repository_id)
     try:
         return learning.propose(Knowledge(), body)
     except ValueError as exc:
@@ -174,6 +192,7 @@ def propose_candidate(body: learning.Candidate):
 @app.get("/learning/candidates", dependencies=[Depends(authorize)])
 def list_candidates(repository_id: str | None = None, offset: int = Query(0, ge=0),
                     limit: int = Query(30, ge=1, le=50)):
+    require_repository(repository_id, optional=True)
     return learning.inventory(Knowledge(), repository_id, offset, limit)
 
 def authorize_review(x_harness_review_key: str = Header(default="")):
@@ -195,11 +214,13 @@ def record_outcome(body: outcomes.Outcome):
 @app.get("/intelligence/outcomes", dependencies=[Depends(authorize)])
 def session_outcomes(repository_id: str | None = None, offset: int = Query(0, ge=0),
                      limit: int = Query(25, ge=1, le=50)):
+    require_repository(repository_id, optional=True)
     return outcomes.inventory(repository_id, offset, limit)
 
 @app.get("/learning/approved", dependencies=[Depends(authorize)])
 def approved_lessons(repository_id: str = Query(..., pattern=r"^[a-f0-9-]{36}$"),
                      query: str = Query("", max_length=8000), limit: int = Query(10, ge=1, le=20), ranked: bool = False):
+    require_repository(repository_id)
     return learning.approved(Knowledge(), repository_id, query, limit, ranked=ranked)
 
 @app.get("/learning/candidates/{lesson_id}", dependencies=[Depends(authorize)])
@@ -235,4 +256,5 @@ def review_candidate(lesson_id: int, body: learning.Review):
 
 app.include_router(explorer_router)
 app.mount("/metrics",make_asgi_app())
+configure_routes(app, key, os.getenv("HARNESS_PROJECT_ADMIN_KEY", ""))
 app.mount("/",mcp_app)

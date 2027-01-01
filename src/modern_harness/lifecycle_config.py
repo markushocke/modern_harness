@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .verification import VerificationSpec
+from .visual_capture import VisualCaptureSpec
 
 
 class Strict(BaseModel):
@@ -41,6 +42,7 @@ class GraphBuildSpec(Strict):
 class ProjectLifecycle(Strict):
     root: str
     verification: VerificationSpec | None = None
+    visual_capture: VisualCaptureSpec | None = None
     graph: GraphBuildSpec | None = None
     allow_live_research: bool = True  # global opt-in still required; false vetoes entire workspace
 
@@ -108,6 +110,50 @@ class ResearchAnalysis(Strict):
     max_claims: int = Field(default=3, ge=1, le=4)
 
 
+class VisualResearch(Strict):
+    # Explicitly qualified local vision route; no automatic cloud fallback.
+    model_alias: str = Field(min_length=1, max_length=200)
+    max_topics: int = Field(default=2, ge=1, le=4)
+    max_images_per_topic: int = Field(default=2, ge=1, le=3)
+    # Private artifacts flow only to the explicitly qualified local vision route.
+    # A separate enrolled worker capture spec and scope grant are also required.
+    review_artifacts: bool = False
+    max_review_rounds: int = Field(default=3, ge=1, le=4)
+
+    @model_validator(mode="after")
+    def review_limits(self):
+        if self.review_artifacts and self.max_images_per_topic < 2:
+            raise ValueError("Artifact review requires at least two reference images")
+        return self
+
+
+class DeepResearch(Strict):
+    # Operator-qualified aliases only. Sending "high" is not proof of backend
+    # compliance; establish capability on the actual local route before opt-in.
+    model_aliases: list[str] = Field(min_length=1, max_length=16)
+    max_topics: int = Field(default=6, ge=1, le=8)
+    max_rounds_per_topic: int = Field(default=2, ge=1, le=3)
+    max_model_calls: int = Field(default=26, ge=4, le=50)
+    max_output_tokens: int = Field(default=4096, ge=1024, le=16384)
+    max_claims_per_topic: int = Field(default=2, ge=1, le=4)
+    # Re-check public indexed chunks before spending Internet search attempts.
+    reuse_indexed: bool = True
+    pdf_documents: bool = False
+    visual: VisualResearch | None = None
+    # Public model-derived labels/gaps/criteria may still reveal task details.
+    # Durable outcome report storage requires a separate explicit opt-in.
+    record_reports: bool = False
+
+    @field_validator("model_aliases")
+    @classmethod
+    def qualified_aliases(cls, values):
+        if (len(set(values)) != len(values) or any(
+                not v or len(v) > 200 or v != v.strip() or any(ord(c) < 32 for c in v)
+                for v in values)):
+            raise ValueError("Invalid qualified research model aliases")
+        return values
+
+
 class LiveResearch(Strict):
     # Explicit acknowledgement: model-generated public queries may disclose
     # private concepts despite minimization/filtering. Leave absent for strict
@@ -115,11 +161,22 @@ class LiveResearch(Strict):
     allow_model_query_disclosure: Literal[True]
     max_attempts_per_session: int = Field(default=6, ge=1, le=12)
     max_documents: int = Field(default=2, ge=1, le=3)
-    timeout_seconds: int = Field(default=45, ge=5, le=90)
+    timeout_seconds: int = Field(default=45, ge=5, le=900)
     private_terms: list[str] = Field(default_factory=list, max_length=32)
     # Optional permission to store full text, never a search restriction.
     retain: list[ResearchSource] = Field(default_factory=list, max_length=12)
     analysis: ResearchAnalysis | None = None
+    deep: DeepResearch | None = None
+
+    @model_validator(mode="after")
+    def research_limits(self):
+        if self.deep is None and self.timeout_seconds > 90:
+            raise ValueError("Long research deadlines require explicit deep research")
+        if self.deep is not None and self.analysis is not None:
+            raise ValueError("Select comparative analysis or deep research, not both")
+        if self.deep is not None and self.deep.max_topics > self.max_attempts_per_session:
+            raise ValueError("Reserve at least one search attempt per deep research topic")
+        return self
 
     @field_validator("private_terms")
     @classmethod
@@ -185,3 +242,11 @@ def selected_live_policy(lifecycle, selection):
         if project is not None and not project.allow_live_research:
             return None
     return lifecycle.research.live
+
+def selected_visual_capture(lifecycle, selection):
+    live = selected_live_policy(lifecycle, selection)
+    if (not live or not live.deep or not live.deep.visual or not live.deep.visual.review_artifacts
+            or selection.get().access != "write"):
+        return None
+    profile = lifecycle.for_root(selection.cwd)
+    return profile.visual_capture if profile else None

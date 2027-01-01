@@ -352,3 +352,149 @@ def test_reconcile_failed_restart_does_not_stop_unchanged_unit(tmp_path):
     assert c.unit not in runner.stopped
     assert not services._marker(a.name).exists() and not services._marker(b.name).exists()
     assert services._marker(c.name).read_text() == c.fingerprint
+
+
+@pytest.mark.parametrize("mode", ["agent", "lan", "attach", "check", "refresh",
+                                  "verification", "graph_build", "memory_index", "browser_capture"])
+def test_project_sandbox_grants_do_not_overlap_nono_protected_state(tmp_path, monkeypatch, mode):
+    from modern_harness.project_runtime import prepare, use, child_paths, writable_agent_paths
+    from modern_harness.tool_telemetry import JOURNAL_ENV
+    from uuid import uuid4
+
+    cfg = config()
+    monkeypatch.setattr("modern_harness.worker_agent.executable", lambda name: "/usr/bin/" + name)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "host-config"))
+    profile = tmp_path / "host-config/nono/profiles/harness-opencode.json"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("{}")
+    project = tmp_path / "project"
+    project.mkdir()
+    selection = Selection("project", (Checkout("project", project, "write"),))
+    runtime = tmp_path / "registry/project-id/generation-1"
+    spec = tmp_path / "session-config"
+    spec.mkdir()
+    options = {
+        "agent": {}, "lan": {"lan_socket": tmp_path / "lan.sock"},
+        "attach": {"attach_socket": tmp_path / "attach.sock"}, "check": {"check": True},
+        "refresh": {"refresh": True}, "verification": {"verification": True},
+        "graph_build": {"graph_build": True}, "memory_index": {"memory_index": True},
+        "browser_capture": {"browser_capture": (tmp_path / "browser", tmp_path / "pictures")},
+    }
+    with use(runtime):
+        prepare()
+        env = child_paths()
+        native_roots = [Path(env["HOME"]) / ".nono", Path(env["XDG_STATE_HOME"]) / "nono"]
+        # The protected root must be respected even before it exists.
+        assert not any(path.exists() for path in native_roots)
+        journal = runtime / "agent" / f"tool-events-{uuid4()}.jsonl"
+        journal.touch(mode=0o600)
+        prior = journal.with_name(f"tool-events-{uuid4()}.jsonl")
+        prior.touch(mode=0o600)
+        monkeypatch.setenv(JOURNAL_ENV, str(journal))
+        monkeypatch.setenv("HARNESS_PROJECT_SESSION_ID", journal.name.removeprefix("tool-events-").removesuffix(".jsonl"))
+        argv = sandbox_command(cfg, selection, spec, canary_path=tmp_path / "canary",
+                               **options[mode])
+        prefix = argv[:argv.index("/usr/bin/nono")]
+        assert f"HOME={env['HOME']}" in prefix
+        assert f"XDG_STATE_HOME={env['XDG_STATE_HOME']}" in prefix
+        grants = {Path(argv[i+1]) for i, flag in enumerate(argv) if flag in ("--allow", "--read")}
+        for path in grants:
+            assert not any(path.is_relative_to(root) or root.is_relative_to(path) for root in native_roots)
+        assert set(writable_agent_paths()) <= grants
+        assert all(path.is_dir() for path in writable_agent_paths())
+        assert runtime / "agent" not in grants
+        assert {Path(argv[i+1]) for i, flag in enumerate(argv) if flag == "--allow-file"} == {journal}
+        assert str(prior) not in argv
+        files = {Path(argv[i+1]) for i, flag in enumerate(argv) if flag == "--read-file"}
+        resolved = Path("/usr/bin/opencode").resolve()
+        assert (resolved in files) == (mode in ("agent", "lan", "attach"))
+        assert resolved.parent not in grants
+        if mode in ("agent", "lan", "attach"):
+            assert str(resolved) in argv[argv.index("--")+1:]
+
+
+def test_project_opencode_grant_uses_resolved_binary_not_installation_tree(tmp_path, monkeypatch):
+    from modern_harness.project_runtime import prepare, use
+
+    cfg = config()
+    target = tmp_path / "host-install" / "bin" / "opencode"
+    target.parent.mkdir(parents=True)
+    target.write_text("test-only executable fixture")
+    target.chmod(0o700)
+    alias = tmp_path / "opencode-link"
+    alias.symlink_to(target)
+    monkeypatch.setattr("modern_harness.worker_agent.executable",
+                        lambda name: "/usr/bin/nono" if name == cfg.agent.nono else str(alias))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "host-config"))
+    profile = tmp_path / "host-config/nono/profiles/harness-opencode.json"
+    profile.parent.mkdir(parents=True)
+    profile.write_text("{}")
+    project = tmp_path / "project"
+    project.mkdir()
+    selection = Selection("project", (Checkout("project", project, "write"),))
+    spec = tmp_path / "session-config"
+    spec.mkdir()
+    with use(tmp_path / "registry/project-id/generation-1"):
+        prepare()
+        argv = sandbox_command(cfg, selection, spec, canary_path=tmp_path / "canary",
+                               lan_socket=tmp_path / "bridge.sock")
+    files = {Path(argv[i+1]) for i, flag in enumerate(argv) if flag == "--read-file"}
+    recursive = {Path(argv[i+1]) for i, flag in enumerate(argv) if flag in ("--allow", "--read")}
+    assert target in files and alias not in files
+    assert not any(target.is_relative_to(path) for path in recursive)
+    assert argv[-3:] == ["_agent_lan", str(target), str(tmp_path / "bridge.sock")]
+
+
+def test_project_journal_grant_rejects_external_symlink_and_insecure_files(tmp_path, monkeypatch):
+    from modern_harness.project_runtime import prepare, use, tool_journal_path
+    from modern_harness.tool_telemetry import JOURNAL_ENV
+    from uuid import uuid4
+
+    runtime = tmp_path / "runtime"
+    external = tmp_path / "external"
+    external.touch(mode=0o600)
+    with use(runtime):
+        prepare()
+        journal = runtime / "agent" / f"tool-events-{uuid4()}.jsonl"
+        monkeypatch.delenv(JOURNAL_ENV, raising=False)
+        assert tool_journal_path() is None
+        monkeypatch.setenv(JOURNAL_ENV, str(external))
+        with pytest.raises(ValueError, match="refusing filesystem grant"):
+            tool_journal_path()
+        monkeypatch.setenv(JOURNAL_ENV, str(journal))
+        journal.symlink_to(external)
+        with pytest.raises(ValueError, match="refusing filesystem grant"):
+            tool_journal_path()
+        journal.unlink()
+        journal.touch(mode=0o644)
+        with pytest.raises(ValueError, match="refusing filesystem grant"):
+            tool_journal_path()
+        journal.chmod(0o600)
+        assert tool_journal_path() == journal
+        monkeypatch.setenv("HARNESS_PROJECT_SESSION_ID", str(uuid4()))
+        with pytest.raises(ValueError, match="refusing filesystem grant"):
+            tool_journal_path()
+        monkeypatch.delenv("HARNESS_PROJECT_SESSION_ID")
+        journal.unlink()
+        journal.hardlink_to(external)
+        with pytest.raises(ValueError, match="refusing filesystem grant"):
+            tool_journal_path()
+
+
+def test_project_nono_canary_keeps_native_state_private(tmp_path, monkeypatch):
+    from modern_harness.project_runtime import prepare, use, isolation_canary, child_paths
+
+    monkeypatch.setenv("HOME", str(tmp_path / "host"))
+    runtime = tmp_path / "registry/project-id/generation-1"
+    with use(runtime):
+        prepare()
+        paths = child_paths()
+        roots = [runtime / "agent", Path(paths["HOME"]) / ".nono",
+                 Path(paths["XDG_STATE_HOME"]) / "nono"]
+        for path in roots:
+            path.mkdir(exist_ok=True)
+        with isolation_canary() as probes:
+            probes = [Path(p) for p in probes]
+            assert set(roots) <= {p.parent for p in probes}
+            assert all(p.exists() for p in probes)
+        assert not any(p.exists() for p in probes)

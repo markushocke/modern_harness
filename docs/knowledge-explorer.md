@@ -1,5 +1,15 @@
 # Knowledge Explorer
 
+[Docs](README.md) · [Knowledge](knowledge.md) · [Projects](project-operations.md)
+
+For an enrolled project, use the owner-side, scoped Explorer:
+
+```bash
+harness project explorer demo
+```
+
+Inspect sources, fragments and provenance without granting the project access to another project's data. The browser endpoint below is the existing **administrator/global** Explorer, not the project-scoped view.
+
 Open `http://<server>:8001/explorer` in a browser on the trusted network after rebuilding
 the server. Enter the configured Harness API key. The static UI has no external assets
 and holds the key in this tab's memory, not local storage or a URL; data requests

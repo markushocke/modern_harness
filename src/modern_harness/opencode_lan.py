@@ -20,7 +20,7 @@ import tempfile
 import httpx
 from filelock import FileLock, Timeout
 
-from .worker_services import state_dir
+from .project_runtime import state_dir
 from .network_bind import require_local_ipv4
 
 INNER_PORT = 4096

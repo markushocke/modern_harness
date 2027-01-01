@@ -6,15 +6,15 @@ cleanup can be interrupted/retried without exposing mixed generations.
 """
 from contextlib import contextmanager, closing
 from pathlib import Path
-import os
 import sqlite3
 
 from qdrant_client import models
+from .project_namespace import memory_path
 
 
 class SourceJournal:
     def __init__(self, path=None, *, ephemeral=False):
-        self.path = Path(path or Path(os.getenv("MEMORY_DB", "/data/memory.db")).with_suffix(".source-journal.db"))
+        self.path = Path(path or memory_path().with_suffix(".source-journal.db"))
         self.local = sqlite3.connect(":memory:", check_same_thread=False) if ephemeral else None
 
     @contextmanager

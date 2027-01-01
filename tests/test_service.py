@@ -6,6 +6,13 @@ def test_rest_auth_and_memory(monkeypatch, tmp_path):
     monkeypatch.setenv("HARNESS_API_KEY", key)
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "nas.example.internal:8001")
     monkeypatch.setenv("MEMORY_DB", str(tmp_path / "memory.db"))
+    # This REST/auth test does not exercise a deployed retrieval backend.
+    # An isolated local client avoids accidental proxy/remote Qdrant access.
+    from qdrant_client import QdrantClient
+    from modern_harness import knowledge
+    from modern_harness.knowledge import Knowledge
+    db = QdrantClient(":memory:")
+    monkeypatch.setattr(knowledge, "Knowledge", lambda: Knowledge(db=db))
     service = importlib.reload(importlib.import_module("modern_harness.service"))
     with TestClient(service.app) as client:
         assert client.get("/health").status_code == 200

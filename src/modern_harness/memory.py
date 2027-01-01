@@ -1,16 +1,16 @@
 """Explicit notes, separate from indexed repository content."""
-import os
 import sqlite3
 from contextlib import contextmanager, closing
 from datetime import datetime, timezone
 from threading import RLock
+from .project_namespace import memory_path
 
 LOCK = RLock()
 
 
 @contextmanager
 def memory_db():
-    with LOCK, closing(sqlite3.connect(os.getenv("MEMORY_DB", "/data/memory.db"))) as db, db:
+    with LOCK, closing(sqlite3.connect(memory_path())) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS memory(id INTEGER PRIMARY KEY, scope TEXT NOT NULL, note TEXT NOT NULL)")
         if "created_at" not in {row[1] for row in db.execute("PRAGMA table_info(memory)")}:
             db.execute("ALTER TABLE memory ADD COLUMN created_at TEXT")

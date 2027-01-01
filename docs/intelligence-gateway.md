@@ -1,5 +1,16 @@
 # Intelligence Gateway — one OpenAI-compatible API
 
+[Docs](README.md) · [Architecture](../ARCHITECTURE.md) · [Deployment](deployment.md)
+
+| Request | Behaviour |
+| --- | --- |
+| Ordinary API client | OpenAI-compatible pass-through |
+| Registered project session | Approved context retrieval and optional research |
+| Model execution | Routed to the configured private backend |
+| Inspection | Gateway audit and project event chain |
+
+Start enrolled projects with `harness project start demo`. The older worker commands below remain useful for compatibility and diagnostics.
+
 ## Target architecture
 
 The gateway is a client-independent middleware, not a second coding agent.
@@ -104,8 +115,10 @@ administrator credential file, if present. Never grant this file to nono.
    (e.g. /v1/responses or management) are not supported. Client-side function
    tools, reasoning fields, SSE and usage are passed through to/from LiteLLM.
 3. For a fresh text user turn, automatic analysis is deterministic: extract
-   up to 4,000 characters, determine eligibility and a conservative remaining
-   byte budget. One hybrid query embedding serves up to eight checkout
+   up to 4,000 characters, determine eligibility and independent remaining
+   context and transport budgets. An optional digest-pinned local tokenizer
+   counts serialized JSON; overhead and output are reserved. See
+   [Long-context operation](long-context.md) for precise limits/qualifications. One hybrid query embedding serves up to eight checkout
    rankings plus the optional pre-imported public reference scope, using
    existing Qdrant dense/BM25 retrieval. Current approved lessons with lexical
    overlap are optionally added. Scope and provenance are checked on all
@@ -203,7 +216,7 @@ upstream headers and while streaming. Local regression after a non-editable
 package reinstall: `python -m pytest -q -rs` — 99 passed, 3 skipped (executor
 denies Unix socket creation). Python compile, YAML/JSON/XML parsing and
 whitespace checks passed. Docker Compose was not installed in the executor.
-The actual NAS/Strata/nono installation and coding quality gates must still
+The actual server/Strata/nono installation and coding quality gates must still
 be run.
 
 ## Rollback

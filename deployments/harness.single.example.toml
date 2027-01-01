@@ -12,14 +12,32 @@ address = "local.example.internal"
 profile = "coding-fast"
 model_id = "strata"
 metrics_path = "/metrics/prometheus"
+# context_limit = 1048576 # only if the actual loaded model/profile supports it
+# request_timeout_seconds = 1800
 
 [gateway]
 model = "coding"
 intelligence = true
+# request_limit_bytes = 16777216 # HTTP byte cap, independent of context tokens
+# [gateway.tokenizers.coding]
+# path = "/path/to/model/tokenizer.json" # local on gateway owner
+# sha256 = "<verified tokenizer SHA-256>"
 
 [agent]
 context = 65536
 output = 8192
+# Owner opt-in to a bounded download-only broker (each project also opts in):
+# package_sources = ["npm", "pypi"]
+# [agent.tools]
+# node = "/usr/bin/nodejs"
+# npm = "/usr/bin/npm"
+# python3 = "/usr/bin/python3"
+# git = "/usr/bin/git"
+# cmake = "/usr/bin/cmake"
+# ninja = "/usr/bin/ninja"
+
+# For a qualified 1M-token profile: context = 1000000, output = 32768.
+# See docs/long-context.md. Keep the default until native capacity is qualified.
 
 # Optional existing one-command knowledge lifecycle (approved checkouts only):
 # [intelligence.lifecycle]
@@ -44,6 +62,18 @@ output = 8192
 # [intelligence.lifecycle.research.live.analysis]
 # max_rounds = 2
 # max_claims = 3
+# Deep research alternative (remove the .analysis table if enabled):
+# Merge these values INTO the .live table above:
+# max_attempts_per_session = 12
+# max_documents = 3
+# timeout_seconds = 600
+# [intelligence.lifecycle.research.live.deep]
+# model_aliases = ["coding"] # only after qualifying actual HIGH reasoning on this route
+# max_topics = 6
+# max_rounds_per_topic = 2
+# max_model_calls = 26
+# max_output_tokens = 8192
+# max_claims_per_topic = 2
 # See docs/live-research.md for storage permissions, privacy and setup.
 
 

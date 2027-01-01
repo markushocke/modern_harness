@@ -1,5 +1,15 @@
 # Reliable indexing, review and measured coding (I)
 
+[Docs](README.md) · [Qualification](qualification.md) · [Consolidation](consolidation.md)
+
+| Problem | Mechanism | Evidence |
+| --- | --- | --- |
+| Stale indexed files | Source replacement and reconciliation | Visible generation, digest and fragment counts |
+| Conflicting findings | Candidate review | Explicit review state |
+| Weak outcome | Measured coding checks | Comparisons against real task criteria |
+
+The implementation is not itself proof of a quality improvement on a target task.
+
 These extend the existing E/G lifecycle; no new services or config files are
 required for normal operation.
 

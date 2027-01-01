@@ -1,5 +1,15 @@
 # Declarative local Intelligence tools
 
+[Docs](README.md) · [Setup](setup.md) · [Project isolation](project-isolation.md)
+
+| Native tool | Purpose | Scope |
+| --- | --- | --- |
+| Funes | Local session recall | Project generation |
+| Serena / language server | Code navigation | Approved checkout |
+| Harness adapters | Knowledge and verification | Active permissions |
+
+On the owning host, review the configuration, then explicitly prepare it with `harness deploy apply --install`. No dependency installation is initiated inside an agent sandbox.
+
 Tools are optional native dependencies of the **agent placement**, not new
 services. Configure once in the canonical host-independent `harness.toml`:
 

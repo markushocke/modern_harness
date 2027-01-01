@@ -15,9 +15,11 @@ import httpx
 
 from .contracts import PUBLIC_RESEARCH_ID
 from .research import MAX_BODY, PublicDocument, public_url
-from .research_analysis import compare, pick_fragment, ResearchExport
+from .research_analysis import compare, pick_fragment, ResearchExport, SourceFragment
+from .research_knowledge import IndexedFragment
 from .research_protocol import blocked, tokens, safe_query, post_json, checked_document
 from .learning_contracts import Candidate
+from .deep_research import DeepWorkflow, STAGE_ERRORS
 
 PLANNER_NOTICE = (
     "You are a public research planner for a local assistant. Decide whether external public knowledge "
@@ -74,6 +76,12 @@ class LiveState:
     bytes_stored: int = 0
     attempts_used: int = 0
     findings: list[Candidate] = field(default_factory=list)
+    deep_pending: dict = field(default_factory=dict)
+    indexed_evidence: dict = field(default_factory=dict)
+    deep_reports: list = field(default_factory=list)
+    deep_reports_truncated: bool = False
+    review_plan: object | None = None
+    review_calls: int = 0
 
     def remember(self, doc):
         size = len(doc.text.encode("utf-8"))
@@ -88,33 +96,51 @@ class LiveState:
         return True
 
     def export(self):
-        return ResearchExport(documents=list(self.documents.values()), findings=self.findings)
+        return ResearchExport(documents=list(self.documents.values()), findings=self.findings,
+                              indexed_evidence=list(self.indexed_evidence.values()))
 
     def audit(self):
         return dict(self.counts)
 
 
 class LiveDiscovery:
-    def __init__(self, policy, model_http, broker_http, *, credentials=(), observe=lambda event: None):
+    def __init__(self, policy, model_http, broker_http, *, knowledge_http=None, credentials=(), observe=lambda event, amount=1: None):
         self.policy = policy
         self.model = model_http
         self.broker = broker_http
+        self.knowledge = knowledge_http
         self.credentials = credentials
         self.observe = observe
         # Per gateway process, no waiting queue behind lengthy research.
         self.capacity = asyncio.Semaphore(2)
 
-    def count(self, state, event):
-        state.counts[event] += 1
-        self.observe(event)
+    def count(self, state, event, amount=1):
+        state.counts[event] += amount
+        self.observe(event, amount)
 
-    async def search(self, state, search, hits, fragments=None):
+    async def search(self, state, search, hits, fragments=None, *, diverse=False):
         self.count(state, "searches")
         data = await post_json(self.broker, "/search", {"query": search})
         if not isinstance(data, dict) or not isinstance(data.get("results"), list):
             raise ValueError("Invalid broker search results")
-        seen = set()
-        for item in data["results"][:10]:
+        seen, accepted_urls, accepted_digests = set(), set(), set()
+        previous = {f.evidence.digest:f.evidence.source for f in (fragments or [])
+                    if isinstance(f,(SourceFragment,IndexedFragment))}
+        rows = data["results"][:10]
+        if diverse:
+            # Search rank is a discovery hint, not a quality judgment.
+            # Sample different origins before additional results on one host.
+            origins = set()
+            first, rest = [], []
+            for item in rows:
+                try:
+                    host, _ = public_url(item.get("url") if isinstance(item, dict) else None)
+                except (ValueError, UnicodeError):
+                    continue
+                (rest if host in origins else first).append(item)
+                origins.add(host)
+            rows = first + rest
+        for item in rows:
             url = item.get("url") if isinstance(item, dict) else None
             try:
                 public_url(url)
@@ -123,13 +149,42 @@ class LiveDiscovery:
             except (ValueError, UnicodeError):
                 continue
             seen.add(url)
+            self.count(state, "fetch_attempts")
             try:
                 doc = state.documents.get(url)
                 if doc is None:
+                    body = {"url": url}
+                    if diverse and self.policy.deep and self.policy.deep.pdf_documents:
+                        body["allow_pdf"] = True
                     doc = checked_document(PublicDocument.model_validate(
-                        await post_json(self.broker, "/fetch", {"url": url})), url)
-                    state.remember(doc)
+                        await post_json(self.broker, "/fetch", body)), url)
+                    if doc.content_type == "application/pdf":
+                        if not body.get("allow_pdf"):
+                            raise ValueError("PDF research is not enabled")
+                        self.count(state, "deep_pdf_documents")
                     self.count(state, "documents")
+                if (doc.canonical_url in accepted_urls or doc.text_sha256 in accepted_digests
+                        or (doc.text_sha256 in previous and previous[doc.text_sha256] != doc.canonical_url)):
+                    self.count(state, "fetch_duplicate")
+                    continue
+                # Search ranking is not evidence. Deep research requires actual
+                # term overlap in the chosen source chunk, not merely its title.
+                if diverse:
+                    from .context_policy import meaningful_terms
+                    selected = pick_fragment(doc, tokens(search))
+                    wanted = meaningful_terms(search)
+                    if wanted and not wanted.intersection(meaningful_terms(selected.text)):
+                        self.count(state, "fetch_irrelevant")
+                        continue
+                state.remember(doc)
+                if fragments is not None:
+                    saved = state.documents.get(doc.canonical_url)
+                    if saved is None or saved.text_sha256 != doc.text_sha256:
+                        self.count(state, "fetch_unretained")
+                        continue
+                accepted_urls.add(doc.canonical_url)
+                accepted_digests.add(doc.text_sha256)
+                self.count(state, "usable_documents")
                 if fragments is None:
                     hits.append(excerpt(doc, search))
                 else:
@@ -137,7 +192,14 @@ class LiveDiscovery:
                     # exported (session memory bound or conflicting redirect).
                     saved = state.documents.get(doc.canonical_url)
                     if saved is not None and saved.text_sha256 == doc.text_sha256:
-                        if not any(f.evidence.source == doc.canonical_url for f in fragments):
+                        if not any(isinstance(f, SourceFragment) and f.evidence.source == doc.canonical_url for f in fragments):
+                            # A new fetched snapshot replaces indexed excerpts
+                            # from the same URL within this topic. Never count
+                            # old and new revisions as independent corroboration.
+                            fragments[:] = [f for f in fragments if not (
+                                isinstance(f, IndexedFragment) and f.evidence.source == doc.canonical_url)]
+                            hits[:] = [h for h in hits if not (
+                                h.get("kind") == "public_reference" and h.get("source") == doc.canonical_url)]
                             fragment = pick_fragment(saved, tokens(search))
                             fragments.append(fragment)
                             hits.append(fragment.reference())
@@ -145,11 +207,50 @@ class LiveDiscovery:
                         hits.append(excerpt(doc, search))
             except (ValueError, OSError, httpx.HTTPError, UnicodeError):
                 self.count(state, "fetch_failures")
-            if len(seen) >= self.policy.max_documents:
+            if len(accepted_urls) >= self.policy.max_documents:
                 break
 
-    async def discover(self, state, scope, query, candidates, turn):
+    async def discover_deep(self, state, scope, query, candidates, turn, *, artifact_plan=True):
+        """One owned task per turn; concurrent identical calls share its result."""
         policy = self.policy
+        if turn in state.seen_turns:
+            pending = state.deep_pending.get(turn)
+            if pending is not None:
+                await pending.wait()
+            return state.turn_refs.get(turn, [])
+        workflow = DeepWorkflow(self, state, scope, artifact_plan=artifact_plan)
+        if not state.reserve(policy):
+            self.count(state, "deep_budget_exhausted")
+            return workflow.finish(failed=True, reason="Session search budget exhausted")
+        state.seen_turns.add(turn)
+        denied = blocked(query, policy, self.credentials, check_terms=False)
+        if denied or self.capacity.locked():
+            self.count(state, "denied" if denied else "busy")
+            refs = workflow.finish(failed=True, reason="Public research denied" if denied else "Research capacity occupied")
+            state.turn_refs[turn] = refs
+            return refs
+        pending = state.deep_pending[turn] = asyncio.Event()
+        failed = True
+        reason = "Research interrupted"
+        try:
+            async with self.capacity, asyncio.timeout(policy.timeout_seconds):
+                await workflow.run(query, candidates)
+                failed = False
+                reason = None
+        except STAGE_ERRORS as exc:
+            reason = workflow.record_failure(exc)
+        finally:
+            try:
+                state.turn_refs[turn] = workflow.finish(failed=failed, reason=reason)
+            finally:
+                state.deep_pending.pop(turn, None)
+                pending.set()
+        return state.turn_refs[turn]
+
+    async def discover(self, state, scope, query, candidates, turn, *, artifact_plan=True):
+        policy = self.policy
+        if policy.deep:
+            return await self.discover_deep(state, scope, query, candidates, turn, artifact_plan=artifact_plan)
         if turn in state.seen_turns:
             return state.turn_refs.get(turn, [])
         if not state.reserve(policy):

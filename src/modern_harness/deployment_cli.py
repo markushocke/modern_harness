@@ -14,7 +14,7 @@ from .deployment_runtime import Controller, private_dir
 from .worker_config import load_legacy_config
 
 
-KEYS = {"api": "HARNESS_API_KEY", "inference": "INFERENCE_API_KEY", "gateway": "HARNESS_GATEWAY_ADMIN_KEY",
+KEYS = {"api": "HARNESS_API_KEY", "inference": "INFERENCE_API_KEY", "vision": "VISION_API_KEY", "gateway": "HARNESS_GATEWAY_ADMIN_KEY", "project": "HARNESS_PROJECT_ADMIN_KEY",
         "research": "HARNESS_RESEARCH_KEY", "review": "HARNESS_REVIEW_KEY", "grafana": "GRAFANA_PASSWORD",
         "qdrant": "QDRANT_API_KEY"}
 
@@ -177,6 +177,7 @@ def run(args):
                 result = getattr(c, command)()
     print(json.dumps(result, indent=2))
     if command == "doctor" and (any(v == "unreachable" or v.startswith("HTTP 5") for v in result["endpoint_checks"].values())
-            or any(t["status"] == "install_required" for t in result["local_intelligence_tools"].values())):
+            or any(t["status"] == "install_required" for t in result["local_intelligence_tools"].values())
+            or (result.get("prometheus_scrapes") or {}).get("status") == "incomplete"):
         return 1
     return 0

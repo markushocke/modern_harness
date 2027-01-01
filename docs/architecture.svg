@@ -1,1 +1,64 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="670" viewBox="0 0 1100 670" role="img"><title>Modern Harness architecture</title><defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#91a5bd"/></marker></defs><rect width="1100" height="670" rx="20" fill="#0b1321"/><g font-family="system-ui, -apple-system, sans-serif"><text x="32" y="45" fill="#f1f5f9" font-size="29" font-weight="700" text-anchor="start">modern-harness / distributed topology</text><text x="34" y="70" fill="#9aadc5" font-size="13" font-weight="600" text-anchor="start">ONE API SURFACE  •  PERSISTENT SERVER  •  REPLACEABLE COMPUTE</text><rect x="32" y="92" width="1036" height="97" rx="14" fill="#111e30" stroke="#30455e"/><text x="52" y="122" fill="#79b8ff" font-size="20" font-weight="650" text-anchor="start">Clients</text><text x="52" y="143" fill="#9aadc5" font-size="13" font-weight="400" text-anchor="start">Coding agents, chat interfaces and custom applications</text><text x="1015" y="124" fill="#9aadc5" font-size="14" font-weight="400" text-anchor="end">OpenCode · Cline · custom apps</text><rect x="32" y="228" width="624" height="356" rx="14" fill="#111e30" stroke="#30455e"/><text x="52" y="258" fill="#79b8ff" font-size="20" font-weight="650" text-anchor="start">Server</text><text x="52" y="279" fill="#9aadc5" font-size="13" font-weight="400" text-anchor="start">Docker Compose · stable endpoints · durable state</text><rect x="755" y="228" width="313" height="356" rx="14" fill="#111e30" stroke="#30455e"/><text x="775" y="258" fill="#5eead4" font-size="20" font-weight="650" text-anchor="start">Worker</text><text x="775" y="279" fill="#9aadc5" font-size="13" font-weight="400" text-anchor="start">Native processes · replaceable compute</text><rect x="52" y="296" width="278" height="64" rx="9" fill="#192b40" stroke="#39516c"/><text x="191" y="320" fill="#79b8ff" font-size="16" font-weight="650" text-anchor="middle">Intelligence Gateway</text><text x="191" y="340" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">OpenAI :4000 → private LiteLLM</text><rect x="358" y="296" width="278" height="64" rx="9" fill="#192b40" stroke="#39516c"/><text x="497" y="320" fill="#c4b5fd" font-size="16" font-weight="650" text-anchor="middle">Knowledge REST / MCP</text><text x="497" y="340" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">Source retrieval / :8001</text><rect x="52" y="408" width="278" height="64" rx="9" fill="#192b40" stroke="#39516c"/><text x="191" y="432" fill="#c4b5fd" font-size="16" font-weight="650" text-anchor="middle">Qdrant</text><text x="191" y="452" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">Vector index</text><rect x="358" y="408" width="278" height="64" rx="9" fill="#192b40" stroke="#39516c"/><text x="497" y="432" fill="#c4b5fd" font-size="16" font-weight="650" text-anchor="middle">SQLite</text><text x="497" y="452" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">Explicit memory</text><rect x="52" y="504" width="278" height="58" rx="9" fill="#192b40" stroke="#39516c"/><text x="191" y="528" fill="#f4c77c" font-size="16" font-weight="650" text-anchor="middle">Prometheus + Grafana</text><text x="191" y="548" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">Metrics / :9090 · :3000</text><rect x="358" y="504" width="278" height="58" rx="9" fill="#192b40" stroke="#39516c"/><text x="497" y="528" fill="#9aadc5" font-size="16" font-weight="650" text-anchor="middle">Optional services</text><text x="497" y="548" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">Open WebUI · Phoenix</text><rect x="775" y="296" width="273" height="64" rx="9" fill="#192b40" stroke="#39516c"/><text x="911.5" y="320" fill="#5eead4" font-size="16" font-weight="650" text-anchor="middle">llama-swap / inference</text><text x="911.5" y="340" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">llama.cpp / Strata · exclusive</text><rect x="775" y="408" width="273" height="64" rx="9" fill="#192b40" stroke="#39516c"/><text x="911.5" y="432" fill="#5eead4" font-size="16" font-weight="650" text-anchor="middle">Embedding worker</text><text x="911.5" y="452" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">FastEmbed · :8081</text><rect x="775" y="504" width="273" height="58" rx="9" fill="#192b40" stroke="#39516c"/><text x="911.5" y="528" fill="#f4c77c" font-size="16" font-weight="650" text-anchor="middle">Metrics exporters</text><text x="911.5" y="548" fill="#9aadc5" font-size="12" font-weight="400" text-anchor="middle">Node / accelerator metrics</text><path d="M190 189V296" fill="none" stroke="#79b8ff" stroke-width="2"  marker-end="url(#arrow)"/><path d="M497 189V296" fill="none" stroke="#c4b5fd" stroke-width="2"  marker-end="url(#arrow)"/><text x="201" y="215" fill="#79b8ff" font-size="12" font-weight="400" text-anchor="start">OpenAI API</text><text x="508" y="215" fill="#c4b5fd" font-size="12" font-weight="400" text-anchor="start">MCP / REST</text><path d="M330 348H358" fill="none" stroke="#c4b5fd" stroke-width="2" marker-end="url(#arrow)"/><path d="M330 321H344V211H714V321H775" fill="none" stroke="#79b8ff" stroke-width="2"  marker-end="url(#arrow)"/><text x="700" y="200" fill="#79b8ff" font-size="12" font-weight="500" text-anchor="end">generation</text><path d="M636 344H705V440H775" fill="none" stroke="#c4b5fd" stroke-width="2"  marker-end="url(#arrow)"/><text x="705" y="391" fill="#c4b5fd" font-size="12" font-weight="500" text-anchor="middle">vectors</text><path d="M460 360V384H191V408" fill="none" stroke="#c4b5fd" stroke-width="2"  marker-end="url(#arrow)"/><path d="M520 360V408" fill="none" stroke="#c4b5fd" stroke-width="2"  marker-end="url(#arrow)"/><path d="M330 532H350V593H731V532H775" fill="none" stroke="#f4c77c" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow)"/><text x="550" y="614" fill="#f4c77c" font-size="12" font-weight="500" text-anchor="middle">Prometheus pulls metrics</text><text x="34" y="646" fill="#9aadc5" font-size="14" font-weight="400" text-anchor="start">Server and worker may share a host or run on separate machines.  •  Private network / TLS or VPN.</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="570" viewBox="0 0 1100 570" role="img" aria-labelledby="title desc">
+  <title id="title">Modern Harness logical topology</title>
+  <desc id="desc">The agent's scoped requests enter the Gateway on a private network. Routing calls local inference, Knowledge uses embeddings and durable storage. Public research is optional and isolated.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto-start-reverse"><path d="M0 0L7 3.5L0 7Z" fill="#91a5bd"/></marker>
+    <marker id="teal" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#5eead4"/></marker>
+    <marker id="purple" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto"><path d="M0 0L7 3.5L0 7Z" fill="#c4b5fd"/></marker>
+  </defs>
+  <rect x="1" y="1" width="1098" height="568" rx="20" fill="#0b1321" stroke="#30455e"/>
+  <g font-family="system-ui, -apple-system, sans-serif">
+    <text x="34" y="44" font-size="28" font-weight="700" fill="#f3f6fb">Logical topology</text>
+    <text x="35" y="72" font-size="14" fill="#a8bacd">Single host or distributed placement · one private network</text>
+    <rect x="32" y="100" width="300" height="421" rx="15" fill="#111e30" stroke="#30455e"/>
+    <text x="51" y="129" font-size="17" font-weight="650" fill="#5eead4">Compute / agent owner</text>
+    <rect x="52" y="152" width="260" height="72" rx="10" stroke="#4aa5a5" fill="#192b40"/>
+    <text x="72" y="179" fill="#5eead4" font-weight="650" font-size="16">OpenCode within nono</text>
+    <text x="72" y="202" fill="#b4c6d8" font-size="13">Project files · local MCP · tools</text>
+    <rect x="52" y="280" width="260" height="72" rx="10" stroke="#4aa5a5" fill="#192b40"/>
+    <text x="72" y="307" fill="#5eead4" font-weight="650" font-size="16">Local inference</text>
+    <text x="72" y="330" fill="#b4c6d8" font-size="13">Strata or approved backend</text>
+    <rect x="52" y="386" width="260" height="72" rx="10" stroke="#4aa5a5" fill="#192b40"/>
+    <text x="72" y="413" fill="#5eead4" font-weight="650" font-size="16">Embedding API</text>
+    <text x="72" y="436" fill="#b4c6d8" font-size="13">FastEmbed</text>
+    <text x="52" y="490" fill="#a8bacd" font-size="13">Native capacity is backend-owned</text>
+
+    <rect x="416" y="100" width="652" height="421" rx="15" fill="#111e30" stroke="#30455e"/>
+    <text x="436" y="129" fill="#9ac8fc" font-size="17" font-weight="650">Persistent services owner</text>
+    <rect x="436" y="152" width="294" height="72" rx="10" stroke="#728db2" fill="#192b40"/>
+    <text x="456" y="179" fill="#9ac8fc" font-size="16" font-weight="650">Intelligence Gateway</text>
+    <text x="456" y="202" fill="#b4c6d8" font-size="13">Scoped context · OpenAI API</text>
+    <rect x="754" y="152" width="294" height="72" rx="10" stroke="#8370b3" fill="#192b40"/>
+    <text x="774" y="179" fill="#c4b5fd" font-size="16" font-weight="650">Public research (optional)</text>
+    <text x="774" y="202" fill="#b4c6d8" font-size="13">Isolated broker · SearXNG</text>
+    <rect x="436" y="280" width="294" height="72" rx="10" stroke="#728db2" fill="#192b40"/>
+    <text x="456" y="307" fill="#9ac8fc" font-size="16" font-weight="650">LiteLLM routing</text>
+    <text x="456" y="330" fill="#b4c6d8" font-size="13">Approved private model aliases</text>
+    <rect x="436" y="386" width="294" height="72" rx="10" stroke="#8370b3" fill="#192b40"/>
+    <text x="456" y="413" fill="#c4b5fd" font-size="16" font-weight="650">Knowledge service</text>
+    <text x="456" y="436" fill="#b4c6d8" font-size="13">Hybrid retrieval · generation scope</text>
+    <rect x="754" y="386" width="294" height="72" rx="10" stroke="#8370b3" fill="#192b40"/>
+    <text x="774" y="413" fill="#c4b5fd" font-size="16" font-weight="650">Qdrant + SQLite</text>
+    <text x="774" y="436" fill="#b4c6d8" font-size="13">Index · visibility · reviewed memory</text>
+    <rect x="754" y="280" width="294" height="72" rx="10" stroke="#997e4d" fill="#192b40"/>
+    <text x="774" y="307" fill="#f4cc88" font-size="16" font-weight="650">Observability</text>
+    <text x="774" y="330" fill="#b4c6d8" font-size="13">Prometheus · optional Grafana</text>
+    <text x="436" y="490" fill="#a8bacd" font-size="13">Project events correlate observed stages and can be exported</text>
+
+    <g fill="none" stroke-width="2" marker-end="url(#arrow)" stroke="#91a5bd">
+      <path d="M312 188H436"/>
+      <path d="M583 224V280"/>
+      <path d="M730 188H754" stroke="#c4b5fd" marker-end="url(#purple)" stroke-dasharray="4 4"/>
+      <path d="M536 224V245H396V422H436" stroke="#c4b5fd" marker-end="url(#purple)"/>
+      <path d="M730 422H754" stroke="#c4b5fd" marker-end="url(#purple)"/>
+      <path d="M436 316H312" stroke="#5eead4" marker-end="url(#teal)"/>
+      <path d="M436 445H312" stroke="#c4b5fd" marker-end="url(#purple)"/>
+    </g>
+    <g text-anchor="middle" font-size="12" fill="#a8bacd">
+      <text x="374" y="178">API</text>
+      <text x="374" y="306">generate</text>
+      <text x="374" y="435">embed</text>
+    </g>
+    <text x="34" y="548" fill="#a8bacd" font-size="13">Arrows show selected request paths. Monitoring and project event correlation are independent of data routing.</text>
+  </g>
+</svg>

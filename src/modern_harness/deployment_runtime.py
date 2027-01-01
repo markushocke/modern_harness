@@ -13,10 +13,40 @@ import httpx
 from filelock import FileLock
 
 from . import credentials
-from .deployment_model import SERVICES, config_dir, local_host, resolve_local_bindings
+from .deployment_model import SERVICES, METRICS, config_dir, local_host, resolve_local_bindings
 from .deployment_render import render
 from .worker_services import Services, plan, executable, NAMES, PREFIX
 from . import deployment_migration
+
+
+def prometheus_scrapes(http, topology):
+    """Check actual scrape results, not just Prometheus process readiness."""
+    if "prometheus" not in topology.placement:
+        return None
+    if topology.runtime("prometheus") != "compose":
+        return {"status":"not_qualified","reason":"external_scrape_configuration"}
+    expected={ {"gateway":"intelligence_gateway","inference":"inference_proxy"}.get(name,name):
+                topology.url(name,"prometheus").rstrip("/") + (topology.inference.metrics_path if name=="inference" else path)
+                for name,path in METRICS.items() if name in topology.placement}
+    result={"status":"incomplete","jobs":{job:"unknown" for job in sorted(expected)}}
+    try:
+        # Owner-controlled private endpoint. Return only expected job names and
+        # normalized statuses, not target credentials, labels or arbitrary errors.
+        response=http.get(topology.url("prometheus")+"/api/v1/targets",params={"state":"active"})
+        response.raise_for_status()
+        data=response.json()
+        targets=data["data"]["activeTargets"]
+        if data.get("status")!="success" or not isinstance(targets,list) or len(targets)>10000:
+            raise ValueError("Invalid scrape inventory")
+        for job in sorted(expected):
+            matching=[t for t in targets if t.get("scrapePool")==job]
+            result["jobs"][job]=("missing" if not matching else "duplicate" if len(matching)>1 else
+                "target_mismatch" if matching[0].get("scrapeUrl")!=expected[job] else
+                matching[0]["health"] if matching[0].get("health") in ("up","down") else "unknown")
+        result["status"]="passed" if expected and all(v=="up" for v in result["jobs"].values()) else "incomplete"
+    except (httpx.HTTPError,ValueError,TypeError,KeyError,AttributeError):
+        result["reason"]="scrape_inventory_unavailable"
+    return result
 
 
 def private_dir(path):
@@ -84,6 +114,10 @@ class Controller:
                     env[name] = value
             if env.get("HARNESS_GATEWAY_ADMIN_KEY") and env.get("HARNESS_GATEWAY_ADMIN_KEY") == env.get("HARNESS_API_KEY"):
                 raise ValueError("Gateway administrator key must be independent")
+            if env.get("HARNESS_PROJECT_ADMIN_KEY") and (
+                    len(env["HARNESS_PROJECT_ADMIN_KEY"]) < 16 or env["HARNESS_PROJECT_ADMIN_KEY"] in
+                    (env.get("HARNESS_API_KEY"), env.get("HARNESS_GATEWAY_ADMIN_KEY"), env.get("HARNESS_REVIEW_KEY"))):
+                raise ValueError("Project administrator key must be independent")
             if env.get("HARNESS_RESEARCH_KEY") and env["HARNESS_RESEARCH_KEY"] == os.environ.get("HARNESS_API_KEY"):
                 raise ValueError("Research key must be independent")
         return env
@@ -491,6 +525,7 @@ class Controller:
                     checks[n] = "healthy" if r.is_success else "HTTP " + str(r.status_code)
                 except httpx.HTTPError:
                     checks[n] = "unreachable"
+            result["prometheus_scrapes"] = prometheus_scrapes(http, self.topology)
         result["endpoint_checks"] = checks
         return result
 

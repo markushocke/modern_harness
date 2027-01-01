@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 import yaml
 from .deployment_model import SERVICES, METRICS, VOLUME_TARGETS, resolve_local_bindings
 from .network_bind import private_ipv4
+from .context_limits import context_ceiling
 
 IMAGES = {"routing": "ghcr.io/berriai/litellm:main-stable",
           "qdrant": "qdrant/qdrant:v1.14.1",
@@ -111,17 +112,23 @@ def render(topology, host, folder, source=None, *, bindings=None):
                         {"model_name": alias, "litellm_params": {
                             "model": "openai/" + model, "api_base": topology.url("inference", n) + "/v1",
                             "api_key": "os.environ/INFERENCE_API_KEY"}}
-                        for alias, model in topology.aliases().items()
+                        for alias, model in topology.coding_aliases().items()
                     ] + [{"model_name": "embedding", "litellm_params": {
                         "model": "openai/" + topology.embedding.model,
                         "api_base": topology.url("embedding", n) + "/v1", "api_key": "local"}}],
                     "general_settings": {"master_key": "os.environ/HARNESS_API_KEY"},
-                    "router_settings": {"timeout": 600, "num_retries": 0}
+                    "router_settings": {"timeout": topology.inference.request_timeout_seconds, "num_retries": 0}
                 }
+                if topology.vision:
+                    config["model_list"].append({"model_name":topology.vision.alias,"litellm_params":{
+                        "model":"openai/"+topology.vision.model_id,"api_base":topology.url("vision",n)+"/v1",
+                        "api_key":"os.environ/VISION_API_KEY"}})
                 path = folder / "litellm.yaml"
                 _write_yaml(path, config)
                 mounts.append(_mount(path, "/app/config.yaml"))
                 env = {"HARNESS_API_KEY": key("HARNESS_API_KEY"), "INFERENCE_API_KEY": key("INFERENCE_API_KEY")}
+                if topology.vision:
+                    env["VISION_API_KEY"]=key("VISION_API_KEY")
                 svc["command"] = ["--config", "/app/config.yaml", "--port", str(d.port)]
                 svc["healthcheck"] = _health(d.health, d.port)
             elif n == "gateway":
@@ -129,7 +136,21 @@ def render(topology, host, folder, source=None, *, bindings=None):
                        "HARNESS_GATEWAY_ADMIN_KEY": key("HARNESS_GATEWAY_ADMIN_KEY") if topology.gateway.intelligence else "",
                        "HARNESS_INTELLIGENCE_MODELS": ",".join(topology.aliases()),
                        "HARNESS_UPSTREAM_URL": topology.url("routing", n),
-                       "HARNESS_KNOWLEDGE_URL": topology.url("knowledge", n)}
+                       "HARNESS_KNOWLEDGE_URL": topology.url("knowledge", n),
+                       "HARNESS_CONTEXT_LIMIT": str(context_ceiling(topology.inference.context_limit)),
+                       "HARNESS_REQUEST_LIMIT_BYTES": str(topology.gateway.request_limit_bytes),
+                       "HARNESS_INFERENCE_TIMEOUT_SECONDS": str(topology.inference.request_timeout_seconds)}
+                if topology.gateway.tokenizers:
+                    from .tokenizer_budget import verified_file
+                    artifacts = {}
+                    for alias, spec in sorted(topology.gateway.tokenizers.items()):
+                        path, _ = verified_file(spec.path, spec.sha256)
+                        if "$" in str(path):
+                            raise ValueError("Tokenizer mount path must not contain Compose interpolation")
+                        target = "/app/context-tokenizers/" + alias + ".json"
+                        mounts.append(_mount(path, target))
+                        artifacts[alias] = {"path": target, "sha256": spec.sha256}
+                    env["HARNESS_CONTEXT_TOKENIZERS"] = json.dumps(artifacts, separators=(",", ":"))
                 research = topology.intelligence.lifecycle.research
                 if research and research.live:
                     env.update(HARNESS_LIVE_RESEARCH=research.live.model_dump_json(exclude={"retain"}),
@@ -140,6 +161,7 @@ def render(topology, host, folder, source=None, *, bindings=None):
                 svc["healthcheck"] = _health(d.health, d.port)
             elif n == "knowledge":
                 env = {"HARNESS_API_KEY": key("HARNESS_API_KEY"),
+                       "HARNESS_PROJECT_ADMIN_KEY": key("HARNESS_PROJECT_ADMIN_KEY", needed=False),
                        "HARNESS_REVIEW_KEY": key("HARNESS_REVIEW_KEY", needed=False),
                        "QDRANT_URL": topology.url("qdrant", n), "EMBED_URL": topology.url("embedding", n) + "/v1",
                        "EMBED_MODEL": topology.embedding.model, "EMBED_DIM": str(topology.embedding.dimension)}

@@ -170,7 +170,8 @@ def collect_live_documents(http, session_url, admin, token, policy):
     export = ResearchExport.model_validate_json(raw)
     if (len(export.documents) > policy.max_attempts_per_session * policy.max_documents
             or len(export.findings) > (policy.analysis.max_claims * policy.max_attempts_per_session
-                                      if policy.analysis else 0)):
+                                      if policy.analysis else policy.deep.max_claims_per_topic * policy.max_attempts_per_session
+                                      if policy.deep else 0)):
         raise ValueError("Invalid live research export budget")
     return export
 
@@ -188,6 +189,10 @@ def retain_live_documents(cfg, export, policies, *, transport=None):
     retention = ResearchRetention(counts={"retained": 0, "retention_failures": 0})
     result = retention.counts
     retained = set()
+    # Existing public evidence is not silently re-imported. Current operator
+    # retention policy and the candidate service's exact evidence check apply.
+    indexed = {e.identity() for e in export.indexed_evidence
+               if approved_policy(e.source, policies) is not None}
     with httpx.Client(base_url=cfg.server.knowledge, timeout=600, trust_env=False,
                       follow_redirects=False, headers={"Authorization": "Bearer " + os.environ["HARNESS_API_KEY"]},
                       transport=transport) as knowledge:
@@ -207,7 +212,7 @@ def retain_live_documents(cfg, export, policies, *, transport=None):
             result.update(retained_findings=0, finding_retention_failures=0)
         for finding in export.findings:
             # Do not silently drop a disallowed or failed opposing source.
-            if not all((e.source, e.digest) in retained for e in finding.evidence):
+            if not all((e.source, e.digest) in retained or e.identity() in indexed for e in finding.evidence):
                 continue
             try:
                 response = request(knowledge, "POST", "/learning/candidates",

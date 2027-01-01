@@ -1,5 +1,19 @@
 # Implementation plan
 
+[Home](README.md) · [Documentation](docs/README.md) · [Practical qualification](docs/qualification.md)
+
+## Reading the status
+
+| Area | Implemented mechanisms | Remaining practical evidence |
+| --- | --- | --- |
+| Deployment | Owner-local topology reconciliation | Actual service and network qualification |
+| Projects | Generation scope, capabilities, logs and reset | Real sandbox, broker and LAN operation |
+| Intelligence | Knowledge, optional research and goal criteria | Measured task quality |
+| Review | Command and browser recipes, local multimodal route | Native rendering and image grounding on the target installation |
+| Inference | Routing and capacity diagnostics | Native maximum context, queue behaviour and KV isolation |
+
+The original milestones below retain development history; checked implementation items are not a claim that every target-host acceptance gate has passed.
+
 ## L1 — Infrastructure
 - [x] Server Compose, standalone/distributed setup, persistent state, CLI and CI.
 - [x] Hardware-neutral step-by-step installation and troubleshooting.
@@ -161,6 +175,52 @@ See [live research](docs/live-research.md).
 
 See [comparative research](docs/live-research.md#g--comparative-research-and-reusable-public-knowledge).
 
+### G6–G13 — task-driven deep research
+
+- G6: opt-in deep workflow requests HIGH reasoning on each internal model call;
+  operator-qualified aliases, independent output/model-call budgets, no silent
+  downgrade. Actual LiteLLM/Strata reasoning capability remains a target gate.
+- G7: typed dynamic multi-domain plan for fresh user tasks, using scoped public
+  evidence and existing retrieval; no fixed domain list.
+- G8: breadth-first source collection with origin diversity, exact chunks,
+  bounded round-robin follow-ups and shared session budgets.
+- G9: separate analyst and critical reviewer contexts, source-ID resolution,
+  contradiction/support handling, and conservative corroboration gate.
+- G10: explicit reviewed/incomplete domain coverage, cross-domain synthesis
+  gate, partial output on provider failure or budget exhaustion.
+- G11: per-domain public indexed retrieval before web discovery, exact reused
+  source identities, revalidation at candidate persistence, evidence-linked
+  synthesis and opt-in durable advisory research reports in the existing
+  outcome store/Explorer. No automatic promotion to approved knowledge.
+- G12: opt-in bounded PDF extraction and vision-reference ingestion, local
+  fresh artifact capture via an operator-enrolled worker recipe (standalone
+  HTML adapter or generic renderer), two-stage visual feedback, scoped
+  follow-up reference queries, bounded review rounds, final enrolled-input
+  hash gate and audit/Explorer. Model comparisons remain advisory, separate
+  from build/JUnit; OCR/video are outside this increment.
+- G13: paired real-route benchmark on three public domains, a synthetic
+  LOW/HIGH and vision qualification probe, reported token usage/latency,
+  explicit operator rubric score reduction with no omission of failed pairs.
+  Real target acceptance remains open: verify backend HIGH semantics, search
+  and vision support, run and score paired tasks, validate nono/browser/agent
+  end-to-end, measure latency/resources and OpenCode timeouts.
+  Deterministic contract tests do not establish factual quality or real model
+  performance.
+
+- G6–G13 robustness follow-up: explicit response schemas and dynamic limits,
+  one shared-budget output repair, partial-plan/topic failure isolation,
+  sanitized stage and schema diagnostics, and independent public research on
+  failed local retrieval. Deterministic regressions cover oversized questions,
+  persistent invalid rows, failure isolation, budget and disclosure checks.
+  Real target acceptance and source quality measurement remain open.
+- Shared scoped pre-header budget across managed OpenCode (terminal/LAN),
+  gateway, live check and paired benchmark; ordinary sessions and streaming
+  bodies keep their existing timeout behavior. Permission, deadline and
+  delayed-stream regressions; real worker/mobile/proxy acceptance remains open.
+
+See [deep research](docs/live-research.md#deep-research-g6g13).
+
+
 
 ## I — Reliability and observed quality
 
@@ -277,3 +337,235 @@ See [managed Intelligence tools](docs/managed-intelligence-tools.md).
   additionally starts the actual vendor image and checks local readiness and
   effective JSON settings. Real public search and target firewall acceptance
   remain operator target-host gates.
+
+
+## P — First-class project isolation, quality and trace exports (planned)
+
+- [ ] P1: canonical project identity/generation/resource grants and project
+  CLI; existing workspace entry points become compatibility adapters.
+- [ ] P2: project-scoped storage/authentication for all tools and research,
+  cold legacy migration with verified backup, reset/delete with revocation,
+  generation fencing and confirmed cleanup.
+- [ ] P3: isolated OpenCode/nono/Funes/browser/cache state, per-project locks,
+  parallel owned LAN servers and explicit project attach/pair; separate
+  exclusive backend maintenance from normal concurrent project work.
+- [ ] P4: durable correlated events and portable project/session export,
+  privacy-safe diagnostics, existing Explorer and monitoring integration.
+- [ ] P5: relevance/abstention, token-aware context accounting, research
+  evidence quality and explicit incomplete-result handling.
+- [ ] P6: offline browser qualification, deterministic full-duration visual
+  captures, runtime/WebGL and independent functional checks.
+- [ ] P7: real migration/reset, concurrent projects with native Strata
+  scheduling, LAN/Android, evidence export and end-to-end quality acceptance.
+- [ ] P8: optional long-context backend and KV isolation qualification,
+  independent of the project infrastructure change.
+
+See [project-scoped target design](docs/project-isolation.md) and
+[Strata serving concurrency](docs/strata-concurrency.md).
+Retain Strata/native scheduling; no additional Harness inference queue absent
+measured need. Native documented queue behavior has been reviewed, but actual
+installed host and end-to-end scheduling are not yet qualified. No special
+benchmark project mode or automatic destructive migration.
+
+
+### First implementation progress
+
+- P1: implemented project enrollment, identity, generation, per-project lease,
+  CLI and registered-root compatibility adapter. Project configuration is
+  inherited from canonical topology; full project-specific capability editing
+  and read-only knowledge import are pending.
+- P2: implemented independently authenticated project namespaces, scoped
+  gateway/research reads, generation-fenced reset/delete and inventory plan.
+  Legacy physical erasure, coordinated backup/restore and host acceptance
+  remain pending.
+- P3: implemented generation-specific HOME/XDG/cache/Funes, LAN record,
+  explicit port reservation/attach/pair and owner stop/recover. No implicit
+  exclusive backend restart. Target nono/OpenCode isolation and concurrent
+  Android sessions need qualification; idle-confirmed exit learning deferred.
+- P4: implemented owner event store, lifecycle/gateway spans and ZIP/JSONL
+  export. Continuous remote delivery, detailed component instrumenting
+  and project Explorer integration remain pending.
+- P5: initial automatic relevance/abstention and bounded context estimator
+  implemented for projects; calibrated semantic ranking/tokenizer and
+  real quality acceptance remain pending.
+- P6: implemented deterministic offline timeline command and digest/WebGL
+  diagnostics; browser sandbox qualification and scene-specific functional
+  tests remain pending.
+- P7: direct Strata queue-check command and local concurrent request,
+  isolation, fencing, CLI, export and capture protocol tests. Actual
+  NAS/worker/mobile and native queue/slot telemetry acceptance remains open.
+- P8: read-only configured capacity inspection and explicit synthetic
+  nonce-recall workload command; no verified expanded native context,
+  alternate backend, KV isolation or resource qualification.
+
+See [project operations](docs/project-operations.md). No phase is declared
+fully accepted from mocked/unit tests alone.
+
+
+### Second implementation increment
+
+- P2: persistent legacy HTTP/MCP/Explorer admission freeze and drain status,
+  independent admin-only backup/thaw, exact legacy collection export with
+  full logical vectors/payloads/config and SQLite backup/integrity checks.
+  Local independent embedded-Qdrant restore rehearsal verifies point IDs,
+  counts, payloads and vectors. Interrupted reset/delete now binds its original
+  intent. Production restoration, worker-local coordinated backup and physical
+  retirement are still outstanding; no live data was erased.
+- P4: continuous owner-side gateway collection, stream-instance identity
+  across gateway registrations, transactional cursors, idempotent harvest
+  and exact accounting of overwritten remote sequences. Live logs and
+  exports no longer require a completed session. A durable gateway-service
+  journal and Explorer integration are still outstanding.
+- Actual installed Strata parallelism and full physical KV-cache isolation
+  (P7 scheduling subtask and P8 qualification) are explicitly deferred.
+  Continue P1-P7 project/tool configuration, isolation, migration, quality
+  and target deployment acceptance without adding another inference queue.
+
+
+
+### Third implementation increment — Long-context support (independent of deferred KV work)
+
+- Shared context contract up to 1,048,576 configured tokens; explicit
+  inference-profile ceiling above the prior 262,144 limit, validated worker
+  and canonical deployment, scoped gateway acknowledgement, consistent OpenCode
+  context/output and configured routing/gateway/header timeouts.
+- Independent configurable HTTP request byte cap; no estimator-driven user
+  history truncation. Reference selection and final serialized request checks
+  use independent token and byte budgets, without reserializing the whole
+  long request for each candidate.
+- Optional offline, per-alias SHA-256-pinned model tokenizer and serialized
+  JSON counts including tools/history; explicit heuristic fallback, reserved
+  chat-template/output overhead; numeric backend usage observation on the
+  same trace when reported. This is not exact native prompt accounting.
+- Capacity inspection on the actual placed inference owner (including split
+  worker/inference deployment); direct model metadata if exposed and bounded,
+  explicit idle-only byte/token-sized workload with nonce recall and usage.
+- Native long-window qualification (including actual backend configuration,
+  memory/latency/quality and OpenCode effective compaction) remains pending;
+  actual Strata parallelism and full physical KV isolation remain deferred.
+  No alternative engine or Harness inference queue has been introduced.
+
+
+### Fourth implementation increment — Project policies, Explorer, traces and quality
+
+- Project capability policy and effective configuration inspection; strict
+  narrowing of approved tools, independent notes/learning/research grants and
+  revision tracking. Project owner edits only while stopped.
+- Read-only, expiring generation-bound Explorer credentials; concurrent
+  inspection, existing source/note/lesson/outcome UI, reset revocation.
+- Correlated gateway, research broker/model HTTP and Knowledge API traces;
+  server-side bounded Knowledge journal and owner collection; host-owned
+  OpenCode/nono/session-memory boundaries. Native internal tool events and
+  engine/queue telemetry, crash-proof gateway history and target-host acceptance
+  remain open.
+- Automatic context ranks direct text hits over path-only matches and screens
+  more candidates. Live research uses a usable-document budget, retains unique
+  relevant evidence and assesses each topic before moving to the next unresolved
+  domain. Lexical screening is not a semantic/visual benchmark.
+- Native Strata scheduling and physical KV-cache isolation remain deferred.
+  No additional inference scheduler or benchmark mode.
+
+
+### Fifth implementation increment — Internal tool observability
+
+- Bounded metadata-only OpenCode V2 tool and model-request hooks, managed MCP
+  execution and nested local tool spans, with pseudonymous conversation/message
+  IDs and propagated HTTP correlation. No raw arguments or response content.
+- Project owner collects strict-schema journals and sanitized native nono audit
+  events, with sequence deduplication, gaps, unavailable coverage and unclosed
+  call reporting. Sandbox producer observations are not trusted authorization.
+- Per-project trace/conversation/stage/producer selection, grouped outcome and
+  latency summaries, and export coverage metadata; standalone headless capture
+  shares an explicit timeline trace.
+- Runtime acceptance on the target OpenCode/nono/Chromium installation,
+  exact OpenCode-to-stdio MCP tool-call correlation, native engine and queue
+  telemetry, and full physical KV-cache isolation remain open. No new sandbox
+  permissions or inference scheduler.
+
+
+### Sixth implementation increment — Approved development toolchains and public packages
+
+- Owner-approved exact executable aliases, per-project narrowing and scoped
+  PATH shims; no implicit acquisition of executable tools or broad host grant.
+- Project opt-in to a private, bounded download-only npm/PyPI broker on the
+  trusted worker. Fixed HTTPS registry origins, no arbitrary URL, redirects,
+  credentials, extraction or host execution. Validate registry integrity
+  and independently verify the artifact at the sandbox boundary.
+- Offline package archive use, project-local cache, correlated MCP and host
+  broker telemetry, limits on requests and transferred bytes. No dependency
+  graph resolver or automatic native installation/registry proxy yet.
+- Actual target nono Unix socket mediation, wrapper dependencies and public
+  registry connectivity still require real worker qualification.
+
+### Seventh implementation increment — Persistent objective and quality loop
+
+- Optional normal-project capability: immutable user objective, structured
+  vision/acceptance criteria, dependency-ordered milestones and explicit gaps.
+- Bounded sequential local draft and independent critique, with one targeted
+  automatic public-gap research round using existing admission and budgets.
+- Generation-scoped SQLite revision state, compare-and-set mutations, prioritized
+  goal context across compaction, scoped MCP status/progress and bounded
+  corrective iterations. No new scheduler or sandbox permissions.
+- Separate model advisory judgments, reported attempts, actual host-observed
+  validation receipts and explicit owner acceptance. Relevant visual-review
+  state feeds the next milestone; host browser/build/visual receipts are kept
+  distinct from criterion acceptance.
+- Metadata-only goal telemetry, CLI objective/history/review, owner-only
+  mutation and generation reset coverage. Automatic arbitrary test synthesis,
+  calibrated quality scoring, real multimodal and Strata performance, and
+  comparative quality acceptance remain open.
+
+### Eighth implementation increment — Measured iteration and final regression
+
+- Owner-enrolled project check policy: fixed approved command/JUnit recipes and
+  deterministic local HTML/browser timeline checks, with explicit method/phase
+  selection, no new sandbox access or agent-supplied commands.
+- Generation/session-scoped check reservation, bounded execution, input digest
+  binding, structured results, correction/blocking on failures, and mandatory
+  regression of all enrolled recipes at the last milestone. No implicit owner
+  acceptance; unconfigured methods still require ordinary advisory reporting.
+- Metadata-only check telemetry and MCP status, CLI enrollment/inspection/clear,
+  native browser sandbox retained, numeric loop and motion measurements, and
+  static launch/capture failure reasons. Independent host review stays separate.
+- Real local subprocess and JUnit tests, synthetic capture comparison and scoped
+  API/workflow tests. Actual target nono/Chromium and OpenCode request timeout
+  behavior, semantic artifact validation, calibrated thresholds and comparative
+  result quality remain qualification items.
+
+### Ninth implementation increment — Criterion-linked semantic artifact review
+
+- Extend owner check policy with one bounded semantic recipe, text artifacts
+  and/or deterministic fresh browser captures. Explicit local vision alias,
+  independent of public research; no new sandbox access or external evaluator.
+- Separate local criterion assessment and skeptical second call for optimistic
+  decisions, exact evidence IDs and required criterion coverage. Unsupported or
+  missing evidence, invalid/truncated outputs, negative decisions and modified
+  inputs cannot advance a gated milestone; final cross-milestone regression.
+- Generation/session/revision-bound reservation and evidence digests, service MAC
+  for reviewer-only mutations, independent 24-call reservation budget, no repeat
+  of unchanged negative evidence. Machine observations remain advisory, separate
+  from independent host receipts and owner acceptance.
+- Prioritize criterion-specific corrections and evidence mapping in MCP/context;
+  correlated metadata-only semantic telemetry, bounded history, no raw capture
+  persistence or indexing by the reviewer.
+- Scoped end-to-end ASGI/SQLite/MCP tests with simulated model responses and actual
+  image normalization. Deployed Strata/vision quality, native Chromium/nono,
+  OpenCode timeout behavior and comparative artifact improvement are still
+  explicit real-installation acceptance work.
+
+### Tenth implementation increment — Practical qualification and independent local vision route
+
+- Owner-side ordinary project qualification: scoped worker/server MCP,
+  executable version probes and optional real pinned registry artifacts in the
+  normal sandbox, with parent-span correlation and explicit audit gaps.
+- Deployment doctor checks managed Prometheus actual target inventory and
+  scrape health independently of service readiness; Grafana query acceptance
+  remains an owner check.
+- Optional distinct owner-managed, private IPv4 vision endpoint, separate
+  routing-only credential, no automatic model download or cloud route.
+  Two randomized image-grounding requests pass through the configured Gateway.
+  Real screenshot semantic assessment uses the existing criterion recipe.
+- Target worker/server/Nono/Chromium, registry egress, live vision quality,
+  OpenCode hook/LAN behavior and Grafana query acceptance remain unverified
+  until these commands execute on the real deployment. Native concurrency and
+  KV-cache isolation remain deliberately deferred.

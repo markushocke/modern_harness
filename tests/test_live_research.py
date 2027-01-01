@@ -71,7 +71,7 @@ class Providers:
         self.broker_calls = []
         self.plan = {"query": "C++ cooperative cancellation stop token documentation"}
         self.broker_status = 200
-        self.docs = {URL: doc(), SECOND: doc(SECOND)}
+        self.docs = {URL: doc(), SECOND: doc(SECOND, text=WEB_TEXT + " A second source describes cancellation checks.")}
         self.results = [{"url": URL}, {"url": SECOND}]
         self.finish = "stop"
 
@@ -155,7 +155,7 @@ def test_same_turn_injection_followup_and_export():
         assert client.post("/v1/chat/completions", headers=auth(scoped), json=original).status_code == 200
         assert len(p.broker_calls) == 3  # identical turn reuses bounded web evidence
         audit = client.get(SESSION_PATH + "/audit", headers=auth(scoped)).json()
-        assert audit["live_research"] == {"planned": 1, "searches": 1, "documents": 2}
+        assert audit["live_research"] == {"planned": 1, "searches": 1, "documents": 2, "fetch_attempts":2, "usable_documents":2}
         assert len(audit["live_references"]) == 2
         assert WEB_TEXT not in json.dumps(audit) and p.plan["query"] not in json.dumps(audit)
         assert "PrivateCheckout" not in json.dumps(audit)
@@ -304,7 +304,9 @@ def test_config_render_and_mcp_catalogue(tmp_path, deployment_network):
     assert "HARNESS_API_KEY" not in research.compose["services"]["public-research"]["environment"]
     assert "HARNESS_RESEARCH_KEY" not in core.compose["services"]["knowledge"]["environment"]
     worker = topo.worker_config("compute")
-    mcp_env = merged_config({}, worker, checkpoint=True)["mcp"]["servers"]["harness_knowledge"]["environment"]
+    generated = merged_config({}, worker, checkpoint=True, live_policy=worker.intelligence.lifecycle.research.live)
+    mcp_env = generated["mcp"]["servers"]["harness_knowledge"]["environment"]
+    assert generated["providers"]["harness"]["settings"]["headerTimeout"] == (45 + 5 + 600 + 30) * 1000
     assert mcp_env["HARNESS_MODEL_KEY"] == "{env:HARNESS_MODEL_KEY}"
     assert "HARNESS_RESEARCH_KEY" not in mcp_env
     assert "HARNESS_LIVE_RESEARCH_ENABLED" not in merged_config({}, worker)["mcp"]["servers"]["harness_knowledge"]["environment"]
@@ -378,4 +380,118 @@ def test_cancellation_releases_live_capacity_and_never_searches():
             assert not discovery.capacity.locked()
             assert state.counts["planned"] == 1
             assert len(state.seen_turns) == 1
+    asyncio.run(run())
+
+
+def test_live_gateway_check_waits_through_research_and_inference(monkeypatch, tmp_path):
+    from modern_harness.gateway_session import gateway_check
+    from modern_harness.worker_config import WorkerConfig
+    from modern_harness.workspaces import Selection, Checkout
+    monkeypatch.setenv("HARNESS_API_KEY", KEY)
+    monkeypatch.setenv("HARNESS_GATEWAY_ADMIN_KEY", ADMIN)
+    config = WorkerConfig.model_validate({
+        "agent": {},
+        "server": {"host": "storage.example.internal", "intelligence": True},
+        "intelligence": {"lifecycle": {"enabled": True, "research": {"live": {
+            "allow_model_query_disclosure": True, "timeout_seconds": 600,
+            "deep": {"model_aliases": ["coding"]}}}}}})
+    repo = tmp_path / "r"
+    repo.mkdir()
+    selection = Selection("r", (Checkout("r", repo, "write"),))
+    issued = "mh-session-" + "x" * 43
+    ref = {"kind": "live_public_reference", "source": URL}
+
+    def handle(request):
+        if request.url.path == SESSION_PATH:
+            if request.method == "POST":
+                assert json.loads(request.content)["live_research"] is True
+                return httpx.Response(200, json={"api_key": issued})
+            return httpx.Response(204)
+        if request.url.path == SESSION_PATH + "/context":
+            return httpx.Response(200, json={"outcome": "enriched", "items": 1, "references": [ref]})
+        if request.url.path == SESSION_PATH + "/audit":
+            return httpx.Response(200, json={"live_research": {"searches": 1}})
+        assert request.url.path == "/v1/chat/completions"
+        assert request.extensions["timeout"]["read"] == 1235
+        return httpx.Response(200, headers={"X-Harness-Context": "enriched", "X-Harness-Context-Items": "1"},
+            json={"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]})
+
+    result = gateway_check(config, selection, tmp_path / "cache", "Public task", idle_confirmed=True,
+                           live_research=True, transport=httpx.MockTransport(handle))
+    assert result["verified"] and result["live_research"]["searches"] == 1
+
+
+def test_live_request_hard_header_deadline_preserves_ordinary_requests_and_streams(monkeypatch):
+    import asyncio
+    from modern_harness import intelligence_gateway
+    from modern_harness.outcomes import GatewayAudit
+
+    class SlowBody(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await asyncio.sleep(.035)
+            yield b'{"choices": [{"finish_reason": "stop"}]}'
+
+    class SlowHeaders(Providers):
+        def __init__(self):
+            super().__init__()
+            self.plan = {"query": None}
+            self.delay_headers = True
+            self.cancelled = False
+
+        async def model(self, request):
+            body = json.loads(request.content)
+            if body["messages"][0]["content"] == PLANNER_NOTICE:
+                return await super().model(request)
+            if self.delay_headers:
+                try:
+                    await asyncio.sleep(.05)
+                except asyncio.CancelledError:
+                    self.cancelled = True
+                    raise
+            return httpx.Response(200, headers={"content-type": "application/json"}, stream=SlowBody())
+
+    p = SlowHeaders()
+    monkeypatch.setattr(intelligence_gateway, "UPSTREAM_INFERENCE_TIMEOUT_SECONDS", .015)
+    with TestClient(p.app()) as client:
+        live = token(client, public_research=True, live_research=True)
+        response = client.post("/v1/chat/completions", headers=auth(live), json=prompt("Public task"))
+        assert response.status_code == 504 and p.cancelled
+        assert response.json()["error"]["code"] == "upstream_timeout"
+        audit = GatewayAudit.model_validate(client.get(SESSION_PATH + "/audit", headers=auth(live)).json())
+        assert audit.transport_failures == 1
+        # Non-live routing keeps its existing HTTPX inactivity behavior.
+        ordinary = token(client, public_research=True)
+        assert client.post("/v1/chat/completions", headers=auth(ordinary), json=prompt()).status_code == 200
+        # The scoped hard deadline stops once headers arrive; it is not an
+        # overall streaming-body deadline.
+        p.delay_headers = False
+        assert client.post("/v1/chat/completions", headers=auth(live), json=prompt("Another public task")).status_code == 200
+
+def test_fetch_budget_skips_failed_and_duplicate_documents():
+    import asyncio
+    from modern_harness.live_research import LiveDiscovery, LiveState
+    from modern_harness.lifecycle_config import LiveResearch
+    urls = [f"https://source{i}.example.org/article" for i in range(5)]
+    def respond(request):
+        if request.url.path=="/search":
+            return httpx.Response(200,json={"results":[{"url":u} for u in urls]})
+        url=json.loads(request.content)["url"]
+        if url==urls[0]:
+            return httpx.Response(503)
+        text=("Giraffe anatomy and vertebrae" if url in urls[1:3] else
+              "Unrelated finance report" if url==urls[3] else
+              "Giraffe anatomy and limb proportions")
+        return httpx.Response(200,json=doc(url,text=text).model_dump(mode="json"))
+    async def run():
+        policy=LiveResearch(allow_model_query_disclosure=True,max_documents=2,
+                            deep={"model_aliases":["coding"]})
+        async with httpx.AsyncClient(base_url="http://broker.example.internal",transport=httpx.MockTransport(respond)) as http:
+            state,hits,fragments=LiveState(),[],[]
+            discovery=LiveDiscovery(policy,http,http)
+            await discovery.search(state,"giraffe anatomy",hits,fragments,diverse=True)
+            assert len(fragments)==2
+            assert state.counts["fetch_attempts"]==5
+            assert state.counts["fetch_failures"]==state.counts["fetch_duplicate"]==state.counts["fetch_irrelevant"]==1
+            assert state.counts["usable_documents"]==2
+            assert {f.evidence.source for f in fragments}=={urls[1],urls[4]}
     asyncio.run(run())
