@@ -1,5 +1,17 @@
 # Managed knowledge lifecycle
 
+[Docs](README.md) · [Projects](project-operations.md) · [Knowledge](knowledge.md)
+
+```mermaid
+flowchart LR
+    S["Start session"] --> I["Reconcile sources"]
+    I --> R["Retrieve on demand"]
+    R --> V["Verify work"]
+    V --> E["Record observed outcomes"]
+```
+
+For normal enrolled work use `harness project start demo`. The historical `harness work` commands below describe the legacy lifecycle.
+
 One opt-in, one normal command. This is a host-owned orchestration layer around
 the existing worker, MCP, graph, research and verification components. It is
 not another agent framework. For the client-independent automatic request
@@ -7,7 +19,7 @@ enrichment layer, see [Intelligence Gateway](intelligence-gateway.md). It does n
 
 ## Basic activation
 
-After upgrading the NAS knowledge container and the **non-editable** worker
+After upgrading the server-side Knowledge container and the **non-editable** worker
 package from this branch (preserve the existing configuration and credentials),
 add to the host-owned `~/.config/modern-harness/harness.toml`:
 
@@ -124,7 +136,7 @@ show_output = true
 ```
 
 The build directory and all dependencies must already be prepared. No commands
-are inferred from repo files. Verification runs without the NAS or broker
+are inferred from repo files. Verification runs without the server or broker
 keys/allowlist. The test gate requires real nonzero JUnit cases, zero skipped
 or failed cases, actual zero exit code and unchanged tracked/compile database
 inputs, as documented in [intelligence-next](intelligence-next.md).

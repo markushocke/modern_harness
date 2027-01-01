@@ -1,5 +1,18 @@
 # Strata serving concurrency — diagnostic and acceptance
 
+[Docs](README.md) · [Long context](long-context.md) · [Qualification](qualification.md)
+
+```mermaid
+flowchart LR
+    A["Project A"] --> G["Gateway"]
+    B["Project B"] --> G
+    G --> R["LiteLLM routing"]
+    R --> S["Strata native scheduling"]
+    S --> M["Local model / KV"]
+```
+
+Harness does not impose a new inference scheduler. Verify actual concurrent admission and completion at the backend; request-level observations do not establish physical KV isolation.
+
 **Status:** source/documentation check complete; actual installed host not
 tested by this repository review. This is operational diagnostics against an
 idle running inference server, not a special Harness project mode or a new

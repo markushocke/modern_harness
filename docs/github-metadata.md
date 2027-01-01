@@ -1,9 +1,14 @@
 # GitHub metadata
 
-Description: Local-first AI infrastructure: OpenAI gateway, MCP knowledge, local inference, persistent memory and observability.
+[Home](../README.md) · [Documentation](README.md)
 
-Short description: One local AI platform. Any agent. Your models and your knowledge.
+Suggested public repository metadata:
 
-Topics: local-ai, llm, llama-cpp, llama-swap, litellm, mcp, rag, qdrant, fastembed, prometheus, grafana, self-hosted, docker-compose, distributed-systems, ai-agents, observability
+| Field | Value |
+| --- | --- |
+| About | Local-first AI infrastructure: scoped agents, knowledge, research and evidence-driven verification. |
+| Tagline | Your models. Your projects. Your knowledge. |
+| Topics | local-ai, self-hosted, ai-agents, opencode, mcp, rag, qdrant, litellm, observability, sandbox, docker-compose, multimodal |
+| Entry point | README → setup → project operations → qualification |
 
-Hashtags: #LocalAI #LLM #MCP #RAG #SelfHosted #AIAgents #Observability
+Keep metadata independent of any particular installation, model weights, owner or private network.

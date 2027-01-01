@@ -1,5 +1,21 @@
 # Consolidated intelligence and knowledge lifecycle (E)
 
+[Docs](README.md) · [Knowledge](knowledge.md) · [Project operations](project-operations.md)
+
+**Technical reference — consolidation of the shared knowledge lifecycle.** Use the current project CLI for new work.
+
+```mermaid
+flowchart LR
+    A["Approved sources"] --> B["Reconcile & index"]
+    B --> C["Scoped retrieval"]
+    C --> D["Agent task"]
+    D --> E["Observed outcome"]
+    E --> F["Review candidates"]
+    F --> B
+```
+
+The following contracts describe how indexing, retrieval and review share one lifecycle, not separate stores.
+
 This work consolidates K1–K7 and A1–A7, not a second agent framework. Keep
 the OpenAI-compatible Intelligence Gateway, one Knowledge service and the
 existing sandboxed MCP adapters. No new required service, port or database.

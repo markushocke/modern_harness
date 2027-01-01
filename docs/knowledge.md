@@ -1,5 +1,19 @@
 # Knowledge and retrieval
 
+[Docs](README.md) · [Explorer](knowledge-explorer.md) · [Projects](project-operations.md)
+
+```mermaid
+flowchart LR
+    S["Approved sources"] --> F["Bounded fragments"]
+    F --> D["Dense embeddings"]
+    F --> B["Sparse lexical index"]
+    D --> Q["Qdrant hybrid search"]
+    B --> Q
+    Q --> R["Ranked references"]
+```
+
+For a registered project, inspect its scoped knowledge using `harness project explorer demo`. The global index/search commands below are legacy owner diagnostics, not project-isolated retrieval.
+
 The v2 index combines dense embeddings and BM25 sparse vectors in Qdrant, with reciprocal rank fusion. The server calls the worker's private hybrid embedding API. The default multilingual E5 model is listed by Python FastEmbed; other supported models may be configured with matching dimensions.
 
 ```bash

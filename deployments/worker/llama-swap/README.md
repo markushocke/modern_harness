@@ -1,4 +1,15 @@
-# Exclusive inference switching
+# Exclusive inference switching (optional)
+
+[Setup](../../../docs/setup.md) · [Deployment](../../../docs/deployment.md) · [Concurrency](../../../docs/strata-concurrency.md)
+
+**Alternative, owner-managed backend.** The standard topology uses direct Strata; use this guide only when exclusive switching is required.
+
+```mermaid
+flowchart LR
+    R["Private API routing"] --> S["llama-swap"]
+    S -->|"One backend at a time"| A["llama.cpp"]
+    S -->|"One backend at a time"| B["Strata"]
+```
 
 [llama-swap](https://github.com/mostlygeek/llama-swap) owns the foreground processes. It selects a backend from the request model ID, stops the previous backend and starts the requested one. No custom lifecycle daemon. Do not configure concurrent groups or run unmanaged copies of the backends on the same accelerator.
 

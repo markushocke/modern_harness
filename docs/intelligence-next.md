@@ -1,10 +1,22 @@
 # Code intelligence — second integration increment
 
+[Docs](README.md) · [Managed tools](managed-intelligence-tools.md) · [Project operations](project-operations.md)
+
+**Integration reference.** Prefer declared tool versions and owner-side deployment over manual installation. These diagnostic paths explain the earlier integration increment.
+
+```mermaid
+flowchart LR
+    C["Compilation database"] --> G["SCIP / language server"]
+    G --> K["Knowledge navigation"]
+    P["Public evidence"] --> K
+    K --> R["Review & retrieval"]
+```
+
 **Automation:** [Managed knowledge lifecycle](knowledge-lifecycle.md) connects these manual capabilities to the opt-in worker session; the commands below remain useful for diagnostics.
 
 All new capabilities remain opt-in. The worker's nono policy is unchanged:
 no public Internet grants, no agent-side dependency installation, and no
-privileged host IPC. The default agent can continue to use existing NAS
+privileged host IPC. The default agent can continue to use existing server
 knowledge endpoints until the server is updated. This is an integration
 increment, not the K1–K7 release acceptance.
 
@@ -119,7 +131,7 @@ require deployment/egress acceptance. No automatic public search from agents.
 
 ## K5: evidence-bound local learning
 
-Rebuild the NAS knowledge service from this branch. Configure an independent
+Rebuild the server-side Knowledge service from this branch. Configure an independent
 HARNESS_REVIEW_KEY (at least 16 characters, different from HARNESS_API_KEY)
 on the knowledge host using `harness key set review`; use `harness deploy apply --install` to update its deployment. Do not copy the review key
 into the worker agent environment. Explorer asks for the review key on

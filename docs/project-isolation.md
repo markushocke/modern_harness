@@ -1,5 +1,19 @@
 # Project-scoped Harness — target design
 
+[Docs](README.md) · [Current operations](project-operations.md) · [Project reference](project-reference.md)
+
+```mermaid
+flowchart LR
+    A["Project A · generation 1"] --> KA["Knowledge A1"]
+    A --> MA["Memory / events A1"]
+    B["Project B · generation 1"] --> KB["Knowledge B1"]
+    B --> MB["Memory / events B1"]
+    A -->|Explicit reset| C["Project A · generation 2"]
+    C --> KC["Fresh scope A2"]
+```
+
+Project identity is separate from checkout identity. A reset is an explicit generation change; native inference cache isolation and host-specific acceptance still require separate evidence.
+
 **Status: target design with first implementation.** See [project operations](project-operations.md) for the implemented commands, explicit constraints and outstanding host acceptance. Legacy operator APIs remain isolated from the new generation namespaces.
 A normal project is the unit of work, not a special benchmark mode. The same
 tools must work for a small standalone HTML task and a multi-repository
@@ -246,7 +260,7 @@ Address the actual pipeline:
 - P6 Browser/visual qualification: managed offline browser and sandbox smoke,
   full-duration deterministic captures, console/WebGL, independent functional
   gates and local vision qualification. No nono or Chromium sandbox weakening.
-- P7 Integrated migration/acceptance: verify backup and reset, actual NAS/
+- P7 Integrated migration/acceptance: verify backup and reset, actual server/
   worker deployment, fresh-project end-to-end including two simultaneous
   OpenCode instances with Android/attach, isolated events and exports,
   actual Strata scheduling (see [concurrency check](strata-concurrency.md)),

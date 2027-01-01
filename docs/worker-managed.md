@@ -1,6 +1,19 @@
 # Managed Worker and sandboxed OpenCode
 
-The NAS runs Compose. The Linux compute/agent worker owns direct Strata, FastEmbed
+[Docs](README.md) · [Setup](setup.md) · [Project operations](project-operations.md)
+
+**Current project entry point**, after owner-side deployment:
+
+```bash
+mkdir -p ~/work/demo
+harness project create demo --root ~/work/demo
+harness project qualify demo
+harness project start demo --lan
+```
+
+Choose the terminal start without `--lan` for local work. Pair and attach using the project CLI. The legacy workspace commands below remain documented for existing clients.
+
+The persistent services host runs Compose. The Linux compute/agent worker owns direct Strata, FastEmbed
 and optionally node/GPU exporters through transient **systemd user services**.
 OpenCode and the local knowledge MCP run as descendants inside nono. No host service
 is started from inside the sandbox. Model weights and the saved Strata profile remain
@@ -212,7 +225,7 @@ pack contributes its own runtime permissions. Generated configuration lives in a
 ephemeral read-only directory outside the checkout; no worker-state parent directory
 is granted. The API key is inherited, not in generated JSON or argv.
 The proxy domain allowlist is derived from the configured server URLs; it is **not**
-an authorization boundary by service/port. Verify effective grants and restrict NAS
+an authorization boundary by service/port. Verify effective grants and restrict server
 services/firewall/TLS. The shared bearer key permits all knowledge clients to read/write
 the single-tenant stack. Project scope and the note-approval instruction are not
 per-user authorization. Never index secret-bearing files.

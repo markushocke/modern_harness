@@ -1,5 +1,16 @@
 # Optional project session memory (H)
 
+[Docs](README.md) · [Managed tools](managed-intelligence-tools.md) · [Project operations](project-operations.md)
+
+```mermaid
+flowchart LR
+    S["Project session history"] --> F["Local Funes recall"]
+    F --> A["Current project context"]
+    K["Scoped Knowledge index"] --> A
+```
+
+Memory and source retrieval are different. Optional recall can provide prior context; it cannot establish that a previous finding remains true. A fresh generation does not reuse the previous project's session-memory namespace.
+
 Funes is an additional retrieval backend, not a model or another deployment
 service. It does not replace the scoped server-side Knowledge index, compiler
 navigation or reviewed lessons. No Funes publishing, registry, polling of

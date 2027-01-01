@@ -1,5 +1,16 @@
 # Long-context operation (up to 1,048,576 configured tokens)
 
+[Docs](README.md) · [Qualification](qualification.md) · [Concurrency](strata-concurrency.md)
+
+```mermaid
+flowchart LR
+    A["Agent context / output"] --> B["Gateway token & byte budgets"]
+    B --> C["Declared inference ceiling"]
+    C --> D["Actual model / KV capacity"]
+```
+
+Start with the model's real supported context. Increase the agent request budget, declared ceiling and native configuration together only after measured capacity. A one-million-token configured ceiling is not a guarantee of available memory, recall or native KV isolation.
+
 This is ordinary Harness project operation, not a benchmark mode or a new
 inference scheduler. The existing Strata profile and native queue remain
 under their owner's control. No model, profile, KV cache or context setting

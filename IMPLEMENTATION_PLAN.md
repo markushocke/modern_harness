@@ -1,5 +1,19 @@
 # Implementation plan
 
+[Home](README.md) · [Documentation](docs/README.md) · [Practical qualification](docs/qualification.md)
+
+## Reading the status
+
+| Area | Implemented mechanisms | Remaining practical evidence |
+| --- | --- | --- |
+| Deployment | Owner-local topology reconciliation | Actual service and network qualification |
+| Projects | Generation scope, capabilities, logs and reset | Real sandbox, broker and LAN operation |
+| Intelligence | Knowledge, optional research and goal criteria | Measured task quality |
+| Review | Command and browser recipes, local multimodal route | Native rendering and image grounding on the target installation |
+| Inference | Routing and capacity diagnostics | Native maximum context, queue behaviour and KV isolation |
+
+The original milestones below retain development history; checked implementation items are not a claim that every target-host acceptance gate has passed.
+
 ## L1 — Infrastructure
 - [x] Server Compose, standalone/distributed setup, persistent state, CLI and CI.
 - [x] Hardware-neutral step-by-step installation and troubleshooting.

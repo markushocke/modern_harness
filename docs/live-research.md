@@ -1,5 +1,20 @@
 # F — Live, task-driven public research
 
+[Docs](README.md) · [Projects](project-operations.md) · [Observability](observability.md)
+
+```mermaid
+flowchart LR
+    G["Gateway · task gap"] --> Q["Approved public query"]
+    Q --> B["Isolated research broker"]
+    B --> S["SearXNG"]
+    B --> F["Bounded public fetch"]
+    S --> F
+    F --> E["Source evidence"]
+    E --> G
+```
+
+Public research is optional and may disclose model-generated search terms. Enable it at deployment and project scope only when that disclosure is permitted. Search, fetch, synthesis and evidence quality are distinct: a completed search is not a verified answer.
+
 The existing Intelligence Gateway is the composition root. Keep the same
 OpenAI-compatible /v1 endpoint, trusted local inference alias, Knowledge and
 separate Research Broker. No new service, port, database or agent framework.

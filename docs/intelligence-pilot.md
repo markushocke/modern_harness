@@ -1,11 +1,15 @@
 # Code intelligence pilot
 
+[Docs](README.md) · [Managed tools](managed-intelligence-tools.md) · [Qualification](qualification.md)
+
+**Historical pilot.** Do not use this as a fresh deployment recipe. The current [setup](setup.md) and [project CLI](cli.md) supersede legacy unscoped onboarding; this page records the original mechanisms and acceptance tests.
+
 **Update:** see [second integration increment](intelligence-next.md) for the automated installer, SCIP import, refresh, research, model extraction and independent reviewer key. It supersedes the earlier pilot commands and remaining-work descriptions below where they differ.
 
 
 This is an opt-in implementation increment for K1, K3, K5 and K7. It is not a
 claim that Serena/clangd, a graph, or an external research service has passed
-the actual worker/NAS acceptance. The existing worker/NAS topology is unchanged.
+the actual worker/server acceptance. The existing worker/server topology is unchanged.
 
 ## Configure and run
 
@@ -124,7 +128,7 @@ compiler/graph retrieval evaluation remain necessary.
 
 ## Candidate lessons (K5 first increment)
 
-Update/rebuild the existing NAS knowledge service from this branch to use the
+Update/rebuild the existing server knowledge service from this branch to use the
 new Lessons API and Explorer tab; the worker startup-index and navigation
 pilot uses existing endpoints and does not require the Lessons API.
 

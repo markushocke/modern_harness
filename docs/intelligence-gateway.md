@@ -1,5 +1,16 @@
 # Intelligence Gateway — one OpenAI-compatible API
 
+[Docs](README.md) · [Architecture](../ARCHITECTURE.md) · [Deployment](deployment.md)
+
+| Request | Behaviour |
+| --- | --- |
+| Ordinary API client | OpenAI-compatible pass-through |
+| Registered project session | Approved context retrieval and optional research |
+| Model execution | Routed to the configured private backend |
+| Inspection | Gateway audit and project event chain |
+
+Start enrolled projects with `harness project start demo`. The older worker commands below remain useful for compatibility and diagnostics.
+
 ## Target architecture
 
 The gateway is a client-independent middleware, not a second coding agent.
@@ -205,7 +216,7 @@ upstream headers and while streaming. Local regression after a non-editable
 package reinstall: `python -m pytest -q -rs` — 99 passed, 3 skipped (executor
 denies Unix socket creation). Python compile, YAML/JSON/XML parsing and
 whitespace checks passed. Docker Compose was not installed in the executor.
-The actual NAS/Strata/nono installation and coding quality gates must still
+The actual server/Strata/nono installation and coding quality gates must still
 be run.
 
 ## Rollback
