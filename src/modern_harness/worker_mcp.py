@@ -221,7 +221,7 @@ def live_web_question(gateway, token, question, *, transport=None, timeout_secon
     return json.loads(raw)
 
 
-def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True, packages=None, goal_workflow=False, goal_checks=None) -> FastMCP:
+def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True, packages=None, goal_workflow=False, goal_checks=None, semantic_review=None) -> FastMCP:
     from .tool_telemetry import observed_mcp
     mcp = observed_mcp("mcp_knowledge","modern-harness-knowledge", instructions=(
         "Use list_repositories to locate explicitly approved checkout aliases and read/write access. "
@@ -251,7 +251,7 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
            "is not a verified criterion or approval; exercise actual tools and tests, then report their limits. "
            if goal_workflow else "")
         + (" Enrolled checks run automatically before reporting applicable milestones and the final milestone; use "
-           "goal_checks_status to inspect measurements. Correct failed checks rather than retrying unchanged artifacts." if goal_checks is not None else "")))
+           "goal_checks_status to inspect measurements and map semantic evidence IDs to project-relative paths. Correct failed checks rather than retrying unchanged artifacts." if goal_checks is not None else "")))
 
     @mcp.tool()
     def index_repository(force: bool = False, repository: str | None = None) -> dict:
@@ -425,8 +425,15 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
                     run=CheckRun.model_validate(reservation["check_runs"][-1])
                     if run.checks!=selected:
                         raise ValueError("Unexpected enrolled check selection")
-                    results=run_reserved(goal_checks,run.checks,worker.selected().cwd)
-                    completed=change(Change(revision=reservation["revision"],action="check_finish",
+                    results=run_reserved(goal_checks,run.checks,worker.selected().cwd,semantic=semantic_review,run_id=run.id)
+                    current=reservation
+                    # The trusted semantic reviewer performs its own scoped
+                    # reservation/finish mutations; reload the exact run.
+                    if any(d.kind=="semantic" for d in run.checks):
+                        current=worker.read("GET","/internal/projects/goal")["goal"]
+                        if not current or not current["check_runs"] or current["check_runs"][-1]["id"]!=str(run.id):
+                            raise ValueError("Semantic review was superseded")
+                    completed=change(Change(revision=current["revision"],action="check_finish",
                         check_finish=CheckFinish(run_id=run.id,results=results)))["goal"]
                     revision=completed["revision"]
                     failed=[r for r in results if r.outcome!="passed"]
@@ -436,6 +443,22 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
                         outcome="needs_revision" if any(r.outcome=="failed" for r in failed) else "blocked"
                         observation="; ".join(f"{r.id}: {r.reason}" for r in failed)[:240]
                         next_action="Inspect the check observations; correct the artifact or resolve the validation blocker, then rerun."
+                        if any(r.reason in ("semantic_revision","semantic_unobservable") for r in failed):
+                            from .semantic_contracts import SemanticRecord
+                            record=SemanticRecord.model_validate(completed["check_runs"][-1]["semantic"])
+                            findings=[f for f in record.finish.assessment.findings if f.verdict!="supported"]
+                            if findings:
+                                # Keep the actual criterion and correction in
+                                # prioritized attempt context across compaction.
+                                problem=next((f for f in findings if f.verdict=="revise"),findings[0])
+                                observation=(observation+f"; {problem.criterion}: {problem.observation}")[:240]
+                                next_action=(f"{problem.criterion}: {problem.correction}; inspect all findings via goal_checks_status.")[:240]
+                        elif any(r.reason=="semantic_incomplete" for r in failed):
+                            record=completed["check_runs"][-1].get("semantic") or {}
+                            reason=(record.get("finish") or {}).get("reason")
+                            if reason:
+                                observation=(observation+"; "+reason)[:240]
+                                next_action="Inspect the semantic review failure; resolve evidence collection, local model availability, output or context limits before retrying."
                     attempt=Attempt(milestone=milestone,outcome=outcome,observation=observation,next_action=next_action,check_run=run.id)
             return change(Change(revision=revision,action="progress",attempt=attempt))
 
@@ -445,8 +468,17 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
                 """Inspect the owner-enrolled measurement recipes and most recent advisory check results.
                 No check can approve visual semantics, functional correctness beyond the measured scope, or owner acceptance."""
                 state=worker.read("GET","/internal/projects/goal").get("goal") or {}
+                # This mapping is exposed locally only, not sent to Knowledge
+                # as part of the descriptor or included in event telemetry.
+                mapping={}
+                for item in goal_checks.checks:
+                    if item.recipe.kind=="semantic":
+                        mapping.update({f"T{i}":name for i,name in enumerate(item.recipe.text_inputs,1)})
+                        mapping.update({f"A{i}":{"entry":item.recipe.entry,"time_ms":t} for i,t in enumerate(item.recipe.times_ms,1)})
                 return {"checks":[d.model_dump(mode="json") for d in goal_checks.descriptors],
-                        "recent_runs":state.get("check_runs",[])[-2:],"remaining_check_runs":state.get("remaining_check_runs",0)}
+                        "semantic_evidence_mapping":mapping,
+                        "recent_runs":state.get("check_runs",[])[-2:],"remaining_check_runs":state.get("remaining_check_runs",0),
+                        "remaining_semantic_calls":state.get("remaining_semantic_calls",0)}
 
     if packages is not None:
         @mcp.tool()
@@ -514,14 +546,18 @@ def run() -> None:
         package_socket = os.environ["HARNESS_PACKAGE_SOCKET"]
         packages = lambda source, name, version, filename: download(package_socket, cache_dir(), source, name, version, filename)
     goal_checks=None
+    semantic_review=None
     if os.getenv("HARNESS_GOAL_CHECKS_SPEC") and os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW")=="1" and worker.key.startswith("mh-project-"):
         from .iteration_checks import ResolvedPolicy,MAX_CONFIG
         path=Path(os.environ["HARNESS_GOAL_CHECKS_SPEC"])
         if path.stat().st_size>MAX_CONFIG:
             raise ValueError("Iteration check configuration exceeds size limit")
         goal_checks=ResolvedPolicy.model_validate_json(path.read_bytes())
+        if any(c.kind=="semantic" for c in goal_checks.descriptors):
+            from .semantic_review import client
+            semantic_review=client(os.environ["HARNESS_GATEWAY_URL"],os.environ["HARNESS_MODEL_KEY"])
     build_mcp(worker, task_context=os.getenv("HARNESS_TASK_CONTEXT") == "1",
               learning=os.getenv("HARNESS_LEARNING") == "1",
               public_research=os.getenv("HARNESS_PUBLIC_RESEARCH") == "1", checkpoint=checkpoint, topic_queue=topic_queue, topic_ids=topic_ids, live_web=live_web, visual_review=visual_review, notes=os.getenv("HARNESS_PROJECT_NOTES","1")=="1", packages=packages,
               goal_workflow=os.getenv("HARNESS_PROJECT_GOAL_WORKFLOW")=="1" and worker.key.startswith("mh-project-"),
-              goal_checks=goal_checks).run(transport="stdio")
+              goal_checks=goal_checks,semantic_review=semantic_review).run(transport="stdio")

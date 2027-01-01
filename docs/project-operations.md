@@ -612,6 +612,103 @@ synchronous MCP check invocations, the actual OpenCode/nono browser path,
 and model-driven improvement still require target-host acceptance. Deploy
 matching worker, Knowledge and Intelligence Gateway revisions before use.
 
+### Criterion-level semantic artifact review (optional)
+
+Add **one** `semantic` recipe to the same owner-local check policy if the
+artifact's meaning, design or visible quality needs assessment. It is an
+ordinary project capability, independent of public research and the previous
+research-backed visual review workflow. It uses the existing local inference
+route, not a cloud evaluator or a second agent runtime. Enable `goal_workflow`
+and enroll the recipe while stopped. For text/source/document inspection:
+
+```toml
+[[recipes]]
+id = "meaning"
+kind = "semantic"
+methods = ["inspection"]
+inputs = ["report.md"]
+text_inputs = ["report.md"]
+timeout_seconds = 120
+```
+
+The selected project model reviews complete UTF-8 files, at most four and
+24,000 bytes combined. `text_inputs` must be a subset of `inputs` (which also
+binds the snapshot to additional enrolled dependencies). Oversized, missing or
+unreadable inputs block the check; there is no silent truncation or arbitrary
+agent-selected file access. Enroll only artifacts appropriate for transmission
+to the trusted local inference host; obvious credential patterns are refused,
+but this is not comprehensive DLP.
+
+For an HTML scene, instead enroll a semantic screenshot recipe, for example:
+
+```toml
+[[recipes]]
+id = "appearance"
+kind = "semantic"
+methods = ["visual"]
+phase = "milestone"
+inputs = ["index.html"]
+entry = "index.html"
+times_ms = [4000, 10000, 16000]
+vision_alias = "vision"
+timeout_seconds = 150
+```
+
+This requires `browser_check = true`, owner-approved `chromium`, and an
+explicit local multimodal model alias configured in the Gateway's existing
+allowed model list (`HARNESS_INTELLIGENCE_MODELS`) and inference routing.
+`vision` is an example alias, not an installed model or proof of vision support.
+Text-only projects require no Chromium or vision model; a text-only recipe
+cannot declare the visual method. Optional `text_inputs` on a visual recipe
+supply additional enrolled textual evidence. Both variants use the ordinary
+project checks CLI above; keep the combined configured time of all recipes
+at most 240 seconds. `phase = "final"` is available for final-only review.
+
+The managed MCP gathers actual enrolled artifacts; captures use the same
+native-sandbox deterministic HTML renderer, local-file policy and fresh
+manifest checks as numerical tests. The trusted Gateway receives the original
+objective, qualified vision, exact required criterion IDs, bounded public
+research excerpts, and current artifact evidence (ordinal text/view IDs, no
+absolute file paths). It calls the configured local model separately from the
+implementation turn and validates a structured finding for every selected
+criterion. `supported`, `revise`, and `unobservable` are advisory verdicts;
+findings include evidence references, observations and targeted corrections.
+An optimistic decision requires a second skeptical inference call on the same
+evidence without access to the first verdict; a negative first decision is not overwritten by an optimistic critic.
+Unknown IDs, truncated results, missing required criteria, unsupported image
+references and inference failure cannot pass the review. The final milestone
+reviews all required criteria matched by the enrolled semantic methods, not
+just that milestone's criteria. Objective tests and independent acceptance
+remain necessary, particularly for runtime behavior, anatomy, physics and
+performance. Static screenshots or code alone cannot establish those properties.
+
+Review reservations are bound to project generation, writer, current check run,
+exact snapshot and evidence digests. The Gateway authenticates its review
+mutations to Knowledge with a domain-separated MAC using the existing shared
+service key; a scoped agent token alone cannot submit a positive reviewer
+receipt. This is not a trusted capture attestation: an agent with project write
+access can manipulate artifacts or submitted evidence. It does not create an
+owner approval. Up to 24 model calls are reserved per objective (two charged per
+review, even when the first finds a defect); each model call is capped at 8192
+output tokens and the configured scope/budget. The recipe's time limits and
+existing check/attempt budgets also apply. Repeating the same negative review
+without changed evidence or snapshot is refused. Later file mutations invalidate
+passing observations. Detailed findings remain in the two most recent runs and
+bounded revision history, while event traces contain only stage/outcome/count/
+duration metadata; original screenshots and file bytes are transient and not
+indexed or sent to public research. Bounded findings are private project data
+and could contain task-specific details echoed by the model.
+
+`goal_progress` runs the applicable review, records a criterion-linked correction
+or identifies the missing observation and blocks progress until corrected.
+`goal_checks_status` maps ordinal evidence IDs to project-relative paths or frame
+times and displays the recent decisions. `harness project goal NAME`,
+`harness project goal NAME --history`, and `harness project telemetry NAME`
+retain the review outcomes and correlated stages. No arbitrary model command is
+executed. Deploy matching Knowledge, Intelligence Gateway and worker revisions;
+actual OpenCode MCP timeouts, browser/nono compatibility, vision-model support,
+semantic accuracy and measured improvement on the target remain open.
+
 ## Repository privacy
 
 Keep real owner-specific hostnames, LAN addresses, account names, workstation

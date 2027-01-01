@@ -16,6 +16,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .check_contracts import CheckDescriptor, CheckId, CheckResult, Method, MAX_CHECKS
+from .semantic_contracts import SemanticSpec, Alias, MAX_TEXT_BYTES
 from .visual_capture import input_digest, relative_path, read_regular
 from .verification import execute, succeeded, junit_counts
 from .project_tools import TOOL_NAMES, resolve_tools
@@ -85,7 +86,34 @@ class BrowserRecipe(Recipe):
         return self
 
 
-CheckRecipe = Annotated[CommandRecipe | BrowserRecipe,Field(discriminator="kind")]
+class SemanticRecipe(Recipe):
+    kind: Literal["semantic"]
+    text_inputs: tuple[str,...] = Field(default=(),max_length=4)
+    entry: str | None = None
+    times_ms: tuple[int,...] = Field(default=(),max_length=3)
+    vision_alias: Alias | None = None
+    width: int = Field(default=1024,ge=320,le=1600)
+    height: int = Field(default=768,ge=240,le=1200)
+
+    @property
+    def semantic_spec(self):
+        return SemanticSpec(text_count=len(self.text_inputs),times_ms=self.times_ms,
+                            vision_alias=self.vision_alias,timeout_seconds=self.timeout_seconds)
+
+    @model_validator(mode="after")
+    def evidence(self):
+        if (len(set(self.text_inputs))!=len(self.text_inputs) or not set(self.text_inputs)<=set(self.inputs)
+                or set(self.methods)-{"visual","inspection","functional"}):
+            raise ValueError("Semantic review requires enrolled text inputs and reviewable methods")
+        spec=self.semantic_spec
+        if bool(self.entry)!=bool(spec.times_ms) or ("visual" in self.methods and not self.entry):
+            raise ValueError("Visual review requires a capture and explicit vision alias")
+        if self.entry is not None and (self.entry not in self.inputs or Path(self.entry).suffix.lower() not in (".html",".htm")):
+            raise ValueError("Semantic capture entry must be an enrolled HTML input")
+        return self
+
+
+CheckRecipe = Annotated[CommandRecipe | BrowserRecipe | SemanticRecipe,Field(discriminator="kind")]
 
 
 class CheckPolicy(Strict):
@@ -93,6 +121,8 @@ class CheckPolicy(Strict):
 
     @model_validator(mode="after")
     def bounded(self):
+        if sum(r.kind=="semantic" for r in self.recipes)>1:
+            raise ValueError("Enroll at most one semantic recipe per project")
         if len({r.id for r in self.recipes}) != len(self.recipes):
             raise ValueError("Duplicate check identity")
         if sum(r.timeout_seconds for r in self.recipes)>MAX_RUN_SECONDS:
@@ -104,12 +134,14 @@ class CheckPolicy(Strict):
 
 class ResolvedCheck(Strict):
     recipe: CheckRecipe
-    executable: str
+    executable: str | None
     descriptor: CheckDescriptor
 
     @model_validator(mode="after")
     def bind(self):
-        if not Path(self.executable).is_absolute() or describe(self.recipe,self.executable)!=self.descriptor:
+        needs_tool=self.recipe.kind!="semantic" or self.recipe.entry is not None
+        if (needs_tool and (not self.executable or not Path(self.executable).is_absolute()) or
+                not needs_tool and self.executable is not None or describe(self.recipe,self.executable)!=self.descriptor):
             raise ValueError("Check recipe identity mismatch")
         return self
 
@@ -133,7 +165,8 @@ def describe(recipe, executable):
     # Only the digest of the local recipe and tool path enters the gateway.
     raw=json.dumps({"recipe":recipe.model_dump(mode="json"),"executable":executable},
                    sort_keys=True,separators=(",",":")).encode()
-    return CheckDescriptor(id=recipe.id,kind=recipe.kind,methods=recipe.methods,phase=recipe.phase,digest=sha256(raw).hexdigest())
+    return CheckDescriptor(id=recipe.id,kind=recipe.kind,methods=recipe.methods,phase=recipe.phase,digest=sha256(raw).hexdigest(),
+                           semantic=recipe.semantic_spec if recipe.kind=="semantic" else None)
 
 
 def resolve(policy, tools, *, goal_workflow, browser_check):
@@ -141,8 +174,11 @@ def resolve(policy, tools, *, goal_workflow, browser_check):
         raise ValueError("Enable goal_workflow before enrolling iteration checks")
     found=[]
     for recipe in policy.recipes:
-        alias = "chromium" if recipe.kind=="browser" else recipe.tool
-        if recipe.kind=="browser" and not browser_check:
+        if recipe.kind=="semantic" and not recipe.entry:
+            found.append(ResolvedCheck(recipe=recipe,executable=None,descriptor=describe(recipe,None)))
+            continue
+        alias = "chromium" if recipe.kind in ("browser","semantic") else recipe.tool
+        if recipe.kind in ("browser","semantic") and not browser_check:
             raise ValueError("Browser iteration checks require browser_check")
         if alias not in tools:
             raise ValueError("Iteration check tool is not approved for this project: "+alias)
@@ -207,10 +243,10 @@ def image_metrics(root, times, width, height):
             "execution_digest":sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode()).hexdigest()}
 
 
-def run_check(item,root):
+def run_check(item,root,*,semantic=None,run_id=None):
     from .tool_telemetry import observe
     with observe("verification","check") as span:
-        value=_run_check(item,root)
+        value=_run_semantic(item,root,semantic,run_id) if item.recipe.kind=="semantic" else _run_check(item,root)
         span["outcome"]="completed" if value.outcome=="passed" else "failed" if value.outcome=="failed" else "incomplete"
         return value
 
@@ -287,13 +323,13 @@ def _run_check(item, root):
         return result("incomplete","execution_unavailable")
 
 
-def run_reserved(policy, descriptors, root):
+def run_reserved(policy, descriptors, root, *, semantic=None, run_id=None):
     by_id={v.descriptor.id:v for v in policy.checks}
     if any(d.id not in by_id or by_id[d.id].descriptor!=d for d in descriptors):
         raise ValueError("Reserved check is not in the owner-enrolled policy")
     results=[]
     for d in descriptors:
-        results.append(run_check(by_id[d.id],root))
+        results.append(run_check(by_id[d.id],root,semantic=semantic,run_id=run_id))
     # A later recipe may modify files checked by an earlier one. Recheck
     # every observed snapshot after the entire suite before advancing.
     for index,value in enumerate(results):
@@ -307,3 +343,77 @@ def run_reserved(policy, descriptors, root):
             results[index]=CheckResult(id=value.id,digest=value.digest,kind=value.kind,
                 outcome="incomplete",reason="input_changed",duration_ms=value.duration_ms)
     return tuple(results)
+
+
+def _run_semantic(item,root,review,run_id):
+    """Gather only fixed owner-enrolled evidence, then call the scoped reviewer."""
+    import base64
+    import httpx
+    from .semantic_review import ReviewRequest,TextEvidence
+    from .artifact_review import CaptureView
+    from .research import decode_media
+    recipe=item.recipe
+    start=time.monotonic()
+    def result(outcome,reason,**meta):
+        return CheckResult(id=recipe.id,digest=item.descriptor.digest,kind="semantic",outcome=outcome,reason=reason,
+                           duration_ms=min(3_600_000,int((time.monotonic()-start)*1000)),**meta)
+    if review is None or run_id is None:
+        return result("incomplete","semantic_unavailable")
+    def remaining():
+        return recipe.timeout_seconds-(time.monotonic()-start)
+    try:
+        before=input_digest(root,recipe)
+        texts=[]; budget=MAX_TEXT_BYTES
+        for name in recipe.text_inputs:
+            raw=read_regular(root,name,budget)
+            budget-=len(raw)
+            texts.append(TextEvidence(digest=sha256(raw).hexdigest(),text=raw.decode("utf-8")))
+    except (ValueError,OSError):
+        return result("incomplete","input_unavailable")
+    try:
+        views=[]
+        if recipe.entry:
+            with tempfile.TemporaryDirectory(prefix=".harness-check-",dir=root) as work:
+                folder=Path(work)
+                if remaining()<1:
+                    return result("incomplete","timeout")
+                argv=[sys.executable,"-I","-m","modern_harness.html_capture",recipe.entry,str(folder),
+                      "--browser-executable",item.executable,"--deterministic","--width",str(recipe.width),
+                      "--height",str(recipe.height),"--times-ms",*map(str,recipe.times_ms)]
+                execution=execute(argv,root,max(1,int(remaining())),max_output=2*1024*1024,env=safe_env(folder),telemetry_component="browser")
+                if not succeeded(execution):
+                    reason="timeout" if execution["termination"]=="timeout" else "capture_failed"
+                    try:
+                        details=json.loads(read_regular(folder,"capture-failure.json",512))
+                        if reason!="timeout" and details.get("reason") in ("browser_missing","browser_launch_failed","browser_navigation_failed","browser_page_failed","browser_snapshot_failed"):
+                            reason=details["reason"]
+                    except (ValueError,OSError,AttributeError,TypeError):
+                        pass
+                    return result("incomplete",reason)
+                # Verify timeline manifest and image identities/dimensions. No
+                # arbitrary agent-supplied path, no silent reuse of old views.
+                image_metrics(folder,recipe.times_ms,recipe.width,recipe.height)
+                manifest=json.loads(read_regular(folder,"capture.json",64_000))
+                for i,row in enumerate(manifest["captures"],1):
+                    if remaining()<1:
+                        return result("incomplete","timeout")
+                    raw=read_regular(folder,f"view-{i}.png",8*1024*1024)
+                    if sha256(raw).hexdigest()!=row["sha256"]:
+                        raise ValueError("Semantic view changed")
+                    media=decode_media(raw,"image/png")
+                    views.append(CaptureView(**media,digest=sha256(base64.b64decode(media["data"],validate=True)).hexdigest()))
+        if before!=input_digest(root,recipe):
+            return result("incomplete","input_changed")
+        if remaining()<1:
+            return result("incomplete","timeout")
+        payload=ReviewRequest(run_id=run_id,check_id=recipe.id,snapshot=before,texts=tuple(texts),views=tuple(views))
+        record=review(payload,remaining())
+        if (record.start.run_id!=run_id or record.start.check_id!=recipe.id or not record.finish or
+                record.start.snapshot!=before or record.start.evidence_digest!=payload.evidence_digest):
+            raise ValueError("Semantic review response binding mismatch")
+        if before!=input_digest(root,recipe):
+            return result("incomplete","input_changed")
+        outcome,reason=record.outcome
+        return result(outcome,reason,snapshot=before,execution_digest=record.digest)
+    except (ValueError,OSError,TypeError,KeyError,AttributeError,RuntimeError,httpx.HTTPError):
+        return result("incomplete","semantic_unavailable")

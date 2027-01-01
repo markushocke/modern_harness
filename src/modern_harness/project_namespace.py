@@ -40,7 +40,8 @@ class ProjectGrant(ProjectGeneration):
     @model_validator(mode="after")
     def check_scope(self):
         if self.goal_checks and (not self.goal_workflow or self.read_only
-                or len({c.id for c in self.goal_checks})!=len(self.goal_checks)):
+                or len({c.id for c in self.goal_checks})!=len(self.goal_checks)
+                or sum(c.kind=="semantic" for c in self.goal_checks)>1):
             raise ValueError("Iteration checks require a scoped goal writer with distinct recipes")
         return self
 

@@ -149,5 +149,9 @@ material gaps, maintains bounded milestones across compaction and separates
 reported progress from host evidence and owner acceptance. Optional owner-enrolled
 command/JUnit and deterministic browser measurements gate applicable milestones
 and the final regression pass. Failed or incomplete checks cannot advance those
-milestones. No benchmark mode, external model or additional sandbox grant is required. Actual improvement of
+milestones. Optional criterion-linked semantic review of enrolled text or actual
+HTML captures uses a separate local reviewer and skeptical follow-up for
+optimistic decisions. It returns concrete corrections or missing evidence, not
+functional proof or owner acceptance. No benchmark mode, external model or
+additional sandbox grant is required. Actual improvement of
 generated artifacts must be measured on the target installation.

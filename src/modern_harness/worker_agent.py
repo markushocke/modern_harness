@@ -493,7 +493,12 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
                 checks_path=config_dir / "goal-checks.json"
                 checks_path.write_text(checks.model_dump_json())
                 checks_path.chmod(0o600)
-                generated["mcp"]["servers"]["harness_knowledge"]["environment"]["HARNESS_GOAL_CHECKS_SPEC"]=str(checks_path)
+                check_env=generated["mcp"]["servers"]["harness_knowledge"]["environment"]
+                check_env["HARNESS_GOAL_CHECKS_SPEC"]=str(checks_path)
+                if any(c.kind=="semantic" for c in checks.descriptors):
+                    # No dependence on public research/visual search. Only the
+                    # already scoped local model credential is forwarded.
+                    check_env.update(HARNESS_GATEWAY_URL=cfg.server.gateway,HARNESS_MODEL_KEY="{env:HARNESS_MODEL_KEY}")
         file = config_dir / "opencode.json"
         file.write_text(json.dumps(generated, indent=2))
         file.chmod(0o600)

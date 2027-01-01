@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from .check_contracts import CheckRun, CheckResult, MAX_CHECKS, MAX_CHECK_RUNS, MAX_RETAINED_RUNS
+from .semantic_contracts import SemanticStart, SemanticFinish, SemanticRecord, MAX_SEMANTIC_CALLS
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -152,6 +153,7 @@ class GoalState(Strict):
     evidence: tuple[HostEvidence, ...] = Field(default=(), max_length=24)
     reviews: tuple[OwnerReview, ...] = Field(default=(), max_length=10)
     check_count: int = Field(default=0,ge=0,le=MAX_CHECK_RUNS)
+    semantic_calls_reserved: int = Field(default=0,ge=0,le=MAX_SEMANTIC_CALLS)
     check_runs: tuple[CheckRun,...] = Field(default=(),max_length=MAX_RETAINED_RUNS)
 
     def relevant_checks(self, descriptors, milestone):
@@ -167,6 +169,18 @@ class GoalState(Strict):
         if self.proposal.milestones[-1].id==milestone:
             return tuple(descriptors)
         return tuple(d for d in descriptors if d.phase=="milestone" and methods.intersection(d.methods))
+
+    def semantic_criteria(self, descriptor, milestone):
+        if not self.proposal:
+            return ()
+        step=next((m for m in self.proposal.milestones if m.id==milestone),None)
+        if step is None:
+            return ()
+        # Cross-milestone semantic regression at the final step; never use
+        # the evaluator to certify unselected/manual/performance criteria.
+        final=step.id==self.proposal.milestones[-1].id
+        return tuple(c for c in self.proposal.criteria if c.required and c.method in descriptor.methods
+                     and (final or c.id in step.criteria))
 
     @property
     def objective_digest(self):
@@ -210,6 +224,7 @@ class GoalState(Strict):
                 "next_milestone": self.next_milestone(), "objective_digest": self.objective_digest,
                 "remaining_model_calls": MAX_MODEL_CALLS-self.model_calls,
                 "remaining_check_runs":MAX_CHECK_RUNS-self.check_count,
+                "remaining_semantic_calls":MAX_SEMANTIC_CALLS-self.semantic_calls_reserved,
                 "note": "Model review and reported progress are advisory; owner acceptance applies to recorded observations only."}
 
     def context(self):
@@ -234,7 +249,7 @@ class GoalState(Strict):
 
 class Change(Strict):
     revision: int = Field(ge=0)
-    action: Literal["begin", "reserve_model", "proposal", "critique", "research_reserve", "research_result", "progress", "evidence", "owner_review", "owner_set", "check_start", "check_finish"]
+    action: Literal["begin", "reserve_model", "proposal", "critique", "research_reserve", "research_result", "progress", "evidence", "owner_review", "owner_set", "check_start", "check_finish", "semantic_start", "semantic_finish"]
     objective: Objective | None = None
     proposal: GoalProposal | None = None
     critique: GoalCritique | None = None
@@ -244,13 +259,16 @@ class Change(Strict):
     research_notes: tuple[ResearchEvidence, ...] | None = Field(default=None, max_length=6)
     check_milestone: Id | None = None
     check_finish: CheckFinish | None = None
+    semantic_start: SemanticStart | None = None
+    semantic_finish: SemanticFinish | None = None
 
     @model_validator(mode="after")
     def payload(self):
         field = {"begin":"objective", "owner_set":"objective", "proposal":"proposal", "critique":"critique",
                  "progress":"attempt", "evidence":"evidence", "owner_review":"review", "research_result":"research_notes",
-                 "check_start":"check_milestone","check_finish":"check_finish"}.get(self.action)
-        supplied = {n for n in ("objective", "proposal", "critique", "attempt", "evidence", "review", "research_notes", "check_milestone", "check_finish") if getattr(self,n) is not None}
+                 "check_start":"check_milestone","check_finish":"check_finish",
+                 "semantic_start":"semantic_start","semantic_finish":"semantic_finish"}.get(self.action)
+        supplied = {n for n in ("objective", "proposal", "critique", "attempt", "evidence", "review", "research_notes", "check_milestone", "check_finish", "semantic_start", "semantic_finish") if getattr(self,n) is not None}
         if supplied != ({field} if field else set()):
             raise ValueError("Mutation must have exactly the declared payload")
         return self
@@ -260,13 +278,15 @@ class GoalConflict(ValueError):
     pass
 
 
-def changed(state, command, *, owner=False, descriptors=(), session=None):
+def changed(state, command, *, owner=False, descriptors=(), session=None, reviewer=False):
     """Pure state transition; storage supplies revision and atomicity."""
     if command.revision != (state.revision if state else 0):
         raise GoalConflict("Objective changed; reload current revision")
     action = command.action
     if (action in ("owner_set", "owner_review", "evidence")) != owner:
         raise PermissionError("Owner-only objective operation")
+    if action in ("semantic_start","semantic_finish") and not reviewer:
+        raise PermissionError("Trusted semantic reviewer required")
     revision = command.revision + 1
     stamp = datetime.now(timezone.utc)
     if action in ("begin", "owner_set"):
@@ -316,7 +336,43 @@ def changed(state, command, *, owner=False, descriptors=(), session=None):
                 raise GoalConflict("A check run is already active")
             prior[-1]=old.model_copy(update={"status":"interrupted"})
         run=CheckRun(id=uuid4(),session=session,milestone=step,started_at=stamp,checks=relevant)
-        patch.update(check_count=state.check_count+1,check_runs=tuple((*prior,run)[-MAX_RETAINED_RUNS:]),reviews=())
+        # Detailed semantic feedback is retained in the last two runs, with
+        # older revisions preserved in the existing bounded journal.
+        recent=tuple((*prior,run)[-MAX_RETAINED_RUNS:])
+        recent=tuple(r.model_copy(update={"semantic":None}) if i<len(recent)-2 else r for i,r in enumerate(recent))
+        patch.update(check_count=state.check_count+1,check_runs=recent,reviews=())
+    elif action in ("semantic_start","semantic_finish"):
+        item=command.semantic_start if action=="semantic_start" else command.semantic_finish
+        run=state.check_runs[-1] if state.check_runs else None
+        descriptor=next((d for d in run.checks if d.kind=="semantic" and d.id==item.check_id),None) if run else None
+        if (not run or run.status!="running" or run.id!=item.run_id or run.session!=session or not descriptor
+                or state.relevant_checks(descriptors,run.milestone)!=run.checks or (stamp-run.started_at).total_seconds()>300):
+            raise GoalConflict("Semantic review outside active reservation")
+        if action=="semantic_start":
+            criteria=state.semantic_criteria(descriptor,run.milestone)
+            if run.semantic or not criteria or state.semantic_calls_reserved+2>MAX_SEMANTIC_CALLS:
+                raise GoalConflict("Semantic review already reserved, lacks criteria or exhausted budget")
+            criterion_ids=tuple(c.id for c in criteria)
+            if any(previous.milestone==run.milestone and descriptor in previous.checks and previous.semantic and
+                    previous.semantic.finish and previous.semantic.finish.assessment and
+                    previous.semantic.finish.assessment.verdict!="supported" and
+                    previous.semantic.criteria==criterion_ids and previous.semantic.start.snapshot==item.snapshot and
+                    previous.semantic.start.evidence_digest==item.evidence_digest for previous in state.check_runs[:-1]):
+                raise GoalConflict("Change the artifact or evidence before repeating a negative semantic review")
+            record=SemanticRecord(start=item,criteria=criterion_ids)
+            patch["semantic_calls_reserved"]=state.semantic_calls_reserved+2
+        else:
+            if not run.semantic or run.semantic.finish:
+                raise GoalConflict("No pending semantic review")
+            record=SemanticRecord(start=run.semantic.start,criteria=run.semantic.criteria,finish=item)
+            if item.assessment:
+                allowed={f"T{i}" for i in range(1,descriptor.semantic.text_count+1)}|{f"A{i}" for i in range(1,len(descriptor.semantic.times_ms)+1)}
+                methods={c.id:c.method for c in state.semantic_criteria(descriptor,run.milestone)}
+                for f in item.assessment.findings:
+                    if (not set(f.evidence)<=allowed or (f.verdict=="supported" and methods[f.criterion]=="visual"
+                            and not any(e.startswith("A") for e in f.evidence))):
+                        raise GoalConflict("Semantic finding refers to missing or unsuitable evidence")
+        patch.update(check_runs=(*state.check_runs[:-1],run.model_copy(update={"semantic":record})),reviews=())
     elif action == "check_finish":
         if not state.check_runs:
             raise GoalConflict("No active check reservation")
@@ -326,6 +382,17 @@ def changed(state, command, *, owner=False, descriptors=(), session=None):
                 or state.relevant_checks(descriptors,run.milestone)!=run.checks
                 or (stamp-run.started_at).total_seconds()>300):
             raise GoalConflict("Check reservation is stale or outside scope")
+        for result in finish.results:
+            if result.kind!="semantic":
+                continue
+            # A positive/negative model decision must match the service-authenticated
+            # receipt. Local collection failures may only remain incomplete.
+            if result.outcome!="incomplete" or result.reason in ("semantic_unobservable","semantic_incomplete"):
+                record=run.semantic
+                if (not record or not record.finish or result.id!=record.start.check_id or
+                        result.snapshot!=record.start.snapshot or result.execution_digest!=record.digest or
+                        (result.outcome,result.reason)!=record.outcome):
+                    raise GoalConflict("Semantic result requires the matching reviewer receipt")
         completed=CheckRun.model_validate({**run.model_dump(),"status":"completed","results":finish.results,
                                            "finished_revision":revision})
         patch.update(check_runs=(*state.check_runs[:-1],completed),reviews=())
@@ -399,12 +466,12 @@ class GoalStore:
             return [GoalState.model_validate_json(row[0]) for row in db.execute(
                 "SELECT document FROM objective ORDER BY revision DESC LIMIT ?", (min(MAX_HISTORY,limit),))]
 
-    def apply(self, command, *, owner=False, descriptors=(), session=None):
+    def apply(self, command, *, owner=False, descriptors=(), session=None, reviewer=False):
         command = Change.model_validate(command)
         with closing(self._open()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             previous = self._latest(db)
-            state = changed(previous, command, owner=owner, descriptors=descriptors, session=session)
+            state = changed(previous, command, owner=owner, descriptors=descriptors, session=session, reviewer=reviewer)
             if state == previous:
                 return state
             raw = state.model_dump_json()

@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .semantic_contracts import SemanticSpec, SemanticRecord
 
 CheckId = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,31}$")]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
@@ -23,13 +24,19 @@ class Strict(BaseModel):
 
 class CheckDescriptor(Strict):
     id: CheckId
-    kind: Literal["command", "browser"]
+    kind: Literal["command", "browser", "semantic"]
     methods: tuple[Method, ...] = Field(min_length=1, max_length=5)
     phase: Literal["milestone","final"] = "milestone"
     digest: Digest
+    semantic: SemanticSpec | None = None
 
     @model_validator(mode="after")
     def unique_methods(self):
+        if (self.kind=="semantic")!=(self.semantic is not None):
+            raise ValueError("Semantic recipe metadata required")
+        if self.semantic and (set(self.methods)-{"visual","inspection","functional"} or
+                ("visual" in self.methods and not self.semantic.times_ms)):
+            raise ValueError("Semantic methods require appropriate evidence")
         if len(set(self.methods)) != len(self.methods):
             raise ValueError("Duplicate check method")
         return self
@@ -38,14 +45,15 @@ class CheckDescriptor(Strict):
 class CheckResult(Strict):
     id: CheckId
     digest: Digest
-    kind: Literal["command", "browser"]
+    kind: Literal["command", "browser", "semantic"]
     outcome: Literal["passed", "failed", "incomplete"]
     reason: Literal["completed", "exit_nonzero", "junit_failed", "junit_missing",
                     "input_unavailable", "input_changed", "execution_unavailable",
                     "timeout", "budget", "capture_failed", "browser_missing", "browser_launch_failed",
                     "browser_navigation_failed", "browser_page_failed", "browser_snapshot_failed",
                     "webgl_missing",
-                    "loop_difference", "motion_missing", "invalid_capture"]
+                    "loop_difference", "motion_missing", "invalid_capture",
+                    "semantic_revision", "semantic_unobservable", "semantic_incomplete", "semantic_unavailable"]
     duration_ms: int = Field(ge=0, le=3_600_000)
     snapshot: Digest | None = None
     execution_digest: Digest | None = None
@@ -62,8 +70,13 @@ class CheckResult(Strict):
     def coherent(self):
         if (self.outcome == "passed") != (self.reason == "completed"):
             raise ValueError("Check outcome/reason mismatch")
-        if self.outcome == "passed" and (not self.snapshot or not self.execution_digest or self.exit_code != 0):
+        if self.outcome == "passed" and (not self.snapshot or not self.execution_digest or
+                (self.kind!="semantic" and self.exit_code != 0)):
             raise ValueError("Passing observation requires unchanged inputs and a completed invocation")
+        if self.kind == "semantic" and any(v is not None for v in (self.exit_code,self.tests,self.failures,self.errors,self.skipped,self.webgl,self.loop_mae,self.motion_fraction)):
+            raise ValueError("Semantic observations are not objective measurements")
+        if self.kind != "semantic" and self.reason.startswith("semantic_"):
+            raise ValueError("Semantic reason outside review")
         if self.kind == "command" and any(v is not None for v in (self.webgl,self.loop_mae,self.motion_fraction)):
             raise ValueError("Browser measurements cannot describe an argv check")
         if self.kind == "browser" and any(v is not None for v in (self.tests,self.failures,self.errors,self.skipped)):
@@ -83,9 +96,12 @@ class CheckRun(Strict):
     status: Literal["running", "completed", "interrupted"] = "running"
     finished_revision: int | None = Field(default=None, ge=1)
     results: tuple[CheckResult, ...] = Field(default=(),max_length=MAX_CHECKS)
+    semantic: SemanticRecord | None = None
 
     @model_validator(mode="after")
     def coherent(self):
+        if self.semantic and (self.semantic.start.run_id!=self.id or not any(c.id==self.semantic.start.check_id and c.kind=="semantic" for c in self.checks)):
+            raise ValueError("Semantic review outside reserved check")
         if self.status == "completed":
             expected = [(c.id,c.digest,c.kind) for c in self.checks]
             actual = [(r.id,r.digest,r.kind) for r in self.results]

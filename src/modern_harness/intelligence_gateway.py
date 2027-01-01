@@ -388,7 +388,8 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                         scope.public_research != grant.public_research or
                         (scope.lessons and not grant.learning) or
                         (scope.live_research and not grant.live_research) or
-                        (scope.artifact_review and not (grant.artifact_review and grant.visual_research and grant.deep_research))):
+                        (scope.artifact_review and not (grant.artifact_review and grant.visual_research and grant.deep_research)) or
+                        any(d.semantic and d.semantic.vision_alias and d.semantic.vision_alias not in allowed_models for d in grant.goal_checks)):
                     raise ValueError("Scope mismatch")
             except (httpx.HTTPError, ValueError):
                 return error(403, "Project credential or scope unavailable", "project_scope")
@@ -555,6 +556,41 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
         finally:
             # The operation may be cancelled before the coroutine starts.
             plan.busy = False
+
+    @app.post(SESSION_PATH + "/semantic-review")
+    async def semantic_compare(request: Request):
+        ok,session=await authorized(request)
+        if (not ok or not session or not session.project_grant or not session.project_grant.goal_workflow or
+                not any(d.kind=="semantic" for d in session.project_grant.goal_checks)):
+            return error(403,"Enrolled semantic review required","forbidden")
+        from .semantic_review import ReviewRequest,review as semantic_review
+        from .semantic_contracts import MAX_REVIEW_BODY
+        try:
+            raw=await limited_body(request,min(MAX_REVIEW_BODY,request_limit or MAX_BODY))
+            if raw is None:
+                return error(413,"Semantic evidence exceeds byte budget","capture_too_large")
+            capture=ReviewRequest.model_validate_json(raw)
+        except (ValueError,ClientDisconnect,TimeoutError,RecursionError):
+            return error(400,"Invalid semantic evidence","invalid_capture")
+        trace,parent=request_correlation(request.headers)
+        span=uuid4()
+        def emit(stage,outcome,**values):
+            session.event(trace,stage,outcome,component="goal",parent_span_id=span,**values)
+        async def compare():
+            try:
+                record=await semantic_review(session,session.knowledge(app,trace,span),app.state.model_http,key,capture,
+                    emit=emit,allowed_models=allowed_models,timeout=min(180,inference_timeout),
+                    credentials=(key,admin_key,research_key,session.project_knowledge.token,_bearer(request)))
+                return JSONResponse(record.model_dump(mode="json"),headers={"Cache-Control":"no-store"})
+            except (ValueError,TypeError,KeyError,AttributeError,OSError,httpx.HTTPError,TimeoutError):
+                emit("semantic_review","incomplete")
+                return error(409,"Semantic review unavailable or stale","review_incomplete")
+        began=clock()
+        session.event(trace,"semantic_request","started",component="goal",span_id=span,parent_span_id=parent)
+        result=await prepare_until_disconnect(request,compare)
+        session.event(trace,"semantic_request","interrupted" if result is None else "completed" if result.status_code==200 else "failed",
+                      component="goal",span_id=span,parent_span_id=parent,duration_ms=max(0,int((clock()-began)*1000)))
+        return result if result is not None else Response(status_code=499)
 
     @app.get(SESSION_PATH + "/live-documents")
     async def session_documents(request: Request):

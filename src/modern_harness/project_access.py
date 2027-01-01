@@ -449,10 +449,10 @@ def configure_routes(app, legacy_key, admin_key):
     def objective_response(state):
         return JSONResponse({"goal": state.view() if state else None}, headers={"Cache-Control": "no-store"})
 
-    def mutate(store, change, owner=False, grant=None):
+    def mutate(store, change, owner=False, grant=None, reviewer=False):
         try:
             return objective_response(store.apply(change, owner=owner,
-                descriptors=grant.goal_checks if grant else (),session=grant.session_id if grant else None))
+                descriptors=grant.goal_checks if grant else (),session=grant.session_id if grant else None,reviewer=reviewer))
         except PermissionError:
             raise HTTPException(403, "Owner-only objective operation") from None
         except GoalConflict as exc:
@@ -471,7 +471,17 @@ def configure_routes(app, legacy_key, admin_key):
             change = Change.model_validate(await objective_body(request))
         except ValueError:
             raise HTTPException(400, "Invalid objective mutation") from None
-        return await anyio.to_thread.run_sync(mutate, store, change, False, storage_scope.get().grant)
+        grant=storage_scope.get().grant
+        reviewer=False
+        if change.action in ("semantic_start","semantic_finish"):
+            import hmac
+            from .semantic_contracts import proof
+            values=request.headers.getlist("x-harness-goal-review-proof")
+            reviewer=bool(len(values)==1 and legacy_key and re.fullmatch(r"[a-f0-9]{64}",values[0])
+                          and hmac.compare_digest(values[0],proof(legacy_key,grant,change)))
+            if not reviewer:
+                raise HTTPException(403,"Trusted semantic reviewer required")
+        return await anyio.to_thread.run_sync(mutate, store, change, False, grant, reviewer)
 
     @router.post("/goal-owner")
     async def owner_goal(request: Request):
@@ -514,7 +524,7 @@ def configure_routes(app, legacy_key, admin_key):
                     # Bounded audit summaries; don't repeat raw goal documents.
                     return JSONResponse({"history": [{"revision": r.revision, "id":str(r.id),
                         "updated_at": r.updated_at.isoformat(), "status":r.status(),
-                        "model_calls":r.model_calls,"attempts":len(r.attempts),"evidence":len(r.evidence),"check_runs":r.check_count} for r in rows]},
+                        "model_calls":r.model_calls,"attempts":len(r.attempts),"evidence":len(r.evidence),"check_runs":r.check_count,"semantic_calls_reserved":r.semantic_calls_reserved} for r in rows]},
                         headers={"Cache-Control":"no-store"})
                 return objective_response(objective_store(generation).read())
         return await anyio.to_thread.run_sync(operate)

@@ -134,5 +134,15 @@ writer grant carries only recipe descriptors and digests, while the managed MCP
 runs the resolved local recipes inside the existing sandbox. Revision-bound
 reservations and unchanged input digests gate applicable milestone reports; all
 recipes run at the final milestone. Check observations remain advisory, separate
-from independent host receipts and owner acceptance. Native inference scheduling
+from independent host receipts and owner acceptance. An optional semantic recipe
+collects bounded owner-enrolled UTF-8 text or fresh local browser frames; a scoped
+Gateway reviewer assesses exact required criterion IDs using the configured local
+model (explicit allowed vision alias for images). A second skeptical inference is
+necessary for positive semantic judgments. The Gateway authenticates the exact
+revision-bound semantic reservation and receipt to Knowledge using a domain-separated
+MAC under the existing service key; writer credentials alone cannot forge the
+reviewer mutation. Evidence is transient and never enters public research or the
+knowledge index. Closed-loop correction uses criterion-linked observations and
+rejects stale/unchanged negative repeats, without promoting semantic support into
+objective test evidence. Native inference scheduling
 and actual model/visual quality remain distinct from workflow qualification.

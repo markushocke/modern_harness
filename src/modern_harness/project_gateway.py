@@ -36,8 +36,11 @@ class ScopedKnowledge:
     def get(self, endpoint, **kwargs):
         return self.http.get(endpoint, headers=self.headers(), **kwargs)
 
-    def post(self, endpoint, **kwargs):
-        return self.http.post(endpoint, headers=self.headers(), **kwargs)
+    def post(self, endpoint, *, reviewer_proof=None, **kwargs):
+        headers=self.headers()
+        if reviewer_proof is not None:
+            headers["X-Harness-Goal-Review-Proof"]=reviewer_proof
+        return self.http.post(endpoint, headers=headers, **kwargs)
 
     def stream(self, method, endpoint, **kwargs):
         return self.http.stream(method, endpoint, headers=self.headers(), **kwargs)

@@ -517,3 +517,24 @@ fully accepted from mocked/unit tests alone.
   API/workflow tests. Actual target nono/Chromium and OpenCode request timeout
   behavior, semantic artifact validation, calibrated thresholds and comparative
   result quality remain qualification items.
+
+### Ninth implementation increment — Criterion-linked semantic artifact review
+
+- Extend owner check policy with one bounded semantic recipe, text artifacts
+  and/or deterministic fresh browser captures. Explicit local vision alias,
+  independent of public research; no new sandbox access or external evaluator.
+- Separate local criterion assessment and skeptical second call for optimistic
+  decisions, exact evidence IDs and required criterion coverage. Unsupported or
+  missing evidence, invalid/truncated outputs, negative decisions and modified
+  inputs cannot advance a gated milestone; final cross-milestone regression.
+- Generation/session/revision-bound reservation and evidence digests, service MAC
+  for reviewer-only mutations, independent 24-call reservation budget, no repeat
+  of unchanged negative evidence. Machine observations remain advisory, separate
+  from independent host receipts and owner acceptance.
+- Prioritize criterion-specific corrections and evidence mapping in MCP/context;
+  correlated metadata-only semantic telemetry, bounded history, no raw capture
+  persistence or indexing by the reviewer.
+- Scoped end-to-end ASGI/SQLite/MCP tests with simulated model responses and actual
+  image normalization. Deployed Strata/vision quality, native Chromium/nono,
+  OpenCode timeout behavior and comparative artifact improvement are still
+  explicit real-installation acceptance work.
