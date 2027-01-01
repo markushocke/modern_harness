@@ -54,6 +54,7 @@ harness project start demo
 | --- | --- |
 | Sandbox, server and MCP | `harness project qualify demo` |
 | Approved public registry archives | `harness project qualify demo --packages` |
+| Chromium → model grounding inside nono (idle; adaptive_visual) | `harness project qualify demo --vision --idle-confirmed` |
 | Real local rendering | `harness project browser-check demo --browser /path/to/chromium` |
 | Explicit model image grounding (idle) | `harness inference vision-check --alias coding --idle-confirmed` |
 | Native context metadata (inference owner) | `harness inference capacity` |

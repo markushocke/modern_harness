@@ -87,7 +87,32 @@ harness project browser-check demo \
 
 Inspect the capture manifest, frames, browser errors and WebGL status. Secure browser launch may fail because of local kernel, AppArmor or packaging constraints; correct those with a supported local configuration, never a no-sandbox fallback.
 
-## 3. Enroll a semantic screenshot recipe
+## 3. Adaptive visual loop (recommended for changing HTML artifacts)
+
+Enable this in the **complete** owner-local project policy (retain your other tools and settings):
+
+```toml
+goal_workflow = true
+browser_check = true
+adaptive_visual = true
+```
+
+Chromium must be approved by both the deployment and the project, and the configured coding model must genuinely support images. While stopped:
+
+```bash
+harness project capabilities demo --file project-tools.local.toml
+harness project qualify demo --vision --idle-confirmed
+harness project goal demo --file objective.txt
+harness project start demo
+```
+
+The qualification renders two randomized local challenges under nono **and** Chromium's native sandbox, verifies fresh screenshot identities, and sends the actual captures to the scoped configured model. Both browser captures, model grounding, existing IPC canaries and audit telemetry must pass. It does not evaluate the project artifact or certify semantic quality.
+
+The ordinary goal workflow derives a descriptive vision, coherent design, criteria and milestones. For required visual criteria and final visual regression, the client chooses a fresh `goal_progress.visual_plan` from the implementation: the local HTML entry, all local dependencies (up to 32 regular non-hidden files, 8 MiB each, 32 MiB total), and 1–3 representative times within 0–60 seconds. No project-specific paths or times are preconfigured. Harness copies only these inputs into a fresh private staging directory, checks input identities before/after, uses the approved native-sandboxed browser, and submits screenshot evidence to the local reviewer. The reviewer returns criterion-linked observations and corrections; positive findings receive an independent skeptical second review. Failed or missing evidence blocks reported progress. The client must correct the artifact or collect meaningful additional evidence.
+
+Adaptive review reserves one semantic check slot and 150 seconds of the 240-second suite budget; it cannot be combined with a fixed semantic recipe. Existing fixed functional checks can coexist within the remaining budget. No new nono permission, external browsing, host IPC, arbitrary command, model alias or public upload is granted. Artifacts and screenshots are transient; durable records contain bounded findings and digests, not screenshot bytes. Keep secrets out of the selected artifact tree. Same-UID observations are not tamper-proof host attestation. Timed frames do not prove smooth animation or interactivity; interactive camera paths, non-HTML artifacts and broader semantic quality need separate verification. Improvement over a stock client must be measured on actual tasks.
+
+## 4. Alternative: enroll a fixed semantic screenshot recipe
 
 In the complete owner project capability file, enable:
 
@@ -123,7 +148,7 @@ harness project start demo
 
 Use `--replace` for an intentional objective replacement. The model reviews fresh images against the goal's required criteria. Timed frames are sampled observations, not proof of continuous motion. For a numerical timeline, owner-enrolled command, or text inspection recipe see [check recipe examples](project-reference.md#measurements-during-implementation-optional).
 
-## 4. Interpret the result
+## 5. Interpret the result
 
 | Finding | Meaning | Next action |
 | --- | --- | --- |

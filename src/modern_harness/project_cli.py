@@ -70,6 +70,8 @@ def configure(sub):
     qualification.add_argument("name")
     qualification.add_argument("--config")
     qualification.add_argument("--packages", action="store_true", help="Fetch and verify one pinned public archive per approved registry")
+    qualification.add_argument("--vision", action="store_true", help="Render randomized local images in nono Chromium and verify model grounding")
+    qualification.add_argument("--idle-confirmed", action="store_true", help="Confirm inference services are idle for the vision probe")
     browser = commands.add_parser("browser-check")
     browser.add_argument("name")
     browser.add_argument("--config")
@@ -190,7 +192,7 @@ def stop(registry, project):
     return {"stop_requested": True, "note": "Wait for project status stopped; shared inference is unchanged"}
 
 
-def start(registry, project, *, config=None, lan=False, qualification=False, packages=False):
+def start(registry, project, *, config=None, lan=False, qualification=False, packages=False, vision=False, idle_confirmed=False):
     if (qualification and lan) or (packages and not qualification):
         raise ValueError("Invalid qualification mode")
     if project.state not in ("stopped", "failed"):
@@ -199,6 +201,8 @@ def start(registry, project, *, config=None, lan=False, qualification=False, pac
                        if getattr(project.capabilities, name) is False)
     cfg, path = load_config(config, skip_tools=skip_tools)
     cfg, effective = project_config(cfg, project)
+    if vision and (not qualification or not idle_confirmed or not effective["adaptive_visual"]):
+        raise ValueError("Vision qualification requires adaptive_visual and explicit --idle-confirmed")
     if packages and not cfg.agent.package_sources:
         raise ValueError("No package registries approved by this project and worker")
     if not cfg.server.intelligence:
@@ -237,13 +241,15 @@ def start(registry, project, *, config=None, lan=False, qualification=False, pac
             ids = tuple(UUID(identity(c.root, runtime / "cache/identity")["repository_id"])
                         for c in selection.checkouts)
         from .iteration_checks import resolve
-        check_policy=resolve(project.checks,cfg.agent.tools,goal_workflow=effective["goal_workflow"],browser_check=effective["browser_check"])
+        check_policy=resolve(project.checks,cfg.agent.tools,goal_workflow=effective["goal_workflow"],browser_check=effective["browser_check"],
+                             adaptive_vision_alias=cfg.server.model if effective["adaptive_visual"] else None)
         grant = ProjectGrant(**project.scope.model_dump(), session_id=session_id, repositories=ids,
                              public_research=cfg.intelligence.public_research,
                              learning=effective["learning"], notes=effective["notes"],
                              live_research=effective["live_research"], deep_research=effective["deep_research"],
                              visual_research=effective["visual_research"], artifact_review=effective["artifact_review"],
-                             goal_workflow=effective["goal_workflow"],goal_checks=check_policy.descriptors)
+                             goal_workflow=effective["goal_workflow"],goal_checks=check_policy.descriptors,
+                             adaptive_vision_alias=check_policy.adaptive.alias if check_policy.adaptive else None)
         project = registry.update(project, state="starting", configuration_revision=revision(cfg, project))
         atomic_json(control, {"project_id": str(project.project_id), "generation": project.generation,
                               "session_id": str(session_id), "pid": os.getpid(),
@@ -268,7 +274,8 @@ def start(registry, project, *, config=None, lan=False, qualification=False, pac
                  "HARNESS_PROJECT_GENERATION": project.namespace, "HARNESS_PROJECT_GENERATION_NUMBER": str(project.generation),
                  "HARNESS_PROJECT_NOTES": "1" if effective["notes"] else "0",
                  "HARNESS_PROJECT_GOAL_WORKFLOW": "1" if effective["goal_workflow"] else "0",
-                 "HARNESS_PROJECT_CHECKS":check_policy.model_dump_json()}
+                 "HARNESS_PROJECT_CHECKS":check_policy.model_dump_json(),
+                 "HARNESS_QUALIFY_VISION":"1" if vision else "0"}
         previous = {k: os.environ.get(k) for k in extra}
         try:
             os.environ.update(extra)
@@ -322,7 +329,7 @@ def start(registry, project, *, config=None, lan=False, qualification=False, pac
                 store.add(host_event(session_id,"qualification","failed"))
         if qualification:
             from .qualification import summarize
-            report = summarize(store, session_id, code, tuple(cfg.agent.package_sources) if packages else ())
+            report = summarize(store, session_id, code, tuple(cfg.agent.package_sources) if packages else (),vision=vision)
             store.add(host_event(session_id,"qualification","completed" if report["status"]=="passed" else "incomplete"))
             print(json.dumps(report,indent=2))
             return 0 if report["status"] == "passed" else 1
@@ -506,7 +513,7 @@ def run(args):
     if action == "status":
         return _status(registry, project)
     if action == "qualify":
-        return start(registry, project, config=args.config, qualification=True, packages=args.packages)
+        return start(registry, project, config=args.config, qualification=True, packages=args.packages, vision=args.vision, idle_confirmed=args.idle_confirmed)
     if action == "start":
         return start(registry, project, config=args.config, lan=args.lan)
     if action in ("attach", "pair"):

@@ -50,7 +50,7 @@ async def probe_packages(session,sources):
         rows.append(row)
     return rows
 
-def summarize(store,session,code,sources):
+def summarize(store,session,code,sources,*,vision=False):
     rows,lost=store.snapshot(session=session)
     def observed(producer,stage=None,component=None):
         return any(r["producer"]==producer and (stage is None or r["stage"]==stage)
@@ -72,6 +72,10 @@ def summarize(store,session,code,sources):
     for source in sources:
         checks["broker_"+source]=linked("fetch_public_package","worker","package_"+source)
         checks["mcp_package"]=observed("sandbox_mcp","fetch_public_package")
+    if vision:
+        checks["browser_capture"]=sum(r["producer"]=="sandbox_internal" and r["component"]=="browser"
+            and r["stage"]=="vision_capture" and r["outcome"]=="completed" for r in rows)==2
+        checks["vision_grounding"]=observed("sandbox_internal","vision_grounding","browser")
     gaps=[r["stage"] for r in rows if r["component"]=="observability" and
           r["outcome"] in ("unavailable","incomplete")]
     nono_seen=any(r["producer"]=="nono_audit_observed" for r in rows)
@@ -79,5 +83,6 @@ def summarize(store,session,code,sources):
             "worker_exit_code":code,"observed_telemetry":checks,"events":len(rows),"telemetry_gaps":sorted(set(gaps)),
             "nono_audit_observed":nono_seen,
             "known_lost_generation_events":lost,"opencode_hook":"not exercised",
-            "browser":"separate actual browser-check required","vision":"separate actual image probe and semantic review required",
+            "browser":("randomized local capture observed" if checks.get("browser_capture") else "capture incomplete") if vision else "separate actual browser-check required",
+            "vision":("image grounding observed; semantic quality not verified" if checks.get("vision_grounding") else "image grounding incomplete") if vision else "separate actual image probe and semantic review required",
             "coding_inference":"not exercised","note":"No agent conversation, learning, package execution or blanket permission grant."}

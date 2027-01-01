@@ -132,7 +132,7 @@ async def review(session, http, model, key, request, *, emit, allowed_models, ti
         run=state.check_runs[-1] if state and state.check_runs else None
         descriptor=next((d for d in run.checks if d.kind=="semantic" and d.id==request.check_id),None) if run else None
         if (not run or run.id!=request.run_id or run.session!=grant.session_id or run.status!="running" or run.semantic
-                or not descriptor or descriptor not in grant.goal_checks):
+                or not descriptor or not state.validates_run(grant.goal_checks,run,grant.adaptive_vision_alias)):
             raise ValueError("No matching semantic reservation")
         spec=descriptor.semantic
         if (len(request.views)!=len(spec.times_ms) or len(request.texts)!=spec.text_count or

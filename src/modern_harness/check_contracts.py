@@ -14,6 +14,8 @@ CheckId = Annotated[str, Field(pattern=r"^[a-zA-Z][a-zA-Z0-9_-]{0,31}$")]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 Method = Literal["functional", "visual", "performance", "inspection", "manual"]
 MAX_CHECKS = 3
+ADAPTIVE_VISUAL_ID = "adaptive_visual"
+ADAPTIVE_VISUAL_SECONDS = 150
 MAX_CHECK_RUNS = 24
 MAX_RETAINED_RUNS = 8
 
@@ -40,6 +42,16 @@ class CheckDescriptor(Strict):
         if len(set(self.methods)) != len(self.methods):
             raise ValueError("Duplicate check method")
         return self
+
+
+def valid_adaptive_descriptor(descriptor, alias):
+    """The grant authorizes only this bounded image-only evidence mode."""
+    return bool(alias and descriptor and descriptor.id == ADAPTIVE_VISUAL_ID
+                and descriptor.kind == "semantic" and descriptor.methods == ("visual",)
+                and descriptor.phase == "milestone" and descriptor.semantic
+                and descriptor.semantic.vision_alias == alias and descriptor.semantic.text_count == 0
+                and descriptor.semantic.times_ms
+                and descriptor.semantic.timeout_seconds == ADAPTIVE_VISUAL_SECONDS)
 
 
 class CheckResult(Strict):

@@ -43,13 +43,54 @@ def challenge(rng):
     return base64.b64encode(stream.getvalue()).decode(),answers
 
 
-async def probe(gateway,key,alias,*,timeout=120,transport=None,rng=None):
+def capture_challenge(image, root, chromium):
+    """Render a fresh randomized local image in native-sandboxed Chromium.
+
+    The model receives only the browser screenshot, never the challenge answer.
+    """
+    import sys
+    import tempfile
+    from .iteration_checks import image_metrics, safe_env
+    from .html_capture import CaptureFailure
+    from .verification import execute, succeeded
+    from .visual_capture import read_regular
+    from .tool_telemetry import observe
+    with observe("browser","vision_capture"):
+        with tempfile.TemporaryDirectory(prefix=".harness-vision-",dir=root) as work:
+            folder=Path(work)
+            artifact=folder/"artifact"; artifact.mkdir(mode=0o700)
+            output=folder/"output"; output.mkdir(mode=0o700)
+            (artifact/"challenge.png").write_bytes(base64.b64decode(image,validate=True))
+            (artifact/"index.html").write_text('<!doctype html><meta charset="utf-8"><style>body{margin:0}img{display:block;width:640px;height:384px}</style><img src="challenge.png">')
+            argv=[sys.executable,"-I","-m","modern_harness.html_capture","index.html",str(output),
+                  "--browser-executable",chromium,"--deterministic","--width","640","--height","384","--times-ms","0"]
+            execution=execute(argv,artifact,75,max_output=1024*1024,env=safe_env(output),telemetry_component="browser")
+            if not succeeded(execution):
+                reason="timeout" if execution["termination"]=="timeout" else "capture_failed"
+                try:
+                    detail=json.loads(read_regular(output,"capture-failure.json",512))
+                    if reason!="timeout" and detail.get("reason") in ("browser_missing","browser_launch_failed",
+                            "browser_navigation_failed","browser_page_failed","browser_snapshot_failed"):
+                        reason=detail["reason"]
+                except (ValueError,OSError,AttributeError,TypeError):
+                    pass
+                raise CaptureFailure(reason,"Native-sandboxed browser qualification capture failed")
+            image_metrics(output,(0,),640,384)
+            raw=read_regular(output,"view-1.png",8*1024*1024)
+            return base64.b64encode(raw).decode()
+
+
+async def probe(gateway,key,alias,*,timeout=120,transport=None,rng=None,capture=None,trust_env=False):
     rng=rng or random.SystemRandom()
     result={"alias":alias,"route":"configured_gateway","samples":[],"image_grounding_verified":False,
             "domain_quality_verified":False,"note":"Randomized image grounding only; not semantic quality, native capacity or a benchmark of project artifacts."}
+    if capture is not None:
+        result["route"]="nono_chromium_to_configured_gateway"
+        result["browser_capture_verified"]=False
     first=None
-    async with httpx.AsyncClient(base_url=gateway.removesuffix("/v1"),headers={"Authorization":"Bearer "+key},
-                                 transport=transport,trust_env=False,follow_redirects=False,timeout=timeout) as http:
+    from .tool_telemetry import trace_headers
+    async with httpx.AsyncClient(base_url=gateway.removesuffix("/v1"),headers={"Authorization":"Bearer "+key,**trace_headers()},
+                                 transport=transport,trust_env=trust_env,follow_redirects=False,timeout=timeout) as http:
         for i in range(2):
             image,expected=challenge(rng)
             if expected==first:
@@ -57,10 +98,20 @@ async def probe(gateway,key,alias,*,timeout=120,transport=None,rng=None):
             if expected==first:
                 raise ValueError("Distinct vision challenges required")
             first=expected
+            start=time.monotonic(); row={"sample":i+1,"verified":False}
+            if capture is not None:
+                try:
+                    image=await asyncio.to_thread(capture,image)
+                    row["browser_capture"]=True
+                except (ValueError,OSError,RuntimeError,TimeoutError) as exc:
+                    from .html_capture import CaptureFailure
+                    reason=exc.reason if isinstance(exc,CaptureFailure) else "capture_failed"
+                    result["samples"].append({**row,"browser_capture":False,"reason":reason,
+                                              "duration_ms":int((time.monotonic()-start)*1000)})
+                    continue
             body={"model":alias,"stream":False,"max_tokens":512,"temperature":0,
                   "messages":[{"role":"user","content":[{"type":"text","text":PROMPT},
                     {"type":"image_url","image_url":{"url":"data:image/png;base64,"+image}}]}]}
-            start=time.monotonic(); row={"sample":i+1,"verified":False}
             try:
                 async with asyncio.timeout(timeout):
                     response=await post_json(http,"/v1/chat/completions",body,512*1024)
@@ -77,6 +128,8 @@ async def probe(gateway,key,alias,*,timeout=120,transport=None,rng=None):
             except (ValueError,TypeError,KeyError,IndexError,AttributeError,RecursionError,httpx.HTTPError):row["reason"]="invalid_or_unavailable"
             row["duration_ms"]=int((time.monotonic()-start)*1000)
             result["samples"].append(row)
+    if capture is not None:
+        result["browser_capture_verified"]=all(row.get("browser_capture") is True for row in result["samples"])
     result["image_grounding_verified"]=all(row["verified"] for row in result["samples"])
     return result
 

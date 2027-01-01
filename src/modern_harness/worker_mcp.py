@@ -221,6 +221,8 @@ def live_web_question(gateway, token, question, *, transport=None, timeout_secon
     return json.loads(raw)
 
 
+from .iteration_checks import AdaptiveVisualPlan
+
 def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, public_research=False, checkpoint=None, topic_queue=None, topic_ids=(), live_web=None, visual_review=None, notes=True, packages=None, goal_workflow=False, goal_checks=None, semantic_review=None) -> FastMCP:
     from .tool_telemetry import observed_mcp
     mcp = observed_mcp("mcp_knowledge","modern-harness-knowledge", instructions=(
@@ -251,7 +253,8 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
            "is not a verified criterion or approval; exercise actual tools and tests, then report their limits. "
            if goal_workflow else "")
         + (" Enrolled checks run automatically before reporting applicable milestones and the final milestone; use "
-           "goal_checks_status to inspect measurements and map semantic evidence IDs to project-relative paths. Correct failed checks rather than retrying unchanged artifacts." if goal_checks is not None else "")))
+           "goal_checks_status to inspect measurements and map semantic evidence IDs to project-relative paths. Correct failed checks rather than retrying unchanged artifacts." if goal_checks is not None else "")
+        + (" Adaptive visual review is enabled: derive perceptual criteria from the vision, select representative capture states dynamically, include all local dependencies in the manifest, act on specific feedback and rerender before reporting. Never substitute code inspection for visible quality." if goal_checks is not None and goal_checks.adaptive else "")))
 
     @mcp.tool()
     def index_repository(force: bool = False, repository: str | None = None) -> dict:
@@ -398,11 +401,16 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
             return worker.read("GET", "/internal/projects/goal")
 
         @mcp.tool()
-        def goal_progress(revision: int, milestone: str, outcome: str, observation: str, next_action: str) -> dict:
+        def goal_progress(revision: int, milestone: str, outcome: str, observation: str, next_action: str, visual_plan: AdaptiveVisualPlan | None = None) -> dict[str, object]:
             """Record one bounded milestone attempt: reported, needs_revision or blocked.
             Use the exact current revision and milestone ID from goal_status. Observe the actual result;
             describe a concrete next action. No commands, source excerpts, secret data, claimed test pass
-            or owner acceptance. The returned objective provides the next action or exhausted budget."""
+            or owner acceptance. When adaptive visual review is enabled, reporting a required visual milestone
+            (including final regression) requires visual_plan: choose the actual local HTML entry, all
+            local dependencies in inputs, and one to three meaningful capture times in milliseconds.
+            Choose observations from the intended experience/criteria, not just the easiest view.
+            Inspect the returned evidence-linked findings, correct the artifact and collect fresh observations.
+            The returned objective provides the next action or exhausted budget."""
             from .goal_workflow import Attempt, Change
             from .goal_workflow import GoalState, CheckFinish
             from .check_contracts import CheckRun
@@ -411,6 +419,8 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
             # Validate the attempt before executing any check. The server
             # derives the enrolled descriptors from the writer grant.
             attempt=Attempt(milestone=milestone,outcome=outcome,observation=observation,next_action=next_action)
+            if visual_plan is not None and (goal_checks is None or not goal_checks.adaptive or outcome!="reported"):
+                raise ValueError("Adaptive capture plan is not authorized for this action")
             if goal_checks is not None and outcome=="reported":
                 from .iteration_checks import run_reserved
                 value=worker.read("GET","/internal/projects/goal")["goal"]
@@ -419,13 +429,17 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
                 state=GoalState.model_validate({n:value[n] for n in GoalState.model_fields if n in value})
                 if state.revision!=revision or state.next_milestone()!=milestone:
                     raise ValueError("Reload current objective before reporting progress")
-                selected=state.relevant_checks(goal_checks.descriptors,milestone)
+                from .iteration_checks import ResolvedPolicy
+                dynamic=goal_checks.adaptive.bind(visual_plan) if visual_plan is not None else None
+                alias=goal_checks.adaptive.alias if goal_checks.adaptive else None
+                selected=state.resolve_checks(goal_checks.descriptors,milestone,alias,dynamic.descriptor if dynamic else None)
+                policy=ResolvedPolicy(checks=(*goal_checks.checks,dynamic)) if dynamic else goal_checks
                 if selected:
-                    reservation=change(Change(revision=revision,action="check_start",check_milestone=milestone))["goal"]
+                    reservation=change(Change(revision=revision,action="check_start",check_milestone=milestone,adaptive_check=dynamic.descriptor if dynamic else None))["goal"]
                     run=CheckRun.model_validate(reservation["check_runs"][-1])
                     if run.checks!=selected:
                         raise ValueError("Unexpected enrolled check selection")
-                    results=run_reserved(goal_checks,run.checks,worker.selected().cwd,semantic=semantic_review,run_id=run.id)
+                    results=run_reserved(policy,run.checks,worker.selected().cwd,semantic=semantic_review,run_id=run.id)
                     current=reservation
                     # The trusted semantic reviewer performs its own scoped
                     # reservation/finish mutations; reload the exact run.
@@ -477,6 +491,8 @@ def build_mcp(worker: WorkerKnowledge, *, task_context=False, learning=False, pu
                         mapping.update({f"A{i}":{"entry":item.recipe.entry,"time_ms":t} for i,t in enumerate(item.recipe.times_ms,1)})
                 return {"checks":[d.model_dump(mode="json") for d in goal_checks.descriptors],
                         "semantic_evidence_mapping":mapping,
+                        "adaptive_visual":bool(goal_checks.adaptive),
+                        "adaptive_visual_instruction":"Supply goal_progress.visual_plan with a current local HTML entry, complete local inputs, and meaningful capture times; final visual regression uses a fresh snapshot." if goal_checks.adaptive else None,
                         "recent_runs":state.get("check_runs",[])[-2:],"remaining_check_runs":state.get("remaining_check_runs",0),
                         "remaining_semantic_calls":state.get("remaining_semantic_calls",0)}
 
@@ -553,7 +569,7 @@ def run() -> None:
         if path.stat().st_size>MAX_CONFIG:
             raise ValueError("Iteration check configuration exceeds size limit")
         goal_checks=ResolvedPolicy.model_validate_json(path.read_bytes())
-        if any(c.kind=="semantic" for c in goal_checks.descriptors):
+        if goal_checks.adaptive or any(c.kind=="semantic" for c in goal_checks.descriptors):
             from .semantic_review import client
             semantic_review=client(os.environ["HARNESS_GATEWAY_URL"],os.environ["HARNESS_MODEL_KEY"])
     build_mcp(worker, task_context=os.getenv("HARNESS_TASK_CONTEXT") == "1",

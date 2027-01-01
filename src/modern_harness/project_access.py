@@ -452,7 +452,8 @@ def configure_routes(app, legacy_key, admin_key):
     def mutate(store, change, owner=False, grant=None, reviewer=False):
         try:
             return objective_response(store.apply(change, owner=owner,
-                descriptors=grant.goal_checks if grant else (),session=grant.session_id if grant else None,reviewer=reviewer))
+                descriptors=grant.goal_checks if grant else (),session=grant.session_id if grant else None,reviewer=reviewer,
+                adaptive_vision_alias=grant.adaptive_vision_alias if grant else None))
         except PermissionError:
             raise HTTPException(403, "Owner-only objective operation") from None
         except GoalConflict as exc:

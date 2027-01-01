@@ -431,6 +431,8 @@ OpenCode compaction behavior are not yet qualified.
 
 ## Goal-oriented project execution (opt-in)
 
+For HTML tasks with visible quality requirements, add `adaptive_visual = true` alongside `goal_workflow = true` and `browser_check = true`. The client chooses capture plans dynamically instead of enrolling project-specific filenames/times; an approved Chromium and the configured multimodal coding alias are required. Run `harness project qualify demo --vision --idle-confirmed` first. See [adaptive visual loop](vision.md#3-adaptive-visual-loop-recommended-for-changing-html-artifacts) for snapshot limits, review semantics and security boundaries.
+
 This works with ordinary managed OpenCode projects, not a separate benchmark
 mode. Opt in by adding the following to the existing owner project capability
 file (the capability command replaces the entire file; retain all other

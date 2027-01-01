@@ -10,7 +10,8 @@ import os
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from .check_contracts import CheckDescriptor, MAX_CHECKS
+from .check_contracts import CheckDescriptor, MAX_CHECKS, ADAPTIVE_VISUAL_ID
+from .semantic_contracts import Alias
 
 
 class ProjectGeneration(BaseModel):
@@ -35,6 +36,7 @@ class ProjectGrant(ProjectGeneration):
     artifact_review: bool = True
     goal_workflow: bool = False
     goal_checks: tuple[CheckDescriptor,...] = Field(default=(),max_length=MAX_CHECKS)
+    adaptive_vision_alias: Alias | None = None
     read_only: bool = False
 
     @model_validator(mode="after")
@@ -43,6 +45,11 @@ class ProjectGrant(ProjectGeneration):
                 or len({c.id for c in self.goal_checks})!=len(self.goal_checks)
                 or sum(c.kind=="semantic" for c in self.goal_checks)>1):
             raise ValueError("Iteration checks require a scoped goal writer with distinct recipes")
+        if any(c.id == ADAPTIVE_VISUAL_ID for c in self.goal_checks):
+            raise ValueError("Adaptive visual identity is reserved")
+        if self.adaptive_vision_alias and (not self.goal_workflow or self.read_only
+                or len(self.goal_checks) >= MAX_CHECKS or any(c.kind == "semantic" for c in self.goal_checks)):
+            raise ValueError("Adaptive visual requires a goal writer and a free semantic slot")
         return self
 
     def allows(self, rid):

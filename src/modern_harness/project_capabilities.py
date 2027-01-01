@@ -24,6 +24,7 @@ class Capabilities(BaseModel):
     lifecycle: bool | None = None
     browser_check: bool = True
     goal_workflow: bool = False
+    adaptive_visual: bool = False
     tools: list[str] | None = None
     package_sources: list[str] = Field(default_factory=list)
 
@@ -49,6 +50,8 @@ class Capabilities(BaseModel):
                 raise ValueError(f"{parent} is disabled but a dependent capability is enabled")
         if self.browser_check is False and self.artifact_review is True:
             raise ValueError("Artifact review requires browser_check")
+        if self.adaptive_visual and not (self.goal_workflow and self.browser_check):
+            raise ValueError("Adaptive visual checks require goal_workflow and browser_check")
         return self
 
 
@@ -126,8 +129,9 @@ def project_config(cfg, project):
                ("watch_files","task_context","code_graph","learning","public_research",
                 "session_memory","semantic_navigation")}
     from .iteration_checks import resolve
-    resolved=resolve(project.checks,cfg.agent.tools,goal_workflow=policy.goal_workflow,browser_check=policy.browser_check)
-    summary.update(goal_checks=[d.model_dump(mode="json") for d in resolved.descriptors])
+    resolved=resolve(project.checks,cfg.agent.tools,goal_workflow=policy.goal_workflow,browser_check=policy.browser_check,
+                     adaptive_vision_alias=cfg.server.model if policy.adaptive_visual else None)
+    summary.update(adaptive_visual=policy.adaptive_visual, goal_checks=[d.model_dump(mode="json") for d in resolved.descriptors])
     summary.update(lifecycle=life.enabled, live_research=live is not None,
                    deep_research=bool(live and live.deep), visual_research=bool(live and live.deep and live.deep.visual),
                    artifact_review=artifact, notes=policy.notes, browser_check=policy.browser_check, goal_workflow=policy.goal_workflow,

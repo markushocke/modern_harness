@@ -24,7 +24,7 @@ flowchart LR
     V -.-> T["Project event trail"]
 ```
 
-The optional goal workflow maintains the objective, milestones and criteria across sessions. It can use code retrieval, approved public research, executable tests and actual browser screenshots. Model feedback is advisory; the owner retains final acceptance.
+The optional goal workflow maintains the objective, milestones and criteria across sessions. It can use code retrieval, approved public research, executable tests and actual browser screenshots. With opt-in adaptive visual review, the agent selects the current local HTML artifact and representative capture times; Harness snapshots, renders, reviews and gates progress on fresh evidence. Model feedback is advisory; the owner retains final acceptance.
 
 ## What you get
 

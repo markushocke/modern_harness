@@ -38,7 +38,7 @@ SERVER_NAMES = {"harness_knowledge":"mcp_knowledge", "code_dependency_graph":"mc
                 "session_memory":"mcp_funes", "code_semantic_navigation":"mcp_serena"}
 INTERNAL = {"indexer":frozenset(("reconcile","refresh","sync")),
             "funes":frozenset(("invoke","version","index","query","get","status","execute")),
-            "browser":frozenset(("capture","review","timeline","launch","navigate","snapshot","webgl_probe","close")),
+            "browser":frozenset(("capture","review","timeline","launch","navigate","snapshot","webgl_probe","close","vision_capture","vision_grounding")),
             "verification":frozenset(("execute","check")),
             "graph_build":frozenset(("execute",))}
 OPENCODE_TOOLS = dict.fromkeys(NATIVE, "opencode_tool")

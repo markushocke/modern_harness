@@ -1,6 +1,6 @@
-"""Owner-defined measurements of current artifacts, inside the existing nono session.
+"""Owner-scoped measurements of current artifacts, inside the existing nono session.
 
-Only fixed recipes and owner-approved tool aliases. No new host IPC, no shell
+Fixed recipes or bounded adaptive HTML plans; only owner-approved tool aliases. No new host IPC, no shell
 via this API, no browser installation, and no new grants. Output is bounded
 and metadata-only; never elevated to host/owner evidence.
 """
@@ -15,7 +15,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .check_contracts import CheckDescriptor, CheckId, CheckResult, Method, MAX_CHECKS
+from .check_contracts import CheckDescriptor, CheckId, CheckResult, Method, MAX_CHECKS, ADAPTIVE_VISUAL_ID, ADAPTIVE_VISUAL_SECONDS
 from .semantic_contracts import SemanticSpec, Alias, MAX_TEXT_BYTES
 from .visual_capture import input_digest, relative_path, read_regular
 from .verification import execute, succeeded, junit_counts
@@ -146,12 +146,55 @@ class ResolvedCheck(Strict):
         return self
 
 
+class AdaptiveVisualPlan(Strict):
+    """Agent-selected local artifact and observations, never commands or permissions."""
+    entry: str
+    inputs: tuple[str, ...] = Field(min_length=1, max_length=32)
+    times_ms: tuple[int, ...] = Field(min_length=1, max_length=3)
+    width: int = Field(default=1024, ge=320, le=1600)
+    height: int = Field(default=768, ge=240, le=1200)
+
+    @model_validator(mode="after")
+    def bounded(self):
+        for name in self.inputs:
+            relative_path(name)
+        if self.entry not in self.inputs or Path(self.entry).suffix.lower() not in (".html", ".htm"):
+            raise ValueError("Select an HTML entry within the explicit local input manifest")
+        if len(set(self.inputs)) != len(self.inputs):
+            raise ValueError("Duplicate visual input")
+        if tuple(sorted(set(self.times_ms))) != self.times_ms or any(t < 0 or t > 60000 for t in self.times_ms):
+            raise ValueError("Select one to three distinct increasing times within 0..60000 ms")
+        return self
+
+
+class AdaptiveVisualRuntime(Strict):
+    alias: Alias
+    chromium: str
+
+    @model_validator(mode="after")
+    def approved_path(self):
+        if not Path(self.chromium).is_absolute():
+            raise ValueError("Approved Chromium executable must be absolute")
+        return self
+
+    def bind(self, plan):
+        recipe = SemanticRecipe(id=ADAPTIVE_VISUAL_ID, kind="semantic", methods=("visual",),
+            inputs=plan.inputs, entry=plan.entry, times_ms=plan.times_ms, width=plan.width,
+            height=plan.height, vision_alias=self.alias, timeout_seconds=ADAPTIVE_VISUAL_SECONDS)
+        return ResolvedCheck(recipe=recipe, executable=self.chromium, descriptor=describe(recipe,self.chromium))
+
+
 class ResolvedPolicy(Strict):
     checks: tuple[ResolvedCheck, ...] = Field(default=(),max_length=MAX_CHECKS)
+    adaptive: AdaptiveVisualRuntime | None = None
 
     @model_validator(mode="after")
     def bounded(self):
         CheckPolicy(recipes=tuple(v.recipe for v in self.checks))
+        if self.adaptive and (len(self.checks)>=MAX_CHECKS
+                or any(c.recipe.kind=="semantic" or c.recipe.id==ADAPTIVE_VISUAL_ID for c in self.checks)
+                or sum(c.recipe.timeout_seconds for c in self.checks)+ADAPTIVE_VISUAL_SECONDS>MAX_RUN_SECONDS):
+            raise ValueError("Adaptive review needs one free semantic slot and 150 seconds in the suite budget")
         if len(self.model_dump_json().encode())>MAX_CONFIG:
             raise ValueError("Resolved check policy too large")
         return self
@@ -169,11 +212,13 @@ def describe(recipe, executable):
                            semantic=recipe.semantic_spec if recipe.kind=="semantic" else None)
 
 
-def resolve(policy, tools, *, goal_workflow, browser_check):
+def resolve(policy, tools, *, goal_workflow, browser_check, adaptive_vision_alias=None):
     if policy.recipes and not goal_workflow:
         raise ValueError("Enable goal_workflow before enrolling iteration checks")
     found=[]
     for recipe in policy.recipes:
+        if recipe.id==ADAPTIVE_VISUAL_ID:
+            raise ValueError("Adaptive visual identity is reserved")
         if recipe.kind=="semantic" and not recipe.entry:
             found.append(ResolvedCheck(recipe=recipe,executable=None,descriptor=describe(recipe,None)))
             continue
@@ -185,7 +230,13 @@ def resolve(policy, tools, *, goal_workflow, browser_check):
         # Exact already owner-selected tool installation, not agent PATH lookup.
         path=resolve_tools({alias:tools[alias]})[alias]
         found.append(ResolvedCheck(recipe=recipe,executable=str(path),descriptor=describe(recipe,str(path))))
-    return ResolvedPolicy(checks=tuple(found))
+    adaptive=None
+    if adaptive_vision_alias:
+        if not (goal_workflow and browser_check and "chromium" in tools):
+            raise ValueError("Adaptive vision requires approved Chromium and the browser/goal capabilities")
+        adaptive=AdaptiveVisualRuntime(alias=adaptive_vision_alias,
+            chromium=str(resolve_tools({"chromium":tools["chromium"]})["chromium"]))
+    return ResolvedPolicy(checks=tuple(found),adaptive=adaptive)
 
 
 def safe_env(folder):
@@ -329,7 +380,11 @@ def run_reserved(policy, descriptors, root, *, semantic=None, run_id=None):
         raise ValueError("Reserved check is not in the owner-enrolled policy")
     results=[]
     for d in descriptors:
-        results.append(run_check(by_id[d.id],root,semantic=semantic,run_id=run_id))
+        item=by_id[d.id]
+        if d.id==ADAPTIVE_VISUAL_ID:
+            results.append(run_adaptive_snapshot(item,root,semantic=semantic,run_id=run_id))
+        else:
+            results.append(run_check(item,root,semantic=semantic,run_id=run_id))
     # A later recipe may modify files checked by an earlier one. Recheck
     # every observed snapshot after the entire suite before advancing.
     for index,value in enumerate(results):
@@ -343,6 +398,34 @@ def run_reserved(policy, descriptors, root, *, semantic=None, run_id=None):
             results[index]=CheckResult(id=value.id,digest=value.digest,kind=value.kind,
                 outcome="incomplete",reason="input_changed",duration_ms=value.duration_ms)
     return tuple(results)
+
+
+def run_adaptive_snapshot(item, root, *, semantic, run_id):
+    """Render a fresh copy of the exact manifest; never the mutable live tree."""
+    def incomplete(reason):
+        return CheckResult(id=item.descriptor.id,digest=item.descriptor.digest,kind="semantic",
+                           outcome="incomplete",reason=reason,duration_ms=0)
+    recipe=item.recipe
+    try:
+        before=input_digest(root,recipe)
+        with tempfile.TemporaryDirectory(prefix=".harness-snapshot-",dir=root) as work:
+            snapshot=Path(work)/"artifact"
+            snapshot.mkdir(mode=0o700)
+            budget=32*1024*1024
+            for name in recipe.inputs:
+                raw=read_regular(root,name,min(8*1024*1024,budget))
+                budget-=len(raw)
+                dest=snapshot/name
+                dest.parent.mkdir(parents=True,exist_ok=True)
+                dest.write_bytes(raw)
+            if input_digest(snapshot,recipe)!=before or input_digest(root,recipe)!=before:
+                return incomplete("input_changed")
+            result=run_check(item,snapshot,semantic=semantic,run_id=run_id)
+            if input_digest(snapshot,recipe)!=before or input_digest(root,recipe)!=before:
+                return incomplete("input_changed")
+            return result
+    except (OSError,ValueError):
+        return incomplete("input_unavailable")
 
 
 def _run_semantic(item,root,review,run_id):

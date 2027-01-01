@@ -54,9 +54,11 @@ With a stopped project on the agent owner:
 harness project qualify demo
 # Opt-in only, with an approved source in both policies:
 harness project qualify demo --packages
+# With adaptive_visual enabled and idle inference:
+harness project qualify demo --vision --idle-confirmed
 ```
 
-This uses real nono, denied-IPC/private-file canaries, scoped Knowledge/Gateway, MCP stdio and installed executable probes. Package qualification retrieves one pinned small public archive per approved registry without executing it. The report identifies the qualification session and observed event correlation. Missing observations or gaps produce incomplete status.
+This uses real nono, denied-IPC/private-file canaries, scoped Knowledge/Gateway, MCP stdio and installed executable probes. Package qualification retrieves one pinned small public archive per approved registry without executing it. Vision qualification requires two actual native-sandboxed Chromium captures inside nono, randomized image grounding through the scoped model route and corresponding browser/grounding events. It does not certify artifact quality. The report identifies the qualification session and observed event correlation. Missing observations or gaps produce incomplete status.
 
 ## 3. Native browser
 

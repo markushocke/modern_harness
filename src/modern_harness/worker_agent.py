@@ -300,7 +300,8 @@ def sandbox_command(cfg, selection, config_dir, *, canary_path, check=False, ref
     if qualification:
         scoped_env.update(HARNESS_QUALIFY_OPENCODE=opencode,
                           HARNESS_QUALIFY_TOOLS=json.dumps(sorted(agent.tools)),
-                          HARNESS_QUALIFY_SOURCES=json.dumps(sorted(agent.package_sources) if package_socket else []))
+                          HARNESS_QUALIFY_SOURCES=json.dumps(sorted(agent.package_sources) if package_socket else []),
+                          HARNESS_QUALIFY_VISION=os.getenv("HARNESS_QUALIFY_VISION","0"))
     if package_socket is not None:
         scoped_env["HARNESS_PACKAGE_SOCKET"] = str(package_socket)
     if project_root() is not None and os.getenv("XDG_RUNTIME_DIR"):
@@ -498,13 +499,13 @@ def launch(cfg, config_path, project, *, check=False, lan=False, refresh_only=Fa
         if project_root() is not None and (not check or qualification) and not refresh_only and os.getenv("HARNESS_PROJECT_CHECKS"):
             from .iteration_checks import ResolvedPolicy
             checks=ResolvedPolicy.model_validate_json(os.environ["HARNESS_PROJECT_CHECKS"])
-            if checks.checks:
+            if checks.checks or checks.adaptive:
                 checks_path=config_dir / "goal-checks.json"
                 checks_path.write_text(checks.model_dump_json())
                 checks_path.chmod(0o600)
                 check_env=generated["mcp"]["servers"]["harness_knowledge"]["environment"]
                 check_env["HARNESS_GOAL_CHECKS_SPEC"]=str(checks_path)
-                if any(c.kind=="semantic" for c in checks.descriptors):
+                if checks.adaptive or any(c.kind=="semantic" for c in checks.descriptors):
                     # No dependence on public research/visual search. Only the
                     # already scoped local model credential is forwarded.
                     check_env.update(HARNESS_GATEWAY_URL=cfg.server.gateway,HARNESS_MODEL_KEY="{env:HARNESS_MODEL_KEY}")
@@ -790,12 +791,32 @@ def check_inside():
                     return {"tools": sorted(names), "status": result.structuredContent}
         graph = asyncio.run(asyncio.wait_for(verify_graph(), timeout=120))
     if qualification:
+        vision=None
+        if os.getenv("HARNESS_QUALIFY_VISION")=="1":
+            from .iteration_checks import ResolvedPolicy,MAX_CONFIG
+            from .vision_probe import probe,capture_challenge
+            from .tool_telemetry import observe
+            from functools import partial
+            spec=Path(os.environ["HARNESS_GOAL_CHECKS_SPEC"])
+            if spec.stat().st_size>MAX_CONFIG:
+                raise ValueError("Invalid vision qualification configuration")
+            adaptive=ResolvedPolicy.model_validate_json(spec.read_bytes()).adaptive
+            if adaptive is None:
+                raise ValueError("Adaptive visual capability is not enrolled")
+            with observe("browser","vision_grounding") as span:
+                vision=asyncio.run(probe(os.environ["HARNESS_GATEWAY_URL"],os.environ["HARNESS_MODEL_KEY"],
+                    adaptive.alias,timeout=90,trust_env=True,
+                    capture=partial(capture_challenge,root=Path.cwd(),chromium=adaptive.chromium)))
+                if not vision["image_grounding_verified"]:
+                    span["outcome"]="failed"
         print(json.dumps({"sandbox_check":"passed","knowledge":"reachable",
                           "gateway_models":[m["id"] for m in models["data"]],"mcp_tools":tools,
                           "executables":executables,"packages":package_results,
-                          "note":"No OpenCode conversation, browser rendering or coding inference was executed."}, indent=2))
-        if not all(row["status"]=="passed" for row in [*executables,*package_results]):
-            raise RuntimeError("One or more approved tool/package probes failed")
+                          **({"vision":vision} if vision is not None else {}),
+                          "note":"No OpenCode conversation or coding inference was executed. "+("Browser-to-model image grounding only; semantic quality remains unverified." if vision is not None else "No browser rendering was executed.")}, indent=2))
+        if (not all(row["status"]=="passed" for row in [*executables,*package_results])
+                or (vision is not None and not vision["image_grounding_verified"])):
+            raise RuntimeError("One or more approved tool/package/vision probes failed")
         return
     print(json.dumps({"knowledge": knowledge, "gateway_models": [m["id"] for m in models["data"]],
                       "mcp_tools": tools, "session_memory": memory, "semantic_navigation_tools": navigation, "code_graph": graph, "workspace": decode(os.getenv("HARNESS_WORKSPACE"), Path.cwd()).as_dict(),

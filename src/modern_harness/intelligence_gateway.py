@@ -389,6 +389,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                         (scope.lessons and not grant.learning) or
                         (scope.live_research and not grant.live_research) or
                         (scope.artifact_review and not (grant.artifact_review and grant.visual_research and grant.deep_research)) or
+                        (grant.adaptive_vision_alias and grant.adaptive_vision_alias not in allowed_models) or
                         any(d.semantic and d.semantic.vision_alias and d.semantic.vision_alias not in allowed_models for d in grant.goal_checks)):
                     raise ValueError("Scope mismatch")
             except (httpx.HTTPError, ValueError):
@@ -400,7 +401,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                              "context_limit": scope.context, "output_limit": scope.output,
                              "context_budget_method": ("tokenizer_json" if scope.model in tokenizers else
                                                        "estimated_json" if scope.estimated_context else "byte_envelope"),
-                             **({"project_generation": grant.namespace, "goal_workflow": grant.goal_workflow,"goal_checks":[d.model_dump(mode="json") for d in grant.goal_checks]} if grant else {})},
+                             **({"project_generation": grant.namespace, "goal_workflow": grant.goal_workflow,"goal_checks":[d.model_dump(mode="json") for d in grant.goal_checks], "adaptive_vision_alias":grant.adaptive_vision_alias} if grant else {})},
                             headers={"Cache-Control": "no-store"})
 
     @app.delete(SESSION_PATH)
@@ -561,7 +562,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
     async def semantic_compare(request: Request):
         ok,session=await authorized(request)
         if (not ok or not session or not session.project_grant or not session.project_grant.goal_workflow or
-                not any(d.kind=="semantic" for d in session.project_grant.goal_checks)):
+                not (session.project_grant.adaptive_vision_alias or any(d.kind=="semantic" for d in session.project_grant.goal_checks))):
             return error(403,"Enrolled semantic review required","forbidden")
         from .semantic_review import ReviewRequest,review as semantic_review
         from .semantic_contracts import MAX_REVIEW_BODY
@@ -697,7 +698,7 @@ def create_app(*, key, admin_key="", upstream="http://gateway:4000", knowledge="
                                 GoalClient(session.knowledge(app,trace,span)), session.discovery(app,trace,span),
                                 emit=goal_emit,credentials=(key,admin_key,research_key,session.project_knowledge.token),
                                 qualification_seconds=min(QUALIFICATION_SECONDS,2*inference_timeout))
-                            blocks = goal_blocks(goal.state,session.live.review_plan,session.project_grant.goal_checks)
+                            blocks = goal_blocks(goal.state,session.live.review_plan,session.project_grant.goal_checks,session.project_grant.adaptive_vision_alias)
                         else:
                             emit("goal_context","budget_or_unsupported")
                     async def discover(query, candidates, turn):

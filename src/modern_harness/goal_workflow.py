@@ -12,7 +12,8 @@ import sqlite3
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from .check_contracts import CheckRun, CheckResult, MAX_CHECKS, MAX_CHECK_RUNS, MAX_RETAINED_RUNS
+from .check_contracts import (CheckRun, CheckResult, CheckDescriptor, MAX_CHECKS, MAX_CHECK_RUNS, MAX_RETAINED_RUNS,
+                              ADAPTIVE_VISUAL_ID, valid_adaptive_descriptor)
 from .semantic_contracts import SemanticStart, SemanticFinish, SemanticRecord, MAX_SEMANTIC_CALLS
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -56,7 +57,7 @@ class Gap(Strict):
 
 class GoalProposal(Strict):
     applicable: bool
-    vision: Annotated[str, StringConstraints(strip_whitespace=True, max_length=700)] = ""
+    vision: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1600)] = ""
     criteria: tuple[Criterion, ...] = Field(default=(), max_length=10)
     milestones: tuple[Milestone, ...] = Field(default=(), max_length=8)
     assumptions: tuple[Short, ...] = Field(default=(), max_length=5)
@@ -170,6 +171,30 @@ class GoalState(Strict):
             return tuple(descriptors)
         return tuple(d for d in descriptors if d.phase=="milestone" and methods.intersection(d.methods))
 
+    def needs_adaptive_visual(self, milestone):
+        if not self.proposal:
+            return False
+        step=next((m for m in self.proposal.milestones if m.id==milestone),None)
+        return bool(step and any(c.required and c.method=="visual" and
+            (c.id in step.criteria or step==self.proposal.milestones[-1]) for c in self.proposal.criteria))
+
+    def resolve_checks(self, descriptors, milestone, alias=None, adaptive=None):
+        enrolled=self.relevant_checks(descriptors,milestone)
+        if alias and self.needs_adaptive_visual(milestone):
+            if not valid_adaptive_descriptor(adaptive,alias):
+                raise GoalConflict("A bounded adaptive visual capture plan is required")
+            return (*enrolled,adaptive)
+        if adaptive is not None:
+            raise GoalConflict("Adaptive visual capture is not authorized for this milestone")
+        return enrolled
+
+    def validates_run(self, descriptors, run, alias=None):
+        adaptive=next((d for d in run.checks if d.id==ADAPTIVE_VISUAL_ID),None)
+        try:
+            return self.resolve_checks(descriptors,run.milestone,alias,adaptive)==run.checks
+        except GoalConflict:
+            return False
+
     def semantic_criteria(self, descriptor, milestone):
         if not self.proposal:
             return ()
@@ -258,6 +283,7 @@ class Change(Strict):
     review: OwnerReview | None = None
     research_notes: tuple[ResearchEvidence, ...] | None = Field(default=None, max_length=6)
     check_milestone: Id | None = None
+    adaptive_check: CheckDescriptor | None = None
     check_finish: CheckFinish | None = None
     semantic_start: SemanticStart | None = None
     semantic_finish: SemanticFinish | None = None
@@ -269,6 +295,8 @@ class Change(Strict):
                  "check_start":"check_milestone","check_finish":"check_finish",
                  "semantic_start":"semantic_start","semantic_finish":"semantic_finish"}.get(self.action)
         supplied = {n for n in ("objective", "proposal", "critique", "attempt", "evidence", "review", "research_notes", "check_milestone", "check_finish", "semantic_start", "semantic_finish") if getattr(self,n) is not None}
+        if self.adaptive_check is not None and self.action!="check_start":
+            raise ValueError("Adaptive descriptor is permitted only at check reservation")
         if supplied != ({field} if field else set()):
             raise ValueError("Mutation must have exactly the declared payload")
         return self
@@ -278,7 +306,7 @@ class GoalConflict(ValueError):
     pass
 
 
-def changed(state, command, *, owner=False, descriptors=(), session=None, reviewer=False):
+def changed(state, command, *, owner=False, descriptors=(), session=None, reviewer=False, adaptive_vision_alias=None):
     """Pure state transition; storage supplies revision and atomicity."""
     if command.revision != (state.revision if state else 0):
         raise GoalConflict("Objective changed; reload current revision")
@@ -325,7 +353,7 @@ def changed(state, command, *, owner=False, descriptors=(), session=None, review
         step=command.check_milestone
         if session is None or state.status() not in ("in_progress","blocked","correction_required") or state.next_milestone()!=step:
             raise GoalConflict("Check requires the current actionable milestone")
-        relevant=state.relevant_checks(descriptors,step)
+        relevant=state.resolve_checks(descriptors,step,adaptive_vision_alias,command.adaptive_check)
         if (not relevant or state.check_count>=MAX_CHECK_RUNS
                 or sum(a.milestone==step for a in state.attempts)>=MAX_ATTEMPTS):
             raise GoalConflict("No enrolled checks or objective/milestone check budget exhausted")
@@ -346,14 +374,15 @@ def changed(state, command, *, owner=False, descriptors=(), session=None, review
         run=state.check_runs[-1] if state.check_runs else None
         descriptor=next((d for d in run.checks if d.kind=="semantic" and d.id==item.check_id),None) if run else None
         if (not run or run.status!="running" or run.id!=item.run_id or run.session!=session or not descriptor
-                or state.relevant_checks(descriptors,run.milestone)!=run.checks or (stamp-run.started_at).total_seconds()>300):
+                or not state.validates_run(descriptors,run,adaptive_vision_alias) or (stamp-run.started_at).total_seconds()>300):
             raise GoalConflict("Semantic review outside active reservation")
         if action=="semantic_start":
             criteria=state.semantic_criteria(descriptor,run.milestone)
             if run.semantic or not criteria or state.semantic_calls_reserved+2>MAX_SEMANTIC_CALLS:
                 raise GoalConflict("Semantic review already reserved, lacks criteria or exhausted budget")
             criterion_ids=tuple(c.id for c in criteria)
-            if any(previous.milestone==run.milestone and descriptor in previous.checks and previous.semantic and
+            if any(previous.milestone==run.milestone and (descriptor in previous.checks or
+                    descriptor.id==ADAPTIVE_VISUAL_ID and any(d.id==ADAPTIVE_VISUAL_ID for d in previous.checks)) and previous.semantic and
                     previous.semantic.finish and previous.semantic.finish.assessment and
                     previous.semantic.finish.assessment.verdict!="supported" and
                     previous.semantic.criteria==criterion_ids and previous.semantic.start.snapshot==item.snapshot and
@@ -379,7 +408,7 @@ def changed(state, command, *, owner=False, descriptors=(), session=None, review
         run=state.check_runs[-1]
         finish=command.check_finish
         if (run.status!="running" or run.id!=finish.run_id or run.session!=session
-                or state.relevant_checks(descriptors,run.milestone)!=run.checks
+                or not state.validates_run(descriptors,run,adaptive_vision_alias)
                 or (stamp-run.started_at).total_seconds()>300):
             raise GoalConflict("Check reservation is stale or outside scope")
         for result in finish.results:
@@ -415,9 +444,10 @@ def changed(state, command, *, owner=False, descriptors=(), session=None, review
         run=state.check_runs[-1] if state.check_runs else None
         if run and run.status=="running" and run.session==session and (stamp-run.started_at).total_seconds()<300:
             raise GoalConflict("Wait for the active check run")
-        if a.check_run is not None or (relevant and a.outcome=="reported"):
+        requires_check=bool(relevant or (adaptive_vision_alias and state.needs_adaptive_visual(a.milestone)))
+        if a.check_run is not None or (requires_check and a.outcome=="reported"):
             if (not run or run.id!=a.check_run or run.milestone!=a.milestone or run.session!=session
-                    or run.status!="completed" or run.finished_revision!=state.revision or run.checks!=relevant):
+                    or run.status!="completed" or run.finished_revision!=state.revision or not state.validates_run(descriptors,run,adaptive_vision_alias)):
                 raise GoalConflict("Progress requires a fresh observation of enrolled checks")
             if a.outcome=="reported" and not run.passed:
                 raise GoalConflict("Enrolled checks requested correction or are incomplete")
@@ -466,12 +496,12 @@ class GoalStore:
             return [GoalState.model_validate_json(row[0]) for row in db.execute(
                 "SELECT document FROM objective ORDER BY revision DESC LIMIT ?", (min(MAX_HISTORY,limit),))]
 
-    def apply(self, command, *, owner=False, descriptors=(), session=None, reviewer=False):
+    def apply(self, command, *, owner=False, descriptors=(), session=None, reviewer=False, adaptive_vision_alias=None):
         command = Change.model_validate(command)
         with closing(self._open()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             previous = self._latest(db)
-            state = changed(previous, command, owner=owner, descriptors=descriptors, session=session, reviewer=reviewer)
+            state = changed(previous, command, owner=owner, descriptors=descriptors, session=session, reviewer=reviewer, adaptive_vision_alias=adaptive_vision_alias)
             if state == previous:
                 return state
             raw = state.model_dump_json()
