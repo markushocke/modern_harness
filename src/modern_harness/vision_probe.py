@@ -51,7 +51,7 @@ def capture_challenge(image, root, chromium):
     import sys
     import tempfile
     from .iteration_checks import image_metrics, safe_env
-    from .html_capture import CaptureFailure
+    from .html_capture import CaptureFailure,LAUNCH_DETAILS
     from .verification import execute, succeeded
     from .visual_capture import read_regular
     from .tool_telemetry import observe
@@ -67,14 +67,18 @@ def capture_challenge(image, root, chromium):
             execution=execute(argv,artifact,75,max_output=1024*1024,env=safe_env(output),telemetry_component="browser")
             if not succeeded(execution):
                 reason="timeout" if execution["termination"]=="timeout" else "capture_failed"
+                launch_category=None
                 try:
                     detail=json.loads(read_regular(output,"capture-failure.json",512))
                     if reason!="timeout" and detail.get("reason") in ("browser_missing","browser_launch_failed",
                             "browser_navigation_failed","browser_page_failed","browser_snapshot_failed"):
                         reason=detail["reason"]
+                        if reason=="browser_launch_failed" and detail.get("detail") in LAUNCH_DETAILS:
+                            launch_category=detail["detail"]
                 except (ValueError,OSError,AttributeError,TypeError):
                     pass
-                raise CaptureFailure(reason,"Native-sandboxed browser qualification capture failed")
+                raise CaptureFailure(reason,"Native-sandboxed browser qualification capture failed",
+                                     detail=launch_category)
             image_metrics(output,(0,),640,384)
             raw=read_regular(output,"view-1.png",8*1024*1024)
             return base64.b64encode(raw).decode()
@@ -107,6 +111,7 @@ async def probe(gateway,key,alias,*,timeout=120,transport=None,rng=None,capture=
                     from .html_capture import CaptureFailure
                     reason=exc.reason if isinstance(exc,CaptureFailure) else "capture_failed"
                     result["samples"].append({**row,"browser_capture":False,"reason":reason,
+                                              **({"browser_detail":exc.detail} if isinstance(exc,CaptureFailure) and exc.detail else {}),
                                               "duration_ms":int((time.monotonic()-start)*1000)})
                     continue
             body={"model":alias,"stream":False,"max_tokens":512,"temperature":0,

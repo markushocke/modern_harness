@@ -243,3 +243,37 @@ def test_final_regression_requires_fresh_visual_observation(tmp_path):
     with pytest.raises(GoalConflict):
         state.resolve_checks((),"M2","coding")
     assert state.resolve_checks((),"M2","coding",runtime().adaptive.bind(plan()).descriptor)
+
+
+
+def test_browser_failure_detail_survives_qualification_without_raw_stderr():
+    from modern_harness.html_capture import CaptureFailure
+    def capture(_):
+        raise CaptureFailure("browser_launch_failed","private fixture /path",
+                             detail="crashpad_database_unavailable")
+    result=asyncio.run(probe("http://gateway.example/v1","fixture","coding",rng=random.Random(23),
+                              transport=httpx.MockTransport(lambda r:pytest.fail("must not invoke model")),capture=capture))
+    assert not result["image_grounding_verified"]
+    assert all(r["browser_detail"]=="crashpad_database_unavailable" for r in result["samples"])
+    assert "private fixture" not in json.dumps(result)
+
+
+
+def test_capture_failure_reads_only_allowed_category(tmp_path,monkeypatch):
+    from modern_harness import verification
+    from modern_harness.vision_probe import capture_challenge
+    from modern_harness.html_capture import CaptureFailure
+    detail=["crashpad_database_unavailable"]
+    def execute(argv,cwd,timeout,**kwargs):
+        out=Path(argv[5])
+        (out/"capture-failure.json").write_text(json.dumps({"reason":"browser_launch_failed","detail":detail[0]}))
+        return {"exit_code":1,"termination":None}
+    monkeypatch.setattr(verification,"execute",execute)
+    image,_=challenge(random.Random(23))
+    with pytest.raises(CaptureFailure) as failure:
+        capture_challenge(image,tmp_path,"/fixture/browser")
+    assert failure.value.detail=="crashpad_database_unavailable"
+    detail[0]="/private/raw/path"
+    with pytest.raises(CaptureFailure) as failure:
+        capture_challenge(image,tmp_path,"/fixture/browser")
+    assert failure.value.detail is None

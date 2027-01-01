@@ -85,7 +85,7 @@ harness project browser-check demo \
   --times-ms 0 1000 2000 3000
 ```
 
-Inspect the capture manifest, frames, browser errors and WebGL status. Secure browser launch may fail because of local kernel, AppArmor or packaging constraints; correct those with a supported local configuration, never a no-sandbox fallback.
+Inspect the capture manifest, frames, browser errors and WebGL status. Each capture gives Chromium a private, disposable HOME/XDG/Chrome config directory under the already writable capture output; Crashpad state never requires a broader project config or host home grant. Vision qualification reports a bounded browser launch category (for example, crash database initialization, native namespace, or shared-library failure) without exporting raw browser stderr. Secure browser launch may fail because of local kernel, AppArmor or packaging constraints; correct those with a supported local configuration, never a no-sandbox fallback.
 
 ## 3. Adaptive visual loop (recommended for changing HTML artifacts)
 

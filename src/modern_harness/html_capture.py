@@ -4,6 +4,8 @@ Requires an explicitly installed Playwright/Chromium. It never installs or
 downloads anything. Run inside the existing nono worker, not on the host.
 """
 import argparse
+import os
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -11,10 +13,56 @@ from .visual_capture import relative_path
 from .tool_telemetry import observe
 
 
+LAUNCH_DETAILS = frozenset(("crashpad_database_unavailable", "native_namespace_unavailable",
+    "native_sandbox_unavailable", "browser_dependency_unavailable", "browser_binary_unavailable", "browser_access_denied",
+    "browser_launch_timeout", "browser_launch_other"))
+
+
 class CaptureFailure(ValueError):
-    def __init__(self,reason,message):
+    def __init__(self, reason, message, *, detail=None):
         super().__init__(message)
         self.reason=reason
+        self.detail=detail if isinstance(detail,str) and detail in LAUNCH_DETAILS else None
+
+
+def launch_detail(error):
+    """Report only a fixed category, never browser stderr or private paths."""
+    message=str(error).lower()
+    if "crashpad" in message and "--database is required" in message:
+        return "crashpad_database_unavailable"
+    if ("failed to move to new namespace" in message or "failed to unshare" in message
+            or ("namespace" in message and "operation not permitted" in message)):
+        return "native_namespace_unavailable"
+    if ("no usable sandbox" in message or "without --no-sandbox is not supported" in message
+            or "suid sandbox helper" in message):
+        return "native_sandbox_unavailable"
+    if "error while loading shared libraries" in message or "missing dependencies" in message:
+        return "browser_dependency_unavailable"
+    if "exec:" in message and ("not found" in message or "no such file or directory" in message):
+        return "browser_binary_unavailable"
+    if "permission denied" in message or "eacces" in message or "operation not permitted" in message:
+        return "browser_access_denied"
+    if "timeout" in message or "timed out" in message:
+        return "browser_launch_timeout"
+    return "browser_launch_other"
+
+
+def browser_environment(root):
+    """Private, disposable browser state within the already allowed capture output.
+
+    Chromium's crash database uses the default config location, independently
+    of Playwright's temporary --user-data-dir. Never grant the shared agent
+    config hierarchy or inherit credentials/browser profiles.
+    """
+    env={k:v for k,v in os.environ.items() if k in ("PATH","LANG","LC_ALL","LC_CTYPE")}
+    for variable, leaf in (("HOME","home"),("XDG_CONFIG_HOME","config"),
+            ("XDG_DATA_HOME","data"),("XDG_CACHE_HOME","cache"),("XDG_STATE_HOME","state"),
+            ("XDG_RUNTIME_DIR","run"),("TMPDIR","tmp")):
+        path=root/leaf
+        path.mkdir(mode=0o700)
+        env[variable]=str(path)
+    env["CHROME_CONFIG_HOME"]=env["XDG_CONFIG_HOME"]
+    return env
 
 
 def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=1024, height=768, *, deterministic=False):
@@ -35,23 +83,28 @@ def render(entry, output, browser_executable, times_ms=(0, 1000, 2000), width=10
             or not 320 <= width <= 1600 or not 240 <= height <= 1200):
         raise ValueError("Invalid local HTML capture arguments")
     failures = []
-    with sync_playwright() as playwright:
+    with tempfile.TemporaryDirectory(prefix=".browser-runtime-",dir=target) as runtime, sync_playwright() as playwright:
+        private_state=Path(runtime)
+        env=browser_environment(private_state)
         # Keep Chromium's native sandbox on. No no-sandbox fallback; target
         # compatibility is an explicit operator acceptance gate.
         with observe("browser","launch"):
             try:
                 browser = playwright.chromium.launch(executable_path=str(executable), headless=True,
-                    chromium_sandbox=True, timeout=30_000, args=["--disable-background-networking",
+                    chromium_sandbox=True, env=env, timeout=30_000, args=["--disable-background-networking",
                         "--disable-component-update", "--host-resolver-rules=MAP * ~NOTFOUND"])
             except Exception as exc:
-                raise CaptureFailure("browser_launch_failed","Chromium could not start with its native sandbox") from exc
+                raise CaptureFailure("browser_launch_failed","Chromium could not start with its native sandbox",
+                                     detail=launch_detail(exc)) from exc
         try:
             context = browser.new_context(viewport={"width": width, "height": height},
                                           service_workers="block", accept_downloads=False)
             def route(request):
                 url = urlsplit(request.request.url)
+                local=Path(unquote(url.path)).resolve() if url.scheme=="file" else None
                 if (url.scheme in ("data", "blob", "about") or
-                    (url.scheme == "file" and Path(unquote(url.path)).resolve().is_relative_to(root))):
+                    (local is not None and local.is_relative_to(root) and not local.is_relative_to(private_state)
+                     and not (target!=root and target.is_relative_to(root) and local.is_relative_to(target)))):
                     request.continue_()
                 else:
                     failures.append("External or out-of-project resource")
@@ -127,7 +180,6 @@ def main():
     parser.add_argument("--width", type=int, default=1024)
     parser.add_argument("--height", type=int, default=768)
     args = parser.parse_args()
-    import os
     from uuid import UUID
     trace=os.getenv("HARNESS_CHECK_TRACE")
     parent=os.getenv("HARNESS_CHECK_PARENT")
@@ -147,7 +199,8 @@ def main():
             reason=exc.reason if isinstance(exc,CaptureFailure) else "capture_failed"
             try:
                 with (Path(args.output)/"capture-failure.json").open("x") as handle:
-                    json.dump({"reason":reason},handle)
+                    detail=exc.detail if isinstance(exc,CaptureFailure) else None
+                    json.dump({"reason":reason,**({"detail":detail} if detail else {})},handle)
             except OSError:
                 pass
         raise
